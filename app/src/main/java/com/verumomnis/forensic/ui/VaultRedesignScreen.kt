@@ -4,7 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Folder
@@ -38,11 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.R
@@ -176,10 +178,12 @@ fun VaultRedesignScreen(
             }
         }
 
-        NewDocumentFab(
-            onClick = onNewDocument,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 24.dp)
-        )
+        if (expanded == null) {
+            NewDocumentFab(
+                onClick = onNewDocument,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 24.dp)
+            )
+        }
 
         if (confirmEmpty) {
             EmptyVaultDialog(
@@ -189,9 +193,6 @@ fun VaultRedesignScreen(
         }
     }
 }
-
-@Composable
-private fun fixedSp(dp: Float) = with(LocalDensity.current) { dp.dp.toSp() }
 
 @Composable
 private fun VaultHeader() {
@@ -210,7 +211,7 @@ private fun VaultHeader() {
             Text(
                 "VAULT",
                 fontFamily = JetBrainsMono,
-                fontSize = fixedSp(10f),
+                fontSize = 10.sp,
                 letterSpacing = 1.5.sp,
                 color = VoAccentBlue
             )
@@ -227,6 +228,7 @@ private fun VaultHeader() {
     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(VoPanelBorder))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FolderChipRow(
     selected: VaultFolder,
@@ -235,13 +237,14 @@ private fun FolderChipRow(
     onSelect: (VaultFolder) -> Unit,
     onEmptyVault: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        horizontalAlignment = Alignment.End
     ) {
-        Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             VaultFolder.entries.forEach { f ->
                 FolderChip(
@@ -253,16 +256,9 @@ private fun FolderChipRow(
             }
         }
         if (showEmptyVault) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "Empty Vault",
-                fontFamily = JetBrainsMono,
-                fontSize = fixedSp(10f),
-                color = VoRedText,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.clickable { onEmptyVault() }.padding(vertical = 6.dp, horizontal = 4.dp)
-            )
+            TextButton(onClick = onEmptyVault) {
+                Text("Empty Vault", fontFamily = JetBrainsMono, fontSize = 10.sp, color = VoRedText)
+            }
         }
     }
 }
@@ -285,16 +281,14 @@ private fun FolderChip(label: String, count: Int, selected: Boolean, onClick: ()
         Text(
             label,
             color = if (selected) VoGold else VoTextBody,
-            fontSize = fixedSp(11.5f),
-            maxLines = 1,
-            softWrap = false
+            fontSize = 11.5.sp
         )
         Spacer(Modifier.width(5.dp))
         Text(
             count.toString(),
             fontFamily = JetBrainsMono,
             color = if (selected) VoGold.copy(alpha = 0.7f) else VoTextMuted,
-            fontSize = fixedSp(11f)
+            fontSize = 11.sp
         )
     }
 }
@@ -355,8 +349,6 @@ private fun ScanSetRow(
                     set.name,
                     color = VoHeading,
                     fontSize = 14.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
                 )
                 set.sourceSha512?.let {
                     Text(
@@ -368,17 +360,14 @@ private fun ScanSetRow(
                 Text(
                     set.statusLabel,
                     color = if (set.flagged) VoRedText else VoAccentBlue,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontSize = 12.5.sp
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     "${set.artifacts.size} file(s) · ${formatBytes(set.sizeBytes)} · ${set.folder.label.lowercase()}",
                     fontFamily = JetBrainsMono,
                     color = VoTextFaint,
-                    fontSize = fixedSp(9.5f),
-                    maxLines = 1
+                    fontSize = 9.5.sp
                 )
             }
             IconButton(onClick = onDelete) {
@@ -393,6 +382,14 @@ private fun ScanSetRow(
 
         if (expanded) {
             Column(modifier = Modifier.fillMaxWidth().padding(start = 64.dp, end = 14.dp, bottom = 12.dp)) {
+                SelectionContainer {
+                    Text("Case ID: ${set.id}", color = VoTextMuted, fontFamily = JetBrainsMono, fontSize = 10.sp)
+                }
+                set.sourceSha512?.let { hash ->
+                    SelectionContainer {
+                        Text("Full source SHA-512: $hash", color = VoTextMuted, fontFamily = JetBrainsMono, fontSize = 10.sp)
+                    }
+                }
                 set.sourceSha512?.let {
                     Text("Linked outputs · ${set.timestamp}", color = VoTextMuted, fontSize = 11.sp)
                 }
@@ -412,15 +409,14 @@ private fun ScanSetRow(
                                 artifact.kind.label,
                                 color = VoAccentBlue,
                                 fontFamily = JetBrainsMono,
-                                fontSize = fixedSp(9.5f),
+                                fontSize = 9.5.sp,
                                 letterSpacing = 0.4.sp
                             )
                             Text(
                                 artifact.fileName,
                                 color = VoTextBody,
                                 fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = true
                             )
                             if (!artifact.available) {
                                 Text("Missing or empty file", color = VoRedText, fontSize = 11.sp)
@@ -430,7 +426,7 @@ private fun ScanSetRow(
                             formatBytes(artifact.sizeBytes),
                             fontFamily = JetBrainsMono,
                             color = VoTextMuted,
-                            fontSize = fixedSp(10f)
+                            fontSize = 10.sp
                         )
                     }
                 }
@@ -465,6 +461,8 @@ private fun EmptyVaultDialog(onCancel: () -> Unit, onConfirm: () -> Unit) {
         Column(
             modifier = Modifier
                 .padding(30.dp)
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
                 .clip(RoundedCornerShape(16.dp))
                 .background(VoPanelRaised)
                 .border(1.dp, VoRed.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
@@ -483,10 +481,10 @@ private fun EmptyVaultDialog(onCancel: () -> Unit, onConfirm: () -> Unit) {
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(18.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .border(1.dp, VoBlueBorder.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
                         .clickable { onCancel() }
@@ -495,7 +493,7 @@ private fun EmptyVaultDialog(onCancel: () -> Unit, onConfirm: () -> Unit) {
                 ) { Text("Cancel", color = VoTextBody, fontSize = 12.5.sp) }
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(VoRed)
                         .clickable { onConfirm() }

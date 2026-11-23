@@ -66,3 +66,15 @@ boundary, not evidence that the original PDF is unreadable on Android.
 mapping real in host tests; substitute only the rasterisation boundary. Do not
 claim these tests validate Android-rendered pixels. Verify actual rendering,
 including rotated/cropped pages, on a physical Android device.
+
+Compose font-scale overrides supplied only through `LocalDensity` do not reliably
+reach dialog windows in Robolectric. Set `Resources.configuration.fontScale`
+before composing dialog screenshots; a local density override is sufficient for
+ordinary screen content.
+
+**Why:** Dialogs render in a separate window and used the default test font scale,
+so screenshots could under-test large-text dialog layouts while screen tests
+appeared scaled.
+
+**How to apply:** Configure the test app's font scale before creating dialogs,
+and keep each font-scale scenario isolated to its own Robolectric test.

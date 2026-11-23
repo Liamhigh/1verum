@@ -27,11 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.R
@@ -99,21 +97,6 @@ fun LandingScreen(
         Spacer(Modifier.height(16.dp))
     }
 }
-
-/**
- * A text size that ignores the system font scale.
- *
- * The mock-up's chrome — 9.5px mono labels, button captions — is laid out to the
- * pixel. On a device with display size or font size turned up, `sp` scales those
- * captions until "VERIFIED" wraps to "VERIFIE / D" and the tiles go ragged, which
- * is exactly how this screen looked on the test handset.
- *
- * Applied only to fixed chrome sitting beside something larger and legible (a
- * count, a button). Body copy and headings keep `sp` and scale normally, so a
- * user who needs large text still gets it where it carries meaning.
- */
-@Composable
-private fun fixedSp(dp: Float) = with(LocalDensity.current) { dp.dp.toSp() }
 
 /** One row of Recent Activity. Kept UI-only so the screen stays previewable. */
 data class RecentActivity(
@@ -199,35 +182,31 @@ private fun StatTile(label: String, value: Int, valueColor: androidx.compose.ui.
         Text(
             value.toString(),
             fontFamily = JetBrainsMono,
-            fontSize = fixedSp(22f),
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
-            color = valueColor,
-            maxLines = 1
+            color = valueColor
         )
         Spacer(Modifier.height(4.dp))
         Text(
             label.uppercase(),
             fontFamily = JetBrainsMono,
-            fontSize = fixedSp(9.5f),
+            fontSize = 9.5.sp,
             letterSpacing = 0.4.sp,
-            color = VoAccentBlue,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Visible
+            color = VoAccentBlue
         )
     }
 }
 
 @Composable
 private fun CtaRow(onVerify: () -> Unit, onSeal: () -> Unit) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Outline CTA
         Box(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .border(1.dp, VoBlueBorder.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                 .clickable { onVerify() }
@@ -237,16 +216,15 @@ private fun CtaRow(onVerify: () -> Unit, onSeal: () -> Unit) {
             Text(
                 "CHECK DOCUMENT",
                 color = VoHeading,
-                fontSize = fixedSp(12.5f),
+                fontSize = 12.5.sp,
                 letterSpacing = 0.4.sp,
-                maxLines = 1,
-                softWrap = false
+                textAlign = TextAlign.Center
             )
         }
         // Gold gradient CTA, matching the site's linear-gradient(135deg,#D4A843,#b8942a)
         Box(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(Brush.linearGradient(listOf(VoGold, VoGoldDark)))
                 .clickable { onSeal() }
@@ -256,11 +234,10 @@ private fun CtaRow(onVerify: () -> Unit, onSeal: () -> Unit) {
             Text(
                 "SEAL DOCUMENT",
                 color = VoBackground,
-                fontSize = fixedSp(12.5f),
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.4.sp,
-                maxLines = 1,
-                softWrap = false
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -285,7 +262,7 @@ private fun AskVerumCard(onClick: () -> Unit) {
             modifier = Modifier.size(26.dp).clip(RoundedCornerShape(50))
         )
         Spacer(Modifier.width(12.dp))
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             // Spec §1: the AI is "Verum Omnis" — the mock-up's "Ask Verum AI" and
             // "9-Brain engine" wording predates the locked branding.
             Text("Ask Verum Omnis", color = VoHeading, fontSize = 13.5.sp)
@@ -315,14 +292,14 @@ private fun RecentActivitySection(
             Text(
                 "RECENT ACTIVITY",
                 fontFamily = JetBrainsMono,
-                fontSize = fixedSp(10.5f),
+                fontSize = 10.5.sp,
                 letterSpacing = 1.sp,
                 color = VoAccentBlue
             )
             Text(
                 "View All",
                 fontFamily = JetBrainsMono,
-                fontSize = fixedSp(10.5f),
+                fontSize = 10.5.sp,
                 color = VoAccentBlue,
                 modifier = Modifier.clickable { onViewAll() }
             )
@@ -370,15 +347,11 @@ private fun RecentActivitySection(
                             item.name,
                             color = VoHeading,
                             fontSize = 13.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             item.subtitle,
                             color = if (item.flagged) VoRedText else VoAccentBlue,
                             fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -389,23 +362,23 @@ private fun RecentActivitySection(
 
 @Composable
 private fun FooterLinks(onConstitution: () -> Unit, onDocuments: () -> Unit) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.Center
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             "CONSTITUTION",
             fontFamily = JetBrainsMono,
-            fontSize = fixedSp(10.5f),
+            fontSize = 10.5.sp,
             letterSpacing = 0.8.sp,
             color = VoAccentBlue,
             modifier = Modifier.clickable { onConstitution() }
         )
-        Spacer(Modifier.width(18.dp))
         Text(
             "DOCUMENTS",
             fontFamily = JetBrainsMono,
-            fontSize = fixedSp(10.5f),
+            fontSize = 10.5.sp,
             letterSpacing = 0.8.sp,
             color = VoAccentBlue,
             modifier = Modifier.clickable { onDocuments() }

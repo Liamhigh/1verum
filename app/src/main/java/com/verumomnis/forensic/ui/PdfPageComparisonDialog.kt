@@ -39,14 +39,15 @@ internal fun PdfPageComparisonDialog(
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(12.dp), color = VoNavy2, shape = MaterialTheme.shapes.large) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.padding(16.dp).heightIn(max = 760.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text("Original page ${page.page} · saved text", color = VoHeading, fontSize = 18.sp)
                 Text(record.fileName, color = VoTextPrimary, fontSize = 12.sp)
                 Text("Read-only comparison. No OCR is run; original evidence and saved text are unchanged.",
                     color = VoTextMuted, fontSize = 12.sp)
-                Row(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 500.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                         Text("ORIGINAL · PAGE ${page.page}", color = VoAccentBlue, fontSize = 11.sp)
                         when {
                             failed -> Text("Original page unavailable. The source may be missing, changed, or unreadable. Saved text is still shown; no evidence was changed.",
@@ -56,8 +57,8 @@ internal fun PdfPageComparisonDialog(
                                 contentDescription = "Original PDF page ${page.page}",
                                 modifier = Modifier.fillMaxWidth())
                         }
-                    }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                }
+                Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                         Text("SAVED TEXT · PAGE ${page.page}", color = VoAccentBlue, fontSize = 11.sp)
                         Text("Text source: ${when (page.status) {
                             com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER -> "Embedded PDF text"
@@ -69,7 +70,6 @@ internal fun PdfPageComparisonDialog(
                                 ?: "No saved page text is available to preview.",
                                 color = VoTextPrimary, fontSize = 13.sp)
                         }
-                    }
                 }
                 TextButton(onClick = onDismiss) { Text("Back to pages", color = VoAccentBlue) }
             }

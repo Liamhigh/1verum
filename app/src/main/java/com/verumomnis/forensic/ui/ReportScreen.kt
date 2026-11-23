@@ -245,13 +245,13 @@ fun ReportScreen(
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             state.report?.let {
                 when {
                     state.reportPdfFile != null -> VerumSecondaryButton(
                         label = "Share Sealed PDF",
                         onClick = { shareError = onSharePdf(state.reportPdfFile) ?: "" },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     )
                     state.reportPdfGenerating -> {
                         Text("Creating watermarked PDF…", color = VoTextMuted, fontSize = 12.sp)
@@ -259,14 +259,14 @@ fun ReportScreen(
                     else -> VerumSecondaryButton(
                         label = "Retry PDF export",
                         onClick = viewModel::retryReportPdf,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
             VerumSecondaryButton(
                 label = "New Scan",
                 onClick = onNewScan,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxWidth()
             )
         }
         if (state.reportPdfFile != null) {
@@ -314,6 +314,8 @@ fun ReportScreen(
         }
 
         VoCard(title = report.reference, icon = Icons.Filled.Description) {
+            InfoRow("Report reference", report.reference)
+            InfoRow("Report SHA-512", report.seal.sha512)
             Text(report.title, color = VoTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text(report.classification, color = VoRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
@@ -337,7 +339,9 @@ fun ReportScreen(
             InfoRow("Contradictions", report.contradictions.size.toString())
             InfoRow("Seal status", report.seal.status)
             Spacer(Modifier.height(6.dp))
-            Text(report.seal.extendedFooter(), color = VoAccentBlue, fontFamily = JetBrainsMono, fontSize = 10.sp)
+            SelectionContainer {
+                Text(report.seal.extendedFooter(), color = VoAccentBlue, fontFamily = JetBrainsMono, fontSize = 10.sp)
+            }
             Spacer(Modifier.height(8.dp))
             Text(
                 report.executiveSummary,
@@ -479,7 +483,9 @@ fun ReportScreen(
                             .padding(12.dp)
                     ) {
                         Text("${ex.exhibitId} · ${ex.kind} · ${ex.fileName}", color = VoAccentBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("SHA-512 ${ex.sha512.take(24)}…", color = VoTextMuted, fontFamily = JetBrainsMono, fontSize = 9.sp)
+                        SelectionContainer {
+                            Text("SHA-512 ${ex.sha512}", color = VoTextMuted, fontFamily = JetBrainsMono, fontSize = 9.sp)
+                        }
                         val g = ex.gps
                         Text(
                             "GPS " + (g?.let { "%.5f, %.5f (${ex.gpsSource})".format(it.latitude, it.longitude) } ?: "NOT RECORDED"),

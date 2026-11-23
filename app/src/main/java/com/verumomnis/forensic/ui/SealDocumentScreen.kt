@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -109,7 +111,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SealDocumentScreen(
     state: UiState,
@@ -140,12 +142,12 @@ fun SealDocumentScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 NavLink("Seal Document", selected = true, onClick = {})
-                Spacer(Modifier.width(24.dp))
                 NavLink("Verify on Website", selected = false, onClick = { openWebsiteVerify(context) })
             }
             Spacer(Modifier.height(8.dp))
@@ -288,7 +290,7 @@ private fun UploadZone(hasFile: Boolean, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(180.dp)
+            .heightIn(min = 180.dp)
             .drawBehind {
                 drawRoundRect(
                     color = borderColor,
@@ -498,22 +500,28 @@ private fun FileInfoCard(name: String, size: String, onClear: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Filled.AttachFile, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(name, color = VoTextPrimary, fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Text(size, color = VoAccentBlue, fontSize = 13.sp)
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.AttachFile, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(name, color = VoTextPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            }
+            Text(size, color = VoAccentBlue, fontSize = 13.sp, modifier = Modifier.padding(start = 24.dp))
         }
-        IconButton(onClick = onClear, modifier = Modifier.size(24.dp)) {
+        IconButton(onClick = onClear) {
             Icon(Icons.Filled.Close, contentDescription = "Clear", tint = VoAccentBlue)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SealTypeSelector(selected: String, onSelect: (String) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         SealTypeChip(icon = Icons.Filled.Home, label = "Private (Free)", active = selected == "private", onClick = { onSelect("private") })
         SealTypeChip(icon = Icons.Filled.Business, label = "Commercial", active = selected == "commercial", onClick = { onSelect("commercial") })
     }
@@ -699,15 +707,16 @@ private fun SealButton(label: String, enabled: Boolean, busy: Boolean, onClick: 
         enabled = enabled,
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .heightIn(min = 54.dp)
             .alpha(if (enabled) 1f else 0.4f),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = 54.dp)
                 .background(Brush.linearGradient(listOf(VoGold, VoGoldDark))),
             contentAlignment = Alignment.Center
         ) {
@@ -720,7 +729,8 @@ private fun SealButton(label: String, enabled: Boolean, busy: Boolean, onClick: 
                     fontFamily = JetBrainsMono,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
-                    letterSpacing = 1.2.sp
+                    letterSpacing = 1.2.sp,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -770,7 +780,7 @@ private fun PipelineStepRow(step: SealPipelineStep) {
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(step.name, color = VoTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(step.detail, color = VoAccentBlue, fontSize = 11.sp, maxLines = 1)
+                Text(step.detail, color = VoAccentBlue, fontSize = 11.sp)
             }
         }
     }
@@ -817,7 +827,7 @@ private fun ResultsCard(result: SealResult, documentName: String, viewModel: Ver
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             VoIdField("Document", documentName.ifBlank { "Sealed document" })
-            VoIdField("SHA-512", result.sha512.take(16) + "…" + result.sha512.takeLast(16), valueColor = VoGreen)
+            VoIdField("SHA-512", result.sha512, valueColor = VoGreen)
             VoIdField("Sealed", sealedAt)
         VoIdField("Seal ID", result.sealId, valueColor = VoTextPrimary, lastRow = result.priorChain.isEmpty())
             if (result.priorChain.isNotEmpty()) {
@@ -925,7 +935,9 @@ private fun HashRow(label: String, value: String, valueColor: Color) {
                 .border(1.dp, VoBorder.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                 .padding(14.dp)
         ) {
-            Text(value, fontFamily = JetBrainsMono, fontSize = 12.sp, color = valueColor)
+            SelectionContainer {
+                Text(value, fontFamily = JetBrainsMono, fontSize = 12.sp, color = valueColor)
+            }
         }
     }
 }
@@ -935,22 +947,33 @@ private fun DownloadButton(label: String, primary: Boolean, modifier: Modifier =
     val bg = if (primary) Brush.horizontalGradient(listOf(VoGold, VoGoldSoft.copy(alpha = 0.85f))) else null
     Button(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (primary) Color.Transparent else VoAccentBlue.copy(alpha = 0.08f),
             contentColor = if (primary) VoBackground else VoAccentBlue
         ),
         border = if (!primary) androidx.compose.foundation.BorderStroke(1.dp, VoAccentBlue) else null,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
     ) {
         Box(
-            modifier = if (bg != null) Modifier.fillMaxSize().background(bg) else Modifier.fillMaxSize(),
+            modifier = if (bg != null) Modifier.fillMaxWidth().heightIn(min = 48.dp).background(bg) else Modifier.fillMaxWidth().heightIn(min = 48.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(label, fontSize = 12.sp, fontWeight = if (primary) FontWeight.Bold else FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    label,
+                    fontSize = 12.sp,
+                    fontWeight = if (primary) FontWeight.Bold else FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }

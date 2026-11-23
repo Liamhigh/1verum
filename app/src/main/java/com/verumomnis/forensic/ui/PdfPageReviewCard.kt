@@ -8,7 +8,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -274,10 +277,18 @@ internal fun PdfPageReviewDialog(
         onDismissRequest = onDismiss, containerColor = VoNavy2,
         title = { Text("Review PDF pages", color = VoHeading) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(record.fileName, color = VoTextPrimary)
                 record.coverage.retryAttempt?.let {
-                    Text("Saved retry attempt: ${it.id}", color = VoAccentBlue, fontSize = 11.sp)
+                    SelectionContainer {
+                        Text("Saved retry attempt: ${it.id}", color = VoAccentBlue, fontSize = 11.sp)
+                    }
+                }
+                SelectionContainer {
+                    Text("Source SHA-512: ${record.sha512}", color = VoTextMuted, fontSize = 10.sp)
                 }
                 initialPage?.let {
                     Text("Search result · original page $it", color = VoAccentBlue, fontSize = 12.sp)
@@ -293,7 +304,7 @@ internal fun PdfPageReviewDialog(
                     color = VoGold, fontSize = 12.sp)
                 coverage.documentFailure?.let { Text(it, color = VoGold, fontSize = 12.sp) }
                 if (remaining.isEmpty() && usable) Text("No unread, failed or skipped pages remain. OCR accuracy still needs manual review.", color = VoTextMuted)
-                LazyColumn(Modifier.heightIn(max = 330.dp), state = listState) {
+                LazyColumn(Modifier.heightIn(max = 240.dp), state = listState) {
                     items(sortedPages, key = { it.page }) { page ->
                         Row(Modifier.fillMaxWidth()) {
                             Checkbox(

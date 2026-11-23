@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.core.Constitution
@@ -88,7 +90,8 @@ fun VoCard(title: String, icon: ImageVector? = null, content: @Composable () -> 
                 fontFamily = Cormorant,
                 fontWeight = FontWeight.Medium,
                 fontSize = 20.sp,
-                color = VoHeading
+                color = VoHeading,
+                modifier = Modifier.weight(1f)
             )
         }
         Spacer(Modifier.height(14.dp))
@@ -143,22 +146,11 @@ fun VoSerifHeading(
 @Composable
 fun VoIdField(label: String, value: String, valueColor: Color = VoTextPrimary, lastRow: Boolean = false) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Text(label.uppercase(), style = MonoLabel, color = VoAccentBlue, maxLines = 1)
-            Text(
-                value,
-                fontFamily = JetBrainsMono,
-                fontSize = 13.sp,
-                color = valueColor,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f)
-            )
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Text(label.uppercase(), style = MonoLabel, color = VoAccentBlue)
+            SelectionContainer {
+                Text(value, fontFamily = JetBrainsMono, fontSize = 13.sp, color = valueColor)
+            }
         }
         if (!lastRow) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(VoBorderRow))
@@ -218,7 +210,7 @@ fun VerumPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(48.dp).alpha(if (enabled) 1f else 0.4f),
+        modifier = modifier.heightIn(min = 48.dp).alpha(if (enabled) 1f else 0.4f),
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
@@ -226,10 +218,10 @@ fun VerumPrimaryButton(
             disabledContainerColor = Color.Transparent,
             disabledContentColor = VoBackground
         ),
-        contentPadding = PaddingValues(0.dp)
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
     ) {
         Box(
-            modifier = Modifier.fillMaxSize().background(VoGoldGradient),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).background(VoGoldGradient),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -238,7 +230,8 @@ fun VerumPrimaryButton(
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
                 letterSpacing = 1.sp,
-                color = VoBackground
+                color = VoBackground,
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -255,7 +248,7 @@ fun VerumSecondaryButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, if (enabled) VoAccentBlue else VoAccentBlue.copy(alpha = 0.4f)),
         colors = ButtonDefaults.outlinedButtonColors(
@@ -268,19 +261,20 @@ fun VerumSecondaryButton(
             fontFamily = JetBrainsMono,
             fontWeight = FontWeight.Medium,
             fontSize = 13.sp,
-            letterSpacing = 1.sp
+            letterSpacing = 1.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 4.dp)
         )
     }
 }
 
 @Composable
 fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(label, color = VoTextMuted, fontSize = 13.sp)
-        Text(value, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        SelectionContainer {
+            Text(value, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -405,7 +399,9 @@ fun HashDetailsExpander(label: String, hash: String, modifier: Modifier = Modifi
                     }
                     .padding(10.dp)
             ) {
-                Text(hash, fontFamily = JetBrainsMono, fontSize = 11.sp, color = VoTextPrimary, lineHeight = 16.sp)
+                SelectionContainer {
+                    Text(hash, fontFamily = JetBrainsMono, fontSize = 11.sp, color = VoTextPrimary, lineHeight = 16.sp)
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     if (copied) "Copied" else "Tap to copy",

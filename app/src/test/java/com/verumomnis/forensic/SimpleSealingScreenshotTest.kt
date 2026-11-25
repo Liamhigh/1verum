@@ -9,6 +9,10 @@ import com.verumomnis.forensic.identity.IdentityService
 import com.verumomnis.forensic.identity.InMemoryIdentityKeyStore
 import com.verumomnis.forensic.ui.VerumApp
 import com.verumomnis.forensic.ui.VerumViewModel
+import com.verumomnis.forensic.ui.SealDocumentScreen
+import com.verumomnis.forensic.ui.UiState
+import com.verumomnis.forensic.ui.SealPipelineStep
+import com.verumomnis.forensic.ui.SealPipelineStepStatus
 import com.verumomnis.forensic.ui.theme.VerumOmnisTheme
 import org.junit.Before
 import org.junit.Rule
@@ -56,5 +60,30 @@ class SimpleSealingScreenshotTest {
         compose.onNodeWithText("+ Optional details").assertExists()
         compose.onNodeWithText("Organisation Name").assertDoesNotExist()
         compose.onRoot().captureRoboImage("build/screenshots/simple-forensic-mode.png")
+    }
+
+    @Test fun activeForensicReportShowsOriginalPageProgressAndBackgroundGuidance() {
+        val app = RuntimeEnvironment.getApplication()
+        val vm = VerumViewModel(app, IdentityService(app, InMemoryIdentityKeyStore()))
+        val state = UiState(
+            sealBusy = true,
+            sealForensicRequested = true,
+            sealForensicRunning = true,
+            sealPdfName = "original-evidence.pdf",
+            forensicWorkDetail = "OCR page 76 done (76/244)",
+            forensicWorkPage = 76,
+            forensicWorkTotalPages = 244,
+            forensicWorkPercent = 36,
+            sealPipeline = listOf(SealPipelineStep(
+                "Forensic report", "Forensic report",
+                "OCR page 76 done (76/244)", SealPipelineStepStatus.PROCESSING
+            ))
+        )
+        compose.setContent {
+            VerumOmnisTheme { SealDocumentScreen(state, vm, onBack = {}) }
+        }
+        compose.onNodeWithText("Page 76 of 244").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Force-stopping the app", substring = true).assertExists()
+        compose.onRoot().captureRoboImage("build/screenshots/forensic-page-progress.png")
     }
 }

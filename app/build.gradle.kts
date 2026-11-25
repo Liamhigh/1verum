@@ -43,8 +43,8 @@ android {
         applicationId = "com.verumomnis.forensic"
         minSdk = 29
         targetSdk = 34
-        versionCode = 6
-        versionName = "5.2.13"
+        versionCode = 7
+        versionName = "5.2.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -242,6 +242,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.core.testing)
+    testImplementation(libs.androidx.work.testing)
     testImplementation(libs.androidx.junit)
     testImplementation(libs.androidx.ui.test.junit4)
     testImplementation(platform(libs.androidx.compose.bom))

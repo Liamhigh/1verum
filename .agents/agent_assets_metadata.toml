@@ -98,3 +98,17 @@ mtime_ms = 1795569684204
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/c5fd2b2c-6c4b-45de-9c5d-bc35afd4ef41/7c72064b-6fe8-4b14-8fcf-504241e8415c"
 storage_version_token = "1795569714911184"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "hJjNth1e2_IKKF1D4kpgo"
+uri = "file://generated-artifacts/background-report/Verum-Omnis-5.2.14.apk"
+type = "unspecified"
+title = "Verum Omnis 5.2.14 — background reports and OCR progress"
+description = "Signed Android APK, 94.02 MB. Adds page-by-page extraction/OCR status, persistent forensic report work, automatic vault delivery and completion notifications. Signature matches 5.2.13; install as an update without uninstalling."
+logical_id = "692b2874-378a-4cef-82dd-34237055c2a8"
+content_hash = "sha256:9f754bf84ba671fc39b29c748147e585a7e27a2147cf2fb8fab013f197e7392c"
+size = 94016892
+mtime_ms = 1795639778663
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/692b2874-378a-4cef-82dd-34237055c2a8/742ba894-4cc8-4666-bccc-2ea39c124e9b"
+storage_version_token = "1795639823214886"
+content_type = "application/octet-stream"

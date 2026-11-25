@@ -106,8 +106,18 @@ class PdfOcrExtractor(
                     stripper.endPage = i
                     // A broken page must not truncate the page list or hide later pages.
                     pageText.add(try { stripper.getText(doc).orEmpty().trim() } catch (_: Exception) { null })
+                    onPageProgress(PdfPageProgress(
+                        i, n,
+                        if (pageText.last().orEmpty().length >= thinPageChars)
+                            com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER
+                        else com.verumomnis.forensic.model.PageReadStatus.UNREAD,
+                        ocrAttempted = false,
+                        checkingTextLayer = true
+                    ))
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             // If parsing fails before the count is known, the renderer may recover it.
         }

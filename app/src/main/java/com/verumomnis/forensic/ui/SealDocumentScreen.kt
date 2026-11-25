@@ -249,6 +249,15 @@ fun SealDocumentScreen(
                 Spacer(Modifier.height(24.dp))
                 ResultsCard(result = result, documentName = state.sealPdfName, viewModel = viewModel, context = context, onVerifyClick = { openWebsiteVerify(context) })
             }
+            if (state.sealResult == null && state.websiteSealedFile?.isFile == true) {
+                Spacer(Modifier.height(16.dp))
+                OutlinedButton(
+                    onClick = { viewModel.shareWebsiteSealedFile(context) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save / share sealed source PDF", color = VoAccentBlue)
+                }
+            }
             if (!state.sealBusy && state.sealResult != null) {
                 TextButton(onClick = { viewModel.clearSealDocument() }) {
                     Text("Seal another document", color = VoAccentBlue)

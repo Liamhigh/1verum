@@ -26,6 +26,7 @@ import com.verumomnis.forensic.pdf.SealedPdfExporter
 import com.verumomnis.forensic.vault.EvidenceVault
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.io.File
 import java.time.Instant
@@ -35,7 +36,18 @@ import java.time.Instant
  * The source remains in the encrypted evidence vault; only its fingerprint and
  * non-secret link metadata are stored in WorkManager's input database.
  */
-class ForensicReportWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+class ForensicReportWorker @JvmOverloads constructor(
+    context: Context,
+    params: WorkerParameters,
+    private val vault: EvidenceVault = EvidenceVault(context),
+    private val identity: IdentityService = IdentityService(context),
+    private val extractPdf: (File, (com.verumomnis.forensic.engine.PdfPageProgress) -> Unit) -> com.verumomnis.forensic.engine.PdfExtractionResult =
+        { file, progress -> PdfOcrExtractor(context, onPageProgress = progress).extractWithCoverage(file) },
+    private val writeReport: (com.verumomnis.forensic.model.ForensicReport, String) -> File =
+        { report, sourceName -> SealedPdfExporter(context).exportReport(report, sourceName) },
+    private val anchorReport: (String) -> com.verumomnis.forensic.model.OtsAnchorResult =
+        { hash -> com.verumomnis.forensic.blockchain.OpenTimestampsService.anchor(hash) }
+) : CoroutineWorker(context, params) {
     companion object {
         const val INPUT_SOURCE_SHA512 = "source_sha512"
         const val INPUT_SOURCE_NAME = "source_name"
@@ -54,6 +66,9 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
         const val PROGRESS_TOTAL_PAGES = "total_pages"
 
         const val OUTPUT_REFERENCE = "report_reference"
+        const val OUTPUT_REPORT_PATH = "report_path"
+        const val OUTPUT_OTS_PATH = "report_ots_path"
+        const val OUTPUT_SCAN_PATH = "scan_snapshot_path"
         const val OUTPUT_PDF_PATH = "report_pdf_path"
         const val OUTPUT_SOURCE_NAME = "source_name"
         const val OUTPUT_LINK_ID = "link_id"
@@ -65,6 +80,14 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
 
     private val notificationId = (id.hashCode() and 0x3fffffff).coerceAtLeast(1)
     private val notifications by lazy { NotificationManagerCompat.from(applicationContext) }
+    private var savedReportPath: String? = null
+    private var savedReference: String? = null
+    private var savedScanPath: String? = null
+
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        createNotificationChannel()
+        return foregroundInfo("Starting report", "Preparing the sealed evidence", 1)
+    }
 
     override suspend fun doWork(): Result {
         createNotificationChannel()
@@ -89,7 +112,6 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
             return failure("The saved report job is missing required source information.")
         }
 
-        val vault = EvidenceVault(applicationContext)
         val sourceFile = File(applicationContext.cacheDir, "forensic-report-$id.pdf")
         try {
             val sourceArtifact = File(vault.evidenceRaw, "pdf_source_$sha512.pdf")
@@ -97,7 +119,7 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
             publish("Waiting for seal", "Keeping the report job active while the sealed PDF is saved", 2)
             var sealedSourceAvailable = false
             for (attempt in 0 until 300) {
-                if (isStopped) return failure("The report job was stopped before extraction began.")
+                if (isStopped) throw CancellationException("Report work was stopped.")
                 val link = vault.listDocumentLinks().firstOrNull { it.id == linkId }
                 val sealedFile = link?.sealedPdfPath?.let { path ->
                     runCatching { vault.resolveDocumentPath(path) }.getOrNull()
@@ -117,14 +139,18 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
             }
 
             publish("Extracting PDF", "Reading original pages", 5)
-            val extraction = PdfOcrExtractor(applicationContext, onPageProgress = { progress ->
+            val extraction = extractPdf(sourceFile) { progress ->
+                if (isStopped) throw CancellationException("Report work was stopped.")
                 val percent = if (progress.totalPages > 0) {
-                    (8 + (62 * progress.page / progress.totalPages)).coerceIn(8, 70)
+                    if (progress.checkingTextLayer) 5 + 15 * progress.page / progress.totalPages
+                    else (20 + (50 * (progress.page - if (progress.inProgress) 1 else 0) / progress.totalPages)).coerceIn(20, 70)
                 } else 8
-                val detail = if (progress.ocrAttempted) {
-                    "OCR page ${progress.page} done (${progress.page}/${progress.totalPages})"
-                } else {
-                    "Page ${progress.page} read from PDF text (${progress.page}/${progress.totalPages})"
+                val detail = when {
+                    progress.checkingTextLayer -> "Checking PDF text · page ${progress.page} of ${progress.totalPages}"
+                    progress.inProgress -> "Reading scanned page ${progress.page} of ${progress.totalPages} with on-device OCR"
+                    progress.status == com.verumomnis.forensic.model.PageReadStatus.OCR -> "OCR page ${progress.page} done (${progress.page}/${progress.totalPages})"
+                    progress.status == com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER -> "Page ${progress.page} read from PDF text (${progress.page}/${progress.totalPages})"
+                    else -> "Page ${progress.page} of ${progress.totalPages}: ${progress.status.name.lowercase()} · review required"
                 }
                 publish(
                     "Extracting PDF",
@@ -133,13 +159,27 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
                     progress.page,
                     progress.totalPages
                 )
-            }).extractWithCoverage(sourceFile)
+            }
             vault.storePdfExtraction("DOC001", sourceName, sha512, extraction.coverage)
             require(extraction.text.isNotBlank()) {
                 "No readable text was extracted. No report was created. ${extraction.coverage.summary()}"
             }
 
             publish("Analysing evidence", "Running the on-device forensic checks", 73)
+            // Workers may restart before an Activity exists. Use the same verified
+            // local rules and already-installed runtime as an interactive scan.
+            val ruleRegistry = com.verumomnis.forensic.update.RuleRegistry.getInstance(applicationContext)
+            val localRules = com.verumomnis.forensic.update.LocalRuleStore.getInstance(applicationContext)
+            com.verumomnis.forensic.engine.contradiction.ContradictionDetectors.downloadedRulesProvider = {
+                com.verumomnis.forensic.update.DownloadedRules.merged(
+                    ruleRegistry.currentRules(), localRules.promotedRules()
+                )
+            }
+            if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
+                com.verumomnis.forensic.llm.LlamaCppGemma3Runtime.discover(applicationContext.filesDir)?.let {
+                    com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime = it
+                }
+            }
             val now = Instant.now()
             val document = EvidenceDocument(
                 evidenceId = "DOC001",
@@ -157,9 +197,15 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
                 caseName = sourceName.removeSuffix(".pdf"),
                 selectedVenueCode = venueCode
             )
+            val signedScanSeal = identity.signSeal(scan.seal)?.let { scan.seal.copy(identityProof = it) }
+                ?: scan.seal
+            val snapshotFile = File(vault.findings, "report_work_$id.json")
+            snapshotFile.writeText(Json.encodeToString(
+                ReportWorkSnapshot(scan.findings, signedScanSeal, scan.g3Registry?.allRecords().orEmpty())
+            ))
+            savedScanPath = snapshotFile.absolutePath
 
             publish("Writing report", "Preparing the sealed forensic PDF", 86)
-            val identity = IdentityService(applicationContext)
             val device = identity.deviceIdentity() ?: identity.initializeDevice()
             val findingsName = FindingsJsonEmitter.findingsFileName(sourceName.removeSuffix(".pdf"), now)
             val findingsPath = File(vault.findings, findingsName).absolutePath
@@ -170,17 +216,25 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
                 deviceId = device.deviceId,
                 publicKeyFingerprint = device.publicKeyFingerprint,
                 findingsJsonPath = findingsPath,
-                narrativeWriter = com.verumomnis.forensic.engine.Gemma3ReportWriter
+                narrativeWriter = com.verumomnis.forensic.engine.NarrativeWriterSelector.select(
+                    reportWriterModel = null,
+                    hasResearch = false,
+                    gemma3RuntimeAvailable = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()
+                )
             )
             val signedReport = identity.signSeal(unsigned.seal)?.let { proof ->
                 unsigned.copy(seal = unsigned.seal.copy(identityProof = proof))
             } ?: unsigned
-            vault.storeReport(signedReport)
+            savedReportPath = vault.storeReport(signedReport).absolutePath
+            savedReference = signedReport.reference
+            val parentLink = vault.listDocumentLinks().singleOrNull { it.id == linkId }
+                ?: error("The source document's vault record is missing.")
+            vault.saveDocumentLink(parentLink.copy(reportReference = signedReport.reference))
             vault.storeFinding(
                 "${signedReport.reference}_${now.toEpochMilli()}_report.txt",
                 signedReport.body
             )
-            val pdf = SealedPdfExporter(applicationContext).exportReport(signedReport, sourceName)
+            val pdf = vault.retainReportPdf(writeReport(signedReport, sourceName))
             val link = vault.listDocumentLinks().singleOrNull { it.id == linkId }
                 ?: error("The source document's vault record is missing.")
             vault.saveDocumentLink(
@@ -190,16 +244,28 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
                 )
             )
 
+            publish("Timestamp", "Submitting the forensic report fingerprint", 98)
+            val anchor = anchorReport(signedReport.seal.sha512)
+            val anchorFile = File(vault.seals, "report_work_$id.ots.json")
+            anchorFile.writeText(Json.encodeToString(anchor))
+            anchor.otsProofBase64?.takeIf { it.isNotBlank() }?.let {
+                vault.storeOtsProof(signedReport.seal.shortcode, it)
+            }
             publish("Complete", "Report saved to the Evidence Vault", 100)
             postCompletionNotification(sourceName, signedReport.reference)
             return Result.success(
                 Data.Builder()
                     .putString(OUTPUT_REFERENCE, signedReport.reference)
+                    .putString(OUTPUT_REPORT_PATH, savedReportPath)
+                    .putString(OUTPUT_OTS_PATH, anchorFile.absolutePath)
+                    .putString(OUTPUT_SCAN_PATH, savedScanPath)
                     .putString(OUTPUT_PDF_PATH, pdf.absolutePath)
                     .putString(OUTPUT_SOURCE_NAME, sourceName)
                     .putString(OUTPUT_LINK_ID, linkId)
                     .build()
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             val message = error.message?.takeIf { it.isNotBlank() }
                 ?: "The report could not be completed. The sealed source PDF remains in the vault."
@@ -231,7 +297,14 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
     }
 
     private fun failure(message: String) = Result.failure(
-        Data.Builder().putString(OUTPUT_ERROR, message).build()
+        Data.Builder()
+            .putString(OUTPUT_ERROR, message.take(2000))
+            .putString(OUTPUT_REFERENCE, savedReference)
+            .putString(OUTPUT_REPORT_PATH, savedReportPath)
+            .putString(OUTPUT_SOURCE_NAME, inputData.getString(INPUT_SOURCE_NAME))
+            .putString(OUTPUT_SCAN_PATH, savedScanPath)
+            .putString(OUTPUT_LINK_ID, inputData.getString(INPUT_LINK_ID))
+            .build()
     )
 
     private fun foregroundInfo(stage: String, detail: String, percent: Int): ForegroundInfo {
@@ -246,6 +319,7 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
     private fun progressNotification(stage: String, detail: String, percent: Int) =
         NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentTitle("Verum Omnis · Forensic report")
             .setContentText("$stage — $detail")
             .setStyle(NotificationCompat.BigTextStyle().bigText("$stage — $detail"))
@@ -261,6 +335,7 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
                 notificationId + 1,
                 NotificationCompat.Builder(applicationContext, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_launcher_foreground)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                     .setContentTitle("Forensic report ready")
                     .setContentText("$sourceName · $reference")
                     .setAutoCancel(true)
@@ -276,6 +351,7 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
                 notificationId + 1,
                 NotificationCompat.Builder(applicationContext, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_launcher_foreground)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                     .setContentTitle("Forensic report needs attention")
                     .setContentText(sourceName.ifBlank { message })
                     .setStyle(NotificationCompat.BigTextStyle().bigText(message))
@@ -289,6 +365,7 @@ class ForensicReportWorker(context: Context, params: WorkerParameters) : Corouti
     private fun openAppPendingIntent(): PendingIntent {
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("open_evidence_vault", true)
         }
         return PendingIntent.getActivity(
             applicationContext,

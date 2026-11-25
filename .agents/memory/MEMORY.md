@@ -9,3 +9,4 @@
 - [PDF retry scope](pdf-retry-scope.md) — retries are explicitly PDF-only; never imply that they revise an earlier sealed mixed-evidence case.
 - [Saved page search placement](saved-text-search-ui.md) — the user chose inline search; preserve exact saved-record and original-page navigation.
 - [Forensic report precision](forensic-report-precision.md) — test source-backed conflicts, not result counts; unrelated signals in the same dossier do not corroborate a claim.
+- [Android scan continuity](android-scan-continuity.md) — show actual page/OCR progress; ordinary closing or rotation must not discard report work.

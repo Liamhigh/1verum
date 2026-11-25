@@ -74,6 +74,7 @@ import com.verumomnis.forensic.vault.CaseMemory
 import com.verumomnis.forensic.vault.EvidenceVault
 import com.verumomnis.forensic.work.ForensicReportWorkScheduler
 import com.verumomnis.forensic.work.ForensicReportWorker
+import com.verumomnis.forensic.work.DocumentSealScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -346,8 +347,8 @@ class VerumViewModel(
     val state: StateFlow<UiState> = _state.asStateFlow()
     @Volatile private var activePdfRetryCancellation: AtomicBoolean? = null
     private var forensicWorkObserver: Observer<WorkInfo?>? = null
-    private var forensicWorkObservedId: UUID? = null
     private var forensicWorkLiveData: LiveData<WorkInfo?>? = null
+    @Volatile private var disposed = false
 
     private val documents = mutableListOf<EvidenceDocument>()
     private val audios = mutableListOf<AudioEvidence>()
@@ -614,6 +615,7 @@ class VerumViewModel(
                 reportPdfSourceName = sourceName,
                 sealForensicRequested = true,
                 sealForensicRunning = true,
+                sealBusy = true,
                 sealPipeline = it.sealPipeline.withForensicStep(
                     SealPipelineStepStatus.PROCESSING,
                     "Restoring report progress"
@@ -624,17 +626,25 @@ class VerumViewModel(
     }
 
     private fun observeForensicReportWork(id: UUID) {
+        // Initial sealing can finish after its screen has been destroyed. The
+        // queued worker must continue, but must not reattach a cleared ViewModel.
+        if (disposed) return
         forensicWorkObserver?.let { observer ->
             forensicWorkLiveData?.removeObserver(observer)
         }
         val observer = Observer<WorkInfo?> { info ->
             if (info == null) return@Observer
             val terminal = info.state.isFinished
-            val data = if (info.state == WorkInfo.State.SUCCEEDED) info.outputData else info.progress
+            val data = if (terminal) info.outputData else info.progress
             val stage = data.getString(ForensicReportWorker.PROGRESS_STAGE).orEmpty()
                 .ifBlank { if (info.state == WorkInfo.State.SUCCEEDED) "Complete" else "Preparing report" }
             val detail = data.getString(ForensicReportWorker.PROGRESS_DETAIL).orEmpty()
-                .ifBlank { if (info.state == WorkInfo.State.SUCCEEDED) "Report saved to the Evidence Vault" else "Waiting for background processing" }
+                .ifBlank {
+                    if (info.state == WorkInfo.State.SUCCEEDED) "Report saved to the Evidence Vault"
+                    else if (terminal) data.getString(ForensicReportWorker.OUTPUT_ERROR)
+                        ?: "Report job stopped; saved evidence was kept"
+                    else "Waiting for background processing"
+                }
             val percent = data.getInt(ForensicReportWorker.PROGRESS_PERCENT, if (terminal) 100 else 0)
             val page = data.getInt(ForensicReportWorker.PROGRESS_PAGE, 0)
             val totalPages = data.getInt(ForensicReportWorker.PROGRESS_TOTAL_PAGES, 0)
@@ -643,8 +653,9 @@ class VerumViewModel(
             _state.update { current ->
                 current.copy(
                     sealForensicRequested = true,
-                    sealBusy = if (terminal) false else current.sealBusy,
+                    sealBusy = running || terminal && !data.getString(ForensicReportWorker.OUTPUT_REPORT_PATH).isNullOrBlank(),
                     sealForensicRunning = running,
+                    reportPdfGenerating = running,
                     forensicWorkStage = stage,
                     forensicWorkDetail = detail,
                     forensicWorkPercent = percent.coerceIn(0, 100),
@@ -662,12 +673,16 @@ class VerumViewModel(
             }
             when (info.state) {
                 WorkInfo.State.SUCCEEDED -> loadCompletedForensicWork(data)
-                WorkInfo.State.FAILED -> _state.update {
-                    it.copy(
-                        sealForensicError = data.getString(ForensicReportWorker.OUTPUT_ERROR)
-                            ?: "The forensic report could not be completed. The sealed document remains in the vault.",
-                        reportPdfGenerating = false
-                    )
+                WorkInfo.State.FAILED -> {
+                    if (!data.getString(ForensicReportWorker.OUTPUT_REPORT_PATH).isNullOrBlank()) {
+                        loadCompletedForensicWork(data, failed = true)
+                    } else _state.update {
+                        it.copy(
+                            sealForensicError = data.getString(ForensicReportWorker.OUTPUT_ERROR)
+                                ?: "The forensic report could not be completed. The sealed document remains in the vault.",
+                            reportPdfGenerating = false
+                        )
+                    }
                 }
                 WorkInfo.State.CANCELLED -> _state.update {
                     it.copy(
@@ -679,25 +694,49 @@ class VerumViewModel(
             }
         }
         forensicWorkObserver = observer
-        forensicWorkObservedId = id
         val liveData = WorkManager.getInstance(getApplication()).getWorkInfoByIdLiveData(id)
         forensicWorkLiveData = liveData
         liveData.observeForever(observer)
     }
 
-    private fun loadCompletedForensicWork(data: androidx.work.Data) {
+    private fun loadCompletedForensicWork(data: androidx.work.Data, failed: Boolean = false) {
         val reference = data.getString(ForensicReportWorker.OUTPUT_REFERENCE).orEmpty()
         val sourceName = data.getString(ForensicReportWorker.OUTPUT_SOURCE_NAME).orEmpty()
         val pdfPath = data.getString(ForensicReportWorker.OUTPUT_PDF_PATH).orEmpty()
+        val reportPath = data.getString(ForensicReportWorker.OUTPUT_REPORT_PATH).orEmpty()
         val linkId = data.getString(ForensicReportWorker.OUTPUT_LINK_ID).orEmpty()
         viewModelScope.launch(Dispatchers.IO) {
-            val report = vault.listReports().firstOrNull { it.reference == reference }
+            val report = runCatching {
+                val file = File(reportPath)
+                vault.documentPath(file)
+                Json.decodeFromString(ForensicReport.serializer(), file.readText())
+            }.getOrNull()
             val pdf = File(pdfPath).takeIf { it.isFile && it.length() > 0L }
             val link = vault.listDocumentLinks().firstOrNull { it.id == linkId }
+            val scan = data.getString(ForensicReportWorker.OUTPUT_SCAN_PATH)?.let { path ->
+                runCatching {
+                    val file = File(path)
+                    vault.documentPath(file)
+                    Json.decodeFromString(com.verumomnis.forensic.work.ReportWorkSnapshot.serializer(), file.readText())
+                }.getOrNull()
+            }
+            val anchor = data.getString(ForensicReportWorker.OUTPUT_OTS_PATH)?.let { path ->
+                runCatching { Json.decodeFromString(OtsAnchorResult.serializer(), File(path).readText()) }.getOrNull()
+            }
             _state.update {
                 it.copy(
                     report = report,
+                    scanResult = scan?.let { saved ->
+                        ScanResult(
+                            saved.findings, saved.seal,
+                            com.verumomnis.forensic.engine.contradiction.G3CandidateRegistry.restore(saved.candidates)
+                        )
+                    },
+                    findingsJsonPath = report?.findingsJsonPath.orEmpty(),
+                    g3Candidates = scan?.candidates.orEmpty(),
                     sealReportReference = reference,
+                    sealBusy = false,
+                    sealForensicRunning = false,
                     reportPdfFile = pdf,
                     reportPdfGenerating = false,
                     reportPdfError = if (pdf == null) "The report was created, but its PDF could not be loaded from the vault." else "",
@@ -707,13 +746,28 @@ class VerumViewModel(
                     websiteSealedFile = link?.sealedPdfPath?.let { path ->
                         runCatching { vault.resolveDocumentPath(path) }.getOrNull()
                     },
-                    sealForensicError = "",
+                    sealForensicError = if (failed) data.getString(ForensicReportWorker.OUTPUT_ERROR).orEmpty() else "",
+                    otsResult = anchor ?: it.otsResult,
+                    jurisdiction = report?.jurisdiction ?: it.jurisdiction,
+                    files = if (link == null) it.files else listOf(
+                        FileEntry(sourceName, "pdf",
+                            if (report?.extractionCoverage?.any { c -> c.coverage.incomplete } == true)
+                                "scanned · incomplete page coverage" else "scanned",
+                            link.sourceSha512)
+                    ),
+                    scanLog = if (report?.extractionCoverage?.any { c -> c.coverage.incomplete } == true)
+                        "Report saved · WARNING: incomplete page coverage; see report"
+                        else "Forensic report saved to the Evidence Vault",
                     sealPipeline = it.sealPipeline.withForensicStep(
                         SealPipelineStepStatus.COMPLETE,
-                        if (pdf == null) "Report saved; PDF needs attention" else "Report saved to the Evidence Vault"
+                        if (pdf == null) "Report saved; PDF needs attention"
+                        else if (report?.extractionCoverage?.any { c -> c.coverage.incomplete } == true)
+                            "Report saved with incomplete page coverage — review warnings"
+                        else "Report saved to the Evidence Vault"
                     )
                 )
             }
+            computeTrustScore()
             loadPdfPageReview()
             refreshVaultStats()
         }
@@ -729,6 +783,7 @@ class VerumViewModel(
     }
 
     override fun onCleared() {
+        disposed = true
         forensicWorkObserver?.let { observer ->
             forensicWorkLiveData?.removeObserver(observer)
         }
@@ -1369,9 +1424,9 @@ class VerumViewModel(
                     websiteSealDir(),
                     SealedOutputNames.sealedDocument(originalName, result.sealId, now.toEpochMilli())
                 )
+                outFile.writeBytes(result.sealedPdf)
                 link = link.copy(sealedPdfPath = vault.documentPath(outFile))
                 vault.saveDocumentLink(link)
-                outFile.writeBytes(result.sealedPdf)
                 _state.update {
                     it.copy(
                         websiteSealedFile = outFile,
@@ -1394,7 +1449,13 @@ class VerumViewModel(
 
     /** Select a PDF for the VO-DSS-1.2 Seal Document screen. */
     fun selectPdfForSealing(bytes: ByteArray, name: String, size: Long) {
-        if (_state.value.sealBusy) return
+        if (_state.value.sealBusy || _state.value.sealForensicRunning) return
+        forensicWorkObserver?.let { forensicWorkLiveData?.removeObserver(it) }
+        forensicWorkObserver = null
+        forensicWorkLiveData = null
+        getApplication<Application>().getSharedPreferences(
+            ForensicReportWorkScheduler.PREFS, android.content.Context.MODE_PRIVATE
+        ).edit().clear().apply()
         _state.update {
             it.copy(
                 sealPdfBytes = bytes,
@@ -1406,6 +1467,11 @@ class VerumViewModel(
                 sealForensicRunning = false,
                 sealForensicError = "",
                 sealReportReference = "",
+                forensicWorkStage = "",
+                forensicWorkDetail = "",
+                forensicWorkPercent = 0,
+                forensicWorkPage = 0,
+                forensicWorkTotalPages = 0,
                 sealPipeline = UiState.defaultSealPipeline(),
                 websiteSealStatus = "Selected $name (${formatFileSize(size)})"
             )
@@ -1417,7 +1483,7 @@ class VerumViewModel(
     }
 
     fun setSealMode(mode: String) {
-        if (_state.value.sealBusy || mode !in setOf("seal-only", "forensic")) return
+        if (_state.value.sealBusy || _state.value.sealForensicRunning || mode !in setOf("seal-only", "forensic")) return
         _state.update { it.copy(sealMode = mode) }
     }
 
@@ -1438,7 +1504,13 @@ class VerumViewModel(
     }
 
     fun clearSealDocument() {
-        if (_state.value.sealBusy) return
+        if (_state.value.sealBusy || _state.value.sealForensicRunning) return
+        forensicWorkObserver?.let { forensicWorkLiveData?.removeObserver(it) }
+        forensicWorkObserver = null
+        forensicWorkLiveData = null
+        getApplication<Application>().getSharedPreferences(
+            ForensicReportWorkScheduler.PREFS, android.content.Context.MODE_PRIVATE
+        ).edit().clear().apply()
         _state.update {
             it.copy(
                 sealPdfBytes = null,
@@ -1453,6 +1525,11 @@ class VerumViewModel(
                 sealForensicRunning = false,
                 sealForensicError = "",
                 sealReportReference = "",
+                forensicWorkStage = "",
+                forensicWorkDetail = "",
+                forensicWorkPercent = 0,
+                forensicWorkPage = 0,
+                forensicWorkTotalPages = 0,
                 passwordProtect = false,
                 sealPassword = "",
                 sealPasswordConfirm = "",
@@ -1474,7 +1551,7 @@ class VerumViewModel(
      * Mirrors the web sealer flow and stores the sealed PDF for sharing/download.
      */
     fun sealDocument(now: Instant = Instant.now()) {
-        if (_state.value.sealBusy) return
+        if (_state.value.sealBusy || _state.value.sealForensicRunning) return
         val request = _state.value
         if (request.scanning || request.reportPdfGenerating) {
             _state.update { it.copy(sealError = "Please wait for the current analysis or report PDF to finish.") }
@@ -1498,6 +1575,7 @@ class VerumViewModel(
         }
 
         val forensic = request.sealMode == "forensic"
+        if (forensic) clearCase()
         _state.update {
             it.copy(
                 sealBusy = true, sealError = "", sealResult = null,
@@ -1515,7 +1593,7 @@ class VerumViewModel(
         }
 
         var scheduledForensicWorkId: UUID? = null
-        viewModelScope.launch(Dispatchers.IO) {
+        DocumentSealScope.scope.launch {
             runCatching {
                 val sourceHash = vault.preservePdfSource(bytes)
                 var link = newDocumentLink(name, sourceHash, now, forensic)
@@ -1619,9 +1697,9 @@ class VerumViewModel(
                     websiteSealDir(),
                     SealedOutputNames.sealedDocument(name, result.sealId, now.toEpochMilli())
                 )
+                outFile.writeBytes(result.sealedPdf)
                 link = link.copy(sealedPdfPath = vault.documentPath(outFile))
                 vault.saveDocumentLink(link)
-                outFile.writeBytes(result.sealedPdf)
                 // The pipeline's own OTS result carries the pending proof
                 // (DocumentSealer ran with anchorToBlockchain = false, so
                 // result.ots is null by design — do not read it here).
@@ -1631,9 +1709,9 @@ class VerumViewModel(
                         websiteSealDir(),
                         SealedOutputNames.timestampProof(name, result.sealId, now.toEpochMilli())
                     )
+                    proofFile.writeBytes(proof)
                     link = link.copy(timestampProofPath = vault.documentPath(proofFile))
                     vault.saveDocumentLink(link)
-                    proofFile.writeBytes(proof)
                 }
 
                 _state.update {
@@ -1663,7 +1741,7 @@ class VerumViewModel(
                 // applied, the same document goes through durable background
                 // extraction and report generation. WorkManager retains the job if
                 // the screen is closed, the app is swiped away, or the device rotates.
-                if (forensic) {
+                if (forensic && _state.value.sealForensicRunning) {
                     updatePipelineStep(
                         "Forensic report",
                         SealPipelineStepStatus.PROCESSING,
@@ -1673,7 +1751,7 @@ class VerumViewModel(
                 }
                 _state.update {
                     it.copy(
-                        sealBusy = false,
+                        sealBusy = forensic && it.sealForensicRunning,
                         sealForensicRunning = if (forensic) it.sealForensicRunning else false,
                         reportPdfSourceName = if (forensic) name else it.reportPdfSourceName
                     )

@@ -62,6 +62,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,7 +106,7 @@ fun VerumApp(
     initialMenuOpen: Boolean = false
 ) {
     val state by viewModel.state.collectAsState()
-    var screen by remember { mutableStateOf(runCatching { Screen.valueOf(initialScreen) }
+    var screen by rememberSaveable { mutableStateOf(runCatching { Screen.valueOf(initialScreen) }
         .getOrDefault(Screen.LANDING).let { if (it == Screen.SCAN_HOME) Screen.SEAL_DOCUMENT else it }) }
     var showMenu by remember { mutableStateOf(initialMenuOpen) }
     var confirmNewScan by remember { mutableStateOf(false) }

@@ -53,6 +53,9 @@ internal fun extractPdfPages(
                     // Count failures too: broken pages must not defeat the OCR work cap.
                     attempts++
                     attempted = true
+                    onPageProgress(PdfPageProgress(
+                        index + 1, count ?: 0, PageReadStatus.OCR, true, inProgress = true
+                    ))
                     try {
                         val recognised = session.recognise(index).trim()
                         if (recognised.isBlank()) PageReadStatus.UNREAD to "ocr_returned_no_text"

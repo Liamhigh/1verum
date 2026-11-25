@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import com.verumomnis.forensic.model.GpsRecord
 import java.util.UUID
@@ -25,6 +26,7 @@ object ForensicReportWorkScheduler {
         gps: GpsRecord?
     ): UUID {
         val request = OneTimeWorkRequestBuilder<ForensicReportWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setInputData(
                 Data.Builder()
                     .putString(ForensicReportWorker.INPUT_SOURCE_SHA512, sourceSha512)

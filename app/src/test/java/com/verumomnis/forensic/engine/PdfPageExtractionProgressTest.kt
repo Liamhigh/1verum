@@ -27,6 +27,7 @@ class PdfPageExtractionProgressTest {
         assertEquals(
             listOf(
                 PdfPageProgress(1, 2, PageReadStatus.TEXT_LAYER, ocrAttempted = false),
+                PdfPageProgress(2, 2, PageReadStatus.OCR, ocrAttempted = true, inProgress = true),
                 PdfPageProgress(2, 2, PageReadStatus.OCR, ocrAttempted = true)
             ),
             updates

@@ -14,6 +14,16 @@ package com.verumomnis.forensic.engine.contradiction
  */
 class G3CandidateRegistry(private val g3Model: String = "gemma-3-4b-it") {
 
+    companion object {
+        /** Reconnects a background scan's candidate review without changing candidate IDs or status. */
+        fun restore(records: List<FindingsJsonEmitter.FindingsContradictionRecord>): G3CandidateRegistry =
+            G3CandidateRegistry().apply {
+                records.forEach { candidates[it.contradictionId] = it }
+                counter = records.mapNotNull { it.contradictionId.substringAfterLast('-').toIntOrNull() }
+                    .maxOrNull() ?: 0
+            }
+    }
+
     private val candidates = linkedMapOf<String, FindingsJsonEmitter.FindingsContradictionRecord>()
     private val audit = mutableListOf<AuditEntry>()
     private var counter = 0

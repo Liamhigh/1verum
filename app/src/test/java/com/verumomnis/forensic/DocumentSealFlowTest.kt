@@ -1,6 +1,8 @@
 package com.verumomnis.forensic
 
 import android.app.Application
+import android.content.Context
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
@@ -26,6 +28,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import androidx.work.Configuration
+import androidx.work.ListenableWorker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.verumomnis.forensic.work.ForensicReportWorker
 import java.io.File
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
@@ -63,11 +71,43 @@ class DocumentSealFlowTest {
         },
         inspectOptions: (DocumentSealer.SealOptions) -> Unit = {},
         coverage: PdfExtractionCoverage? = null,
+        initializeWorkManager: Boolean = true,
         anchor: () -> OpenTimestampsClient.OtsResult = {
             OpenTimestampsClient.OtsResult.Failure("Offline fixture")
         }
-    ) = VerumViewModel(
-        application = app, identityService = IdentityService(app, InMemoryIdentityKeyStore()),
+    ): VerumViewModel {
+        val workerVault = com.verumomnis.forensic.vault.EvidenceVault(File(app.filesDir, "vault"),
+            masterKeyProvider = { javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES") })
+        val workerIdentity = IdentityService(app, InMemoryIdentityKeyStore())
+        if (initializeWorkManager) WorkManagerTestInitHelper.initializeTestWorkManager(
+            app,
+            Configuration.Builder().setWorkerFactory(object : WorkerFactory() {
+                override fun createWorker(
+                    appContext: Context,
+                    workerClassName: String,
+                    workerParameters: WorkerParameters
+                ): ListenableWorker? {
+                    if (workerClassName != ForensicReportWorker::class.java.name) return null
+                    return ForensicReportWorker(
+                        appContext, workerParameters, workerVault, workerIdentity,
+                        extractPdf = { _, progress ->
+                            extractionCalls.incrementAndGet()
+                            val savedCoverage = coverage ?: PdfExtractionCoverage(documentFailure = "Synthetic legacy extractor")
+                            savedCoverage.pages.forEach { page ->
+                                progress(com.verumomnis.forensic.engine.PdfPageProgress(
+                                    page.page, savedCoverage.totalPages ?: 0, page.status, page.ocrAttempted
+                                ))
+                            }
+                            PdfExtractionResult(text, savedCoverage)
+                        },
+                        writeReport = { report, source -> writer(report, source) },
+                        anchorReport = { hash -> offline.anchor(hash) }
+                    )
+                }
+            }).build()
+        )
+        return VerumViewModel(
+        application = app, identityService = workerIdentity,
         vault = com.verumomnis.forensic.vault.EvidenceVault(File(app.filesDir, "vault"),
             masterKeyProvider = { javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES") }),
         blockchainService = offline, reportPdfWriter = writer,
@@ -90,11 +130,15 @@ class DocumentSealFlowTest {
                 PdfExtractionResult(text, coverage ?: PdfExtractionCoverage(documentFailure = "Synthetic legacy extractor"))
             }
         )
-    )
+        )
+    }
 
     private fun await(predicate: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-        while (!predicate() && System.nanoTime() < deadline) Thread.sleep(10)
+        while (!predicate() && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
         assertTrue("Workflow did not finish within the test deadline", predicate())
     }
 
@@ -217,7 +261,7 @@ class DocumentSealFlowTest {
         vm.setSealMode("forensic")
         vm.sealDocument(now)
         try {
-            assertTrue(entered.await(15, TimeUnit.SECONDS))
+            await { entered.count == 0L }
             assertTrue(vm.state.value.sealBusy)
             assertTrue(vm.state.value.sealForensicRunning)
             vm.setSealMode("seal-only")
@@ -240,6 +284,51 @@ class DocumentSealFlowTest {
         assertEquals(state.reportPdfFile!!.name, File(link.reportPdfPath!!).name)
         assertEquals(state.report!!.reference, link.reportReference)
         assertEquals(state.websiteSealedFile!!.name, File(link.sealedPdfPath!!).name)
+    }
+
+    @Test fun reportContinuesAfterViewModelIsClearedAndReopensTheSameWork() {
+        val writing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val original = vm(writer = { report, sourceName ->
+            writing.countDown()
+            check(release.await(20, TimeUnit.SECONDS))
+            SealedOutputNames.createUniqueFile(
+                app.cacheDir, SealedOutputNames.forensicReport(sourceName, report.reference)
+            ).apply { writeText("%PDF-1.4\nreopen fixture") }
+        })
+        original.selectPdfForSealing(input, "background-evidence.pdf", input.size.toLong())
+        original.setSealMode("forensic")
+        original.sealDocument(now)
+        await { writing.count == 0L }
+        val preferences = app.getSharedPreferences(
+            com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREFS, Context.MODE_PRIVATE
+        )
+        val workId = preferences.getString(
+            com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, null
+        )
+        assertNotNull(workId)
+        val store = androidx.lifecycle.ViewModelStore()
+        store.put("seal", original)
+        store.clear()
+        val reopened = vm(initializeWorkManager = false)
+        try {
+            await { reopened.state.value.sealForensicRunning }
+            assertEquals("background-evidence.pdf", reopened.state.value.sealPdfName)
+            assertEquals(workId, preferences.getString(
+                com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, null
+            ))
+        } finally {
+            release.countDown()
+        }
+        await { !reopened.state.value.sealBusy && reopened.state.value.reportPdfFile?.isFile == true }
+        assertEquals(1, extractionCalls.get())
+        assertTrue(reopened.state.value.reportPdfFile!!.name.startsWith("background-evidence_forensic_report_"))
+        assertEquals(reopened.state.value.report!!.reference, savedLinks().single().reportReference)
+        val notifications = shadowOf(app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager)
+            .allNotifications
+        assertTrue(notifications.any {
+            it.extras.getString(android.app.Notification.EXTRA_TITLE) == "Forensic report ready"
+        })
     }
 
     @Test fun unreadableEvidenceKeepsSealedPdfButNeverClaimsAReportWasCreated() {

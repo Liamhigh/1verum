@@ -78,7 +78,8 @@ class MainActivity : ComponentActivity() {
                     onExportEmail = { email -> runCatching { pdfExporter.share(pdfExporter.exportEmail(email)) } },
                     onReadConstitution = ::openConstitution,
                     onStorySeen = { prefs.edit().putBoolean(KEY_STORY_SEEN, true).apply() },
-                    initialScreen = if (storySeen) "LANDING" else "STORY"
+                    initialScreen = if (intent.getBooleanExtra("open_evidence_vault", false)) "VAULT"
+                        else if (storySeen) "LANDING" else "STORY"
                 )
             }
         }

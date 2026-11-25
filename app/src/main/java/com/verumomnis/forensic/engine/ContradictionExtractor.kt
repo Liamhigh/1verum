@@ -129,6 +129,7 @@ object ContradictionExtractor {
             for (neg in negatives) {
                 for (pos in positives) {
                     if (neg.page == pos.page && neg.line == pos.line && neg.doc.evidenceId == pos.doc.evidenceId) continue
+                    if (!EvidenceTextQuality.hasOpposingProposition(neg.text, pos.text)) continue
                     val severity = severity(neg, pos)
                     val type = contradictionType(neg, pos)
                     val respondent = EntityExtractor.authorOfClaim(pos.doc, pos.text, pos.page, pos.line)

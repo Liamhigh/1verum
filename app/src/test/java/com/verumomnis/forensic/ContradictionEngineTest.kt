@@ -33,7 +33,7 @@ class ContradictionEngineTest {
                 "From: AllFuels\n" +
                     "Sworn before the Constitutional Court (CCT237/20, para 27): operators have no compensable goodwill.\n" +
                     "The MOU was never countersigned by AllFuels.\n" +
-                    "We comply with PPA requirements in all franchise matters.\n" +
+                    "We comply with PPA requirements and have filed Section 12B referral to Gary Highcock.\n" +
                     "Gary was grateful and agreed to exit gracefully.\n"
                 ).toByteArray(),
             gps = gps
@@ -45,10 +45,10 @@ class ContradictionEngineTest {
                     "Date: 14 January 2026\n" +
                     "AllFuels demanded R3.8M extension fee and drafted a clause forcing Gary to forfeit goodwill.\n" +
                     "AllFuels collected rent under the binding MOU terms for 7 years.\n" +
-                    "The lease was presented as binding to Gary.\n" +
+                    "The MOU was presented as binding and fully countersigned by AllFuels.\n" +
                     "Witness: Gary Highcock\n" +
                     "There was no Section 12B referral to Gary Highcock.\n" +
-                    "Gary was non-committal and negotiated for more time; three executives removed his only witness.\n"
+                    "Gary was not grateful and did not agree to exit gracefully; he was non-committal and negotiated for more time; three executives removed his only witness.\n"
                 ).toByteArray(),
             gps = gps
         )

@@ -26,7 +26,7 @@ internal fun extractPdfPages(
     var session: PdfOcrPages? = null
     var failure: String? = null
     var count: Int? = if (pageCountKnown) layers.size else null
-    val needsOcr = !pageCountKnown || layers.any { it == null || it.length < thinPageChars || it.isBlank() }
+    val needsOcr = !pageCountKnown || layers.any { !EvidenceTextQuality.hasSubstantiveTextLayer(it, thinPageChars) }
     if (needsOcr) {
         try {
             session = openOcr()
@@ -43,7 +43,7 @@ internal fun extractPdfPages(
             var output = layer
             var attempted = false
             val (status, reason) = when {
-                layer.isNotBlank() && layer.length >= thinPageChars ->
+                EvidenceTextQuality.hasSubstantiveTextLayer(layer, thinPageChars) ->
                     PageReadStatus.TEXT_LAYER to "embedded_text"
                 attempts >= maxOcrPages ->
                     PageReadStatus.SKIPPED to "ocr_page_limit"
@@ -58,7 +58,9 @@ internal fun extractPdfPages(
                     ))
                     try {
                         val recognised = session.recognise(index).trim()
-                        if (recognised.isBlank()) PageReadStatus.UNREAD to "ocr_returned_no_text"
+                        if (recognised.isNotBlank()) output = recognised
+                        if (!EvidenceTextQuality.hasSubstantiveTextLayer(recognised, 1))
+                            PageReadStatus.UNREAD to if (recognised.isBlank()) "ocr_returned_no_text" else "ocr_returned_only_artifacts"
                         else {
                             output = recognised
                             PageReadStatus.OCR to "on_device_ocr"

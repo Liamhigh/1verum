@@ -94,6 +94,14 @@ object ContradictionDetectors {
             EvidenceTextQuality.hasOpposingProposition(a.value, b.value)
     }
 
+    private fun sameActor(a: EngineClaim, b: EngineClaim): Boolean =
+        a.actor.isNotBlank() && !a.actor.equals("UNKNOWN", true) && a.actor.equals(b.actor, true)
+
+    /** UNKNOWN/OTHER are missing metadata, not evidence of a relationship. */
+    private fun relatedClaims(a: EngineClaim, b: EngineClaim): Boolean =
+        sameActor(a, b) || (a.subject != "OTHER" && a.subject == b.subject &&
+            EvidenceTextQuality.hasOpposingProposition(a.value, b.value))
+
     private fun createContradiction(
         claimA: EngineClaim, claimB: EngineClaim,
         cType: EngineContradictionType, severity: EngineSeverity,
@@ -276,7 +284,7 @@ object ContradictionDetectors {
             for (j in i + 1 until claims.size) {
                 if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
                 val a = claims[i]; val b = claims[j]
-                if (a.actor == b.actor && isOpposing(a, b)) {
+                if (a.actor != "UNKNOWN" && a.actor == b.actor && isOpposing(a, b)) {
                     val (isSem, semScore) = SemanticAnalyzer.detectSemanticContradiction(a, b)
                     if (isSem || (a.subject == b.subject && a.predicate == b.predicate && a.value != b.value)) {
                         results += createContradiction(a, b,
@@ -326,7 +334,7 @@ object ContradictionDetectors {
             for (j in i + 1 until financial.size) {
                 if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
                 val a = financial[i]; val b = financial[j]
-                if (a.actor == b.actor && a.subject == b.subject && a.value != b.value) {
+                if (sameActor(a, b) && a.subject != "OTHER" && a.subject == b.subject && a.value != b.value) {
                     val (isSem, semScore) = SemanticAnalyzer.detectSemanticContradiction(a, b)
                     if (isSem) {
                         results += createContradiction(a, b,
@@ -374,7 +382,7 @@ object ContradictionDetectors {
             for (j in i + 1 until claims.size) {
                 if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
                 val a = claims[i]; val b = claims[j]
-                if (a.actor == b.actor && a.subject == b.subject && a.date != null && b.date != null && a.date != b.date) {
+                if (sameActor(a, b) && a.subject == b.subject && a.date != null && b.date != null && a.date != b.date) {
                     if (isOpposing(a, b)) {
                         val gapDays = kotlin.math.abs(a.date - b.date) / dayMs
                         val sev = when {
@@ -403,7 +411,7 @@ object ContradictionDetectors {
             for (j in i + 1 until claims.size) {
                 if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
                 val a = claims[i]; val b = claims[j]
-                if (a.actor == b.actor && a.date != null && b.date != null) {
+                if (sameActor(a, b) && a.date != null && b.date != null) {
                     val gapDays = kotlin.math.abs(a.date - b.date) / dayMs
                     if (gapDays > 730 && isOpposing(a, b)) {
                         results += createContradiction(a, b,
@@ -444,7 +452,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (s in shamClaims) {
             for (ctrl in ctrlClaims) {
-                if (s.actor == ctrl.actor || s.subject == ctrl.subject) {
+                if (relatedClaims(s, ctrl)) {
                     results += createContradiction(s, ctrl,
                         EngineContradictionType.SHAM_TRANSACTION, EngineSeverity.HIGH, EngineConfidence.HIGH,
                         "SHAM_TRANSACTION_DUAL_CONTROL",
@@ -465,7 +473,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (r in rentClaims) {
             for (d in denyClaims) {
-                if (r.actor == d.actor) {
+                if (sameActor(r, d)) {
                     results += createContradiction(r, d,
                         EngineContradictionType.TACIT_LEASE_VIOLATION, EngineSeverity.HIGH, EngineConfidence.HIGH,
                         "RENT_ACCEPTANCE_WHILE_DENYING_CONTRACT",
@@ -606,7 +614,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (p in protectionClaims) {
             for (l in leverageClaims) {
-                if (p.actor == l.actor || p.subject == l.subject) {
+                if (relatedClaims(p, l)) {
                     results += createContradiction(p, l,
                         EngineContradictionType.PROTECTION_ORDER_AS_LEVERAGE, EngineSeverity.HIGH, EngineConfidence.HIGH,
                         "PROTECTION_ORDER_USED_AS_LEVERAGE",
@@ -632,7 +640,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (s in swornAllegations) {
             for (e in contemporaneous) {
-                if (s.actor == e.actor && s.subject == e.subject && isOpposing(s, e)) {
+                if (sameActor(s, e) && s.subject == e.subject && isOpposing(s, e)) {
                     results += createContradiction(s, e,
                         EngineContradictionType.FALSE_ALLEGATION_IN_AFFIDAVIT, EngineSeverity.VERY_HIGH, EngineConfidence.VERY_HIGH,
                         "SWORN_ALLEGATION_CONTRADICTED_BY_EVIDENCE",
@@ -655,7 +663,7 @@ object ContradictionDetectors {
             for (j in i + 1 until claims.size) {
                 if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
                 val a = claims[i]; val b = claims[j]
-                if (a.actor == b.actor && a.date != null && b.date != null) {
+                if (sameActor(a, b) && a.date != null && b.date != null) {
                     val lowerA = a.value.lowercase(); val lowerB = b.value.lowercase()
                     val aClaimsBefore = beforeMarkers.any { lowerA.contains(it) }
                     val bClaimsAfter = afterMarkers.any { lowerB.contains(it) }
@@ -684,7 +692,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (d in dutyClaims) {
             for (n in denialClaims) {
-                if (d.subject == n.subject || d.actor == n.actor) {
+                if (relatedClaims(d, n)) {
                     results += createContradiction(d, n,
                         EngineContradictionType.PROCESS_REMEDY_CONFLICT, EngineSeverity.VERY_HIGH, EngineConfidence.VERY_HIGH,
                         "PROCESS_REMEDY_CONFLICT",
@@ -731,7 +739,7 @@ object ContradictionDetectors {
         for (a in claims) {
             for ((first, second) in triggers) {
                 if (a.value.contains(first, ignoreCase = true)) {
-                    claims.filter { it != a && it.actor == a.actor && it.value.contains(second, ignoreCase = true) }
+                    claims.filter { it != a && sameActor(it, a) && it.value.contains(second, ignoreCase = true) }
                         .forEach { b ->
                             results += createContradiction(a, b,
                                 EngineContradictionType.ACKNOWLEDGE_THEN_DENY,
@@ -771,7 +779,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (f in forfeitClaims) {
             for (v in valueClaims) {
-                if (f.actor == v.actor || f.subject == v.subject) {
+                if (relatedClaims(f, v)) {
                     results += createContradiction(f, v,
                         EngineContradictionType.GOODWILL_FORFEITURE_SWINDLE,
                         EngineSeverity.VERY_HIGH, EngineConfidence.HIGH,
@@ -794,7 +802,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (c in claimed) {
             for (r in reluctant) {
-                if (c.actor == r.actor || c.subject == r.subject) {
+                if (relatedClaims(c, r)) {
                     results += createContradiction(c, r,
                         EngineContradictionType.MANUFACTURED_CONSENT,
                         EngineSeverity.HIGH, EngineConfidence.HIGH,
@@ -832,7 +840,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (b in breachClaims) {
             for (f in fraudClaims) {
-                if (b.actor == f.actor || b.subject == f.subject) {
+                if (relatedClaims(b, f)) {
                     results += createContradiction(b, f,
                         EngineContradictionType.DATA_BREACH_ENABLED_FRAUD,
                         EngineSeverity.VERY_HIGH, EngineConfidence.HIGH,
@@ -915,7 +923,7 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (o in offerClaims) {
             for (r in refusalClaims) {
-                if (o.actor == r.actor || o.subject == r.subject) {
+                if (relatedClaims(o, r)) {
                     results += createContradiction(o, r,
                         EngineContradictionType.TECHNOLOGY_REFUSAL_LIABILITY,
                         EngineSeverity.MODERATE, EngineConfidence.MODERATE,
@@ -966,7 +974,7 @@ object ContradictionDetectors {
             val secondClaims = claims.filter { c -> c.value.lowercase().contains(second) }
             for (a in firstClaims) {
                 for (b in secondClaims) {
-                    if (a.actor == b.actor || a.subject == b.subject) {
+                    if (relatedClaims(a, b)) {
                         results += createContradiction(
                             a, b,
                             EngineContradictionType.BEHAVIORAL,

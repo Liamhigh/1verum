@@ -112,3 +112,17 @@ mtime_ms = 1795639778663
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/692b2874-378a-4cef-82dd-34237055c2a8/742ba894-4cc8-4666-bccc-2ea39c124e9b"
 storage_version_token = "1795639823214886"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "2MTIo-t8Q6gOVghEm8785"
+uri = "file://generated-artifacts/report-quality/Verum-Omnis-5.2.15.apk"
+type = "unspecified"
+title = "Verum Omnis 5.2.15 — first report-quality update"
+description = "Signed Android APK, 94.05 MB. Improves stamp-only page detection, contradiction filtering, explicit attribution, financial arithmetic observations and source-cited law warnings. Update signature matches 5.2.14. Install over the existing app without uninstalling; run a new report to use the improved engine."
+logical_id = "ab658fc6-e285-44de-bcf0-8efbbbac3a46"
+content_hash = "sha256:c5f6a1e216aea538a90e4f43ff10f6368676ec7d53b04fdec819015bd7b337cc"
+size = 94049664
+mtime_ms = 1795648019662
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/ab658fc6-e285-44de-bcf0-8efbbbac3a46/c8646ea7-a1f8-470d-b9b4-12b5c7b6e0fe"
+storage_version_token = "1795648124533438"
+content_type = "application/octet-stream"

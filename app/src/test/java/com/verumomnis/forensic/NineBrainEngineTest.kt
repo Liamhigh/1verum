@@ -78,14 +78,15 @@ class NineBrainEngineTest {
     }
 
     @Test
-    fun detectsDuplicateAmountAnomaly() {
+    fun repeatedAmountIsAnObservationNotProofOfDuplicateTransactions() {
         val docs = listOf(
             ForensicService.ingest("DOC001", "a.txt", "doc", "Invoice total R 250,000 paid.".toByteArray()),
             ForensicService.ingest("DOC002", "b.txt", "doc", "Second invoice also R 250,000 paid.".toByteArray())
         )
         val result = ForensicService.scan(docs, now)
-        val anomalies = result.findings.financial?.flaggedAnomalies ?: emptyList()
-        assertTrue("Expected duplicate-amount anomaly", anomalies.any { it.contains("Duplicate amount") })
+        val financial = requireNotNull(result.findings.financial)
+        assertTrue(financial.flaggedAnomalies.isEmpty())
+        assertTrue(financial.reviewObservations.any { it.contains("Repeated amount") && it.contains("does not establish duplicate transactions") })
     }
 
     @Test

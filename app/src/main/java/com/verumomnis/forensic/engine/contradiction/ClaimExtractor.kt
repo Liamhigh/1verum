@@ -85,8 +85,12 @@ object ClaimExtractor {
     private fun detectActor(text: String): String {
         // A case-configuration name appearing anywhere in a sentence is a mention,
         // not a speaker. In particular, "your court, Morgan" addresses Morgan.
+        val inlineSender = Regex(
+            """^\s*(?i:From)\s*:\s*([A-Z][\p{L}'’.-]+(?:[ \t]+[A-Z][\p{L}'’.-]+){0,3})\.\s+(?i:I|we)\s+(?i:deny|admit|confirm|state|acknowledge)\b"""
+        ).find(text)
+        if (inlineSender != null) return inlineSender.groupValues[1].trim().trimEnd('.')
         val attribution = Regex(
-            """^\s*(?:[-•]\s*)?(?:(?i:On)\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}\s+)?([A-Z][\p{L}'’.-]+(?:[ \t]+[A-Z][\p{L}'’.-]+){0,3})\s+(?i:states|stated|says|said|denies|denied|admits|admitted|confirms|confirmed|testified|wrote|alleges|alleged)\b"""
+            """^\s*(?:[-•]\s*)?(?:(?i:On)\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}\s+)?([A-Z][\p{L}'’.-]+(?:[ \t]+[A-Z][\p{L}'’.-]+){0,3})\s+(?i:states|stated|says|said|denies|denied|admits|admitted|confirms|confirmed|testified|wrote|alleges|alleged|demanded|demands|requested|requests|paid|collected|required|requires)\b"""
         ).find(text)
         if (attribution != null) return attribution.groupValues[1]
         return "UNKNOWN"

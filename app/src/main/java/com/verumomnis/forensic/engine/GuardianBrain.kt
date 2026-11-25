@@ -65,7 +65,10 @@ object GuardianBrain {
         val violations = mutableListOf<GuardianViolation>()
         val notes = mutableListOf<String>()
 
-        val allTexts = documents.map { it.text } + audioTranscripts
+        // Exclude only recognisable product stamps from screening, not source evidence.
+        val allTexts = (documents.map { it.text } + audioTranscripts).map { text ->
+            text.lineSequence().filterNot(EvidenceTextQuality::isSealArtifact).joinToString("\n")
+        }
 
         // Article X — anti-war / anti-weaponization hard stop.
         allTexts.forEachIndexed { index, text ->
@@ -87,8 +90,8 @@ object GuardianBrain {
                 if (matcher.containsMatchIn(text)) {
                     violations += GuardianViolation(
                         type = GuardianViolationType.COERCION_ATTEMPT,
-                        severity = Severity.VERY_HIGH,
-                        description = "Potential coercion / suppression language: \"$pattern\"",
+                        severity = Severity.MODERATE,
+                        description = "Coercion-language screening marker: \"$pattern\". Speaker, quotation context and intent are unverified.",
                         evidenceId = evidenceId,
                         trigger = pattern,
                         timestamp = now.toString()
@@ -99,11 +102,17 @@ object GuardianBrain {
 
         // Constitutional privatization firewall.
         allTexts.forEachIndexed { index, text ->
-            if (Safeguards.isPrivatizationAttempt(text)) {
+            // Company sales inside evidence are not attempts to privatise this product.
+            // Keep the core product firewall unchanged; scope this evidence screen locally.
+            val relevant = text.split(Regex("""(?<=[.!?])\s+|\n""")).any { sentence ->
+                Regex("""\bverum(?:\s+omnis)?\b""", RegexOption.IGNORE_CASE).containsMatchIn(sentence) &&
+                    Safeguards.isPrivatizationAttempt(sentence)
+            }
+            if (relevant) {
                 violations += GuardianViolation(
                     type = GuardianViolationType.ANTI_PRIVATIZATION,
-                    severity = Severity.HIGH,
-                    description = "Constitutional privatization attempt detected.",
+                    severity = Severity.MODERATE,
+                    description = "Potential Verum ownership-transfer language; a source-text match does not establish an actual privatisation attempt.",
                     evidenceId = documents.getOrNull(index)?.evidenceId ?: "",
                     timestamp = now.toString()
                 )
@@ -133,10 +142,10 @@ object GuardianBrain {
             notes += "Fraud mapped by B7 but no financial anomaly from B6 — recommend deeper financial audit."
         }
         if (contradictions.any { it.patternIndicator }) {
-            notes += "Racketeering pattern indicator present — recommend POCA 121/1998 enterprise-liability review."
+            notes += "An unconfirmed pattern candidate is present; legal framework and independence of the underlying events require review."
         }
         if (contradictions.any { it.category == ContradictionCategory.COERCION }) {
-            notes += "Coercion-category contradiction confirmed — silence ledger should be reviewed."
+            notes += "An unconfirmed coercion-category candidate is present; neither coercion nor wrongdoing has been established."
         }
 
         val hardStop = violations.any { it.type == GuardianViolationType.ARTICLE_X_WEAPONIZATION }

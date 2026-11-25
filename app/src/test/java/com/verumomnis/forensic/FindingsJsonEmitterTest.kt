@@ -80,7 +80,7 @@ class FindingsJsonEmitterTest {
         val findings = sampleFindings(listOf(sampleContradiction()))
         val json = FindingsJsonEmitter.emit(findings, "TestCase", now)
 
-        assertTrue("JSON should contain engine version", json.contains("\"engine_version\":\"5.3.1c\""))
+        assertTrue("JSON should contain engine version", json.contains("\"engine_version\":\"${com.verumomnis.forensic.engine.contradiction.EngineVersion.VALUE}\""))
         assertTrue("JSON should contain findings_json_version", json.contains("\"findings_json_version\":\"1.2.0\""))
         assertTrue("JSON should contain source_bundle", json.contains("\"source_bundle\":\"TestCase\""))
         assertTrue("JSON should contain generated_utc", json.contains("\"generated_utc\":\"2026-07-14T09:00:00Z\""))

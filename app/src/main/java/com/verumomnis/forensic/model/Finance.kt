@@ -31,5 +31,7 @@ data class Commission(
 data class FinancialAnalysis(
     val companyTax: TaxResult? = null,
     val commission: Commission? = null,
-    val flaggedAnomalies: List<String> = emptyList()
+    val flaggedAnomalies: List<String> = emptyList(),
+    /** Non-adverse observations; these must not corroborate a contradiction. */
+    val reviewObservations: List<String> = emptyList()
 )

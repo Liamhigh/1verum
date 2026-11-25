@@ -72,8 +72,20 @@ object SubjectClassifier {
         if (subject == ContradictionCategory.OTHER) return 0
         val rule = RULES.first { it.subject == subject }
         val t = text.lowercase(Locale.ROOT)
-        val neg = rule.negative.any { t.contains(it) }
-        val pos = rule.positive.any { t.contains(it) }
+        fun hits(markers: List<String>): List<Boolean> = markers.flatMap { marker ->
+            Regex("""(?<![\p{L}\p{N}])${Regex.escape(marker)}(?![\p{L}\p{N}])""")
+                .findAll(t).map { hit ->
+                    // A negated marker reverses polarity: "not grateful" must
+                    // not be read as voluntary consent merely because it contains
+                    // the word "grateful". Keep the scope short and local.
+                    val before = t.substring(maxOf(0, hit.range.first - 40), hit.range.first)
+                    Regex("""\b(?:not|never|no longer)\s+(?:(?:really|actually|ever|very|agree|agreed|want|wanted|to)\s+){0,3}$""").containsMatchIn(before)
+                }.toList()
+        }
+        val negativeHits = hits(rule.negative)
+        val positiveHits = hits(rule.positive)
+        val neg = negativeHits.any { !it } || positiveHits.any { it }
+        val pos = positiveHits.any { !it } || negativeHits.any { it }
         return when {
             neg && !pos -> -1
             pos && !neg -> 1

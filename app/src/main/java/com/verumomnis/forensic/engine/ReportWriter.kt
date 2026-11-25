@@ -119,6 +119,7 @@ object Gemma3ReportWriter : ReportWriter {
             appendLine("FINANCIAL:")
             f.companyTax?.let { appendLine("  Tax liability: R%,.2f".format(it.taxLiability)) }
             f.flaggedAnomalies.forEach { appendLine("  Anomaly: $it") }
+            f.reviewObservations.forEach { appendLine("  Non-adverse review observation (not proof of wrongdoing): $it") }
         }
         appendLine("G3 CANDIDATE TIER RULE:")
         appendLine("- Any contradiction you spot that the engine did not emit must be labelled G3-RAISED CANDIDATE and anchored/hashed.")

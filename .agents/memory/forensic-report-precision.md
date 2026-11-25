@@ -34,3 +34,16 @@ distinguished sound extraction/provenance from unreliable interpretation.
 attribution, stamped-page extraction quality, arithmetic review, and artifact
 hash reconciliation as distinct quality checks. Recheck the specific source and
 report bytes before asserting any discrepancy has been reproduced or resolved.
+
+PDF text replay must include Unicode spacing and page-image boundaries, not only
+ASCII paraphrases of an assessor's examples.
+
+**Why:** PDFBox preserved non-breaking spaces after financial labels in the
+supplied bundle. An arithmetic check passed a plain-text fixture but initially
+missed the same figures in the actual extracted page. Also, a product stamp can
+be the only embedded text over an otherwise unread image page.
+
+**How to apply:** Retain raw source text and anchors; normalise whitespace only
+inside analysis buffers. Verify representative extracted page text as well as
+synthetic cases. A host replay with empty substituted OCR must leave image-page
+content unverified and must not claim parity with the phone's candidate count.

@@ -88,8 +88,8 @@ object NineBrainEngine {
             "B3-Communications" to if (communications.isEmpty()) "NO GAPS DETECTED IN EXTRACTED TEXT" else "${communications.size} GAPS",
             "B4-Behavioral" to if (behavioral.isEmpty()) "NO INDICATORS IN EXTRACTED TEXT" else "score ${"%.2f".format(behavioral.score)}",
             "B5-Timeline" to "${timeline.size} EVENTS",
-            "B6-Financial" to if (financial?.flaggedAnomalies.isNullOrEmpty()) "NO ANOMALIES DETECTED IN EXTRACTED TEXT" else "${financial!!.flaggedAnomalies.size} FLAGGED",
-            "B7-LegalMapping" to "${legalMappings.size} MAPPINGS",
+            "B6-Financial" to "${financial?.flaggedAnomalies?.size ?: 0} ANOMALY INDICATORS · ${financial?.reviewObservations?.size ?: 0} REVIEW OBSERVATIONS",
+            "B7-LegalMapping" to "${legalMappings.count { it.contains(" — Official source: ") }} OFFICIAL-SOURCE MAPPINGS · ${legalMappings.count { it.startsWith("Source-cited law") }} UNVERIFIED SOURCE CITATIONS",
             "B8-Audio" to audioVerdict(audio, audioAnalysis),
             "B9-Guardian" to when {
                 guardianAssessment.hardStopRequired -> "HARD STOP"
@@ -224,25 +224,27 @@ object NineBrainEngine {
                 }
             }
         }.distinctBy { it.citation }
-        return if (supported.isEmpty()) {
+        val validated = if (supported.isEmpty()) {
             listOf("No authoritative statute mapping was validated for jurisdiction $jurisdiction; human legal review required.")
         } else {
             supported.map { "${it.citation} — Official source: ${it.authoritativeUrl}" }
         }
+        return validated + SourceLegalCitations.discover(documents, jurisdiction)
     }
 
     private fun analyzeFinancials(documents: List<EvidenceDocument>): FinancialAnalysis? {
-        val anomalies = mutableListOf<String>()
+        val arithmetic = FinancialPatternDetector.analyze(documents)
+        val observations = arithmetic.observations.toMutableList()
         val amounts = documents.flatMap { doc ->
             MONEY_REGEX.findAll(doc.text).map { it.groupValues[1].replace(Regex("[,\\s]"), "").toDoubleOrNull() ?: 0.0 }
         }.filter { it > 0 }
         amounts.groupBy { it }.filter { it.value.size > 1 }.forEach { (amount, occ) ->
-            anomalies += "Duplicate amount R%,.2f appears %d times".format(amount, occ.size)
+            observations += "Repeated amount R%,.2f appears %d times in extracted text. Requoted correspondence may repeat the same demand; this does not establish duplicate transactions or wrongdoing.".format(amount, occ.size)
         }
         val financialDoc = documents.firstOrNull { it.revenue != null && it.expenses != null }
         val companyTax = financialDoc?.let { TaxModule.calculateCompanyTaxZA(it.revenue!!, it.expenses!!) }
-        if (anomalies.isEmpty() && companyTax == null) return null
-        return FinancialAnalysis(companyTax = companyTax, flaggedAnomalies = anomalies)
+        if (arithmetic.anomalies.isEmpty() && observations.isEmpty() && companyTax == null) return null
+        return FinancialAnalysis(companyTax = companyTax, flaggedAnomalies = arithmetic.anomalies, reviewObservations = observations)
     }
 
     private fun attachPersonsAndStatutes(
@@ -260,8 +262,15 @@ object NineBrainEngine {
         }.distinctBy { it.lowercase() }
         // The detector's proposed actor must agree with an explicit source
         // attribution; merely being the only named speaker in a file is not enough.
-        val personAuthor = explicitAuthors.firstOrNull { it.equals(c.respondent, ignoreCase = true) }
-        val person = personAuthor?.let { name -> persons.firstOrNull { it.name.equals(name, true) } }
+        fun resolveName(name: String): com.verumomnis.forensic.model.ExtractedPerson? =
+            persons.firstOrNull { it.name.equals(name, true) }
+                ?: persons.filter { it.name.substringBefore(' ').equals(name, true) }.singleOrNull()
+        val attributed = explicitAuthors.mapNotNull(::resolveName).distinctBy { it.name.lowercase() }
+        val person = attributed.firstOrNull { it.name.equals(c.respondent, true) }
+            ?: attributed.singleOrNull()?.takeIf {
+                c.respondent.equals("UNKNOWN", true) || c.respondent.startsWith("Unidentified person", true) ||
+                    it.name.substringBefore(' ').equals(c.respondent, true)
+            }
         val mentioned = persons.filter { candidate ->
             listOf(claimA.text, claimB.text).any { text ->
                 Regex("""(?<![\p{L}\p{N}])${Regex.escape(candidate.name)}(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)

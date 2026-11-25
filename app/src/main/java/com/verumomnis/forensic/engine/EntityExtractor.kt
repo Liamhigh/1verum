@@ -35,8 +35,9 @@ data class ExtractedEntities(
  */
 object EntityExtractor {
 
-    private val PERSON_FROM = Regex("""(?im)^[ \t]*(?:from|respondent|witness|deponent|deponent's name|signed by|prepared by)[ \t]*[:\-][ \t]*((?:Mr|Ms|Mrs|Dr|Adv)\.?\s+)?([A-Z][a-zA-Z.'-]+(?:[ \t]+[A-Z][a-zA-Z.'-]+){1,3})[ \t]*[.,;]?[ \t]*$""")
-    private val PERSON_INLINE = Regex("""(?im)^[ \t]*(?:I,\s*)?((?:Mr|Ms|Mrs|Dr|Adv)\.?\s+)?([A-Z][a-zA-Z.'-]+(?:[ \t]+[A-Z][a-zA-Z.'-]+){1,2})\s+(?:denies|states|said|testified|signed|admitted|swore|witnessed|wrote|confirmed|alleges)\b""")
+    private val PERSON_FROM = Regex("""(?im)^[ \t]*(?:from|respondent|witness|deponent|deponent's name|signed by|prepared by|name)[ \t]*[:\-][ \t]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*(?:<[^>\r\n]+>)?[.,;]?[ \t]*$""")
+    private val PERSON_INLINE = Regex("""(?im)^[ \t]*(?:I,[ \t]*)?((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,2})[ \t]+(?:denies|states|said|testified|signed|admitted|swore|witnessed|wrote|confirmed|alleges|replied|requested)\b""")
+    private val PERSON_SIGNATURE = Regex("""(?im)^[ \t]*(?:kind regards|regards|sincerely|yours sincerely|best regards)[ \t]*,?[ \t]*\r?\n[ \t\r\n]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*$""")
     private val COMPANY = Regex(
         """\b([A-Z][A-Za-z&]+(?:\s+[A-Z][A-Za-z&]+)*\s+(?:\(Pty\)\s*Ltd|Ltd|LLC|FZ-LLC|Inc|CC|Holdings|Motors|Export|Petroleum|Fuels|Corporation|Corp|Company|Group|Foundation|University|Association|Trust|Bank|Government|Ministry|Department))\b""",
         RegexOption.IGNORE_CASE
@@ -53,7 +54,7 @@ object EntityExtractor {
     private val AGE_INLINE = Regex("""\b(\d{1,3})\s*(?:years|yrs|year)\s*old\b""", RegexOption.IGNORE_CASE)
     private val SA_ID_PATTERN = Regex("""\b(\d{13})\b""")
     private val ADDRESS_PATTERN = Regex(
-        """\b((?:\d+\s+)?[A-Za-z0-9\s,.'-]+(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Lane|Ln|Way|Close|Crescent|Loop|Boulevard|Blvd|Highway|Hwy|PO\s*Box|Post\s*Net\s*Suite)\s*(?:\d+)?)\b""",
+        """(?m)^[ \t]*(?:Address:[ \t]*)?((?:\d+[ \t]+)[A-Za-z0-9 \t,.'-]{1,100}\b(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Lane|Ln|Way|Close|Crescent|Loop|Boulevard|Blvd|Highway|Hwy)\b[ \t]*(?:\d+)?)""",
         RegexOption.IGNORE_CASE
     )
     private val VICTIM_PROFILE = Regex(
@@ -66,6 +67,7 @@ object EntityExtractor {
         val people = LinkedHashSet<String>()
         PERSON_FROM.findAll(text).mapNotNull { personName(it) }.forEach(people::add)
         PERSON_INLINE.findAll(text).mapNotNull { personName(it) }.forEach(people::add)
+        PERSON_SIGNATURE.findAll(text).mapNotNull { personName(it) }.forEach(people::add)
         val companies = COMPANY.findAll(text).map { it.value.trim() }.toCollection(LinkedHashSet())
         val dates = DATE_PATTERNS.flatMap { p -> p.findAll(text).map { it.value } }.toCollection(LinkedHashSet())
         val amounts = AMOUNT.findAll(text).mapNotNull { m ->
@@ -154,12 +156,25 @@ object EntityExtractor {
                     ExtractedPerson(name = name, context = "Named as the subject of a source statement")
                 )
             }
+            PERSON_SIGNATURE.findAll(doc.text).forEach signaturePerson@{ m ->
+                val name = personName(m) ?: return@signaturePerson
+                persons.putIfAbsent(name, ExtractedPerson(
+                    name = name, context = "Named in a closing signature; statement attribution still requires local context"
+                ))
+            }
         }
-        return persons.values.toList()
+        // Merge an unambiguous first-name alias for discovery only. It never
+        // makes a mere mention into an attribution or resolves ambiguous names.
+        val fullNames = persons.values.filter { ' ' in it.name }
+        return persons.values.filter { person ->
+            ' ' in person.name || fullNames.count {
+                it.name.substringBefore(' ').equals(person.name, true)
+            } != 1
+        }
     }
 
     private fun nearestPrecedingPerson(text: String, position: Int): String? {
-        val before = text.substring(0, position)
+        val before = text.substring(maxOf(0, position - 1000), position).lines().takeLast(8).joinToString("\n")
         PERSON_INLINE.findAll(before).lastOrNull()?.let { return personName(it) }
         PERSON_FROM.findAll(before).lastOrNull()?.let { return personName(it) }
         return null
@@ -171,25 +186,28 @@ object EntityExtractor {
         if (name.isBlank()) return null
         val lower = name.lowercase(Locale.ROOT)
         if (lower in setOf("allfuels", "court", "constitutional court", "southbridge legal", "the respondent")) return null
-        if (!isLikelyPersonName(name)) return null
+        if (!isLikelyPersonName(name, allowSingle = true)) return null
         return name.replace(Regex("^(Mr|Ms|Mrs|Dr|Adv)\\.?\\s+", RegexOption.IGNORE_CASE), "").trim()
-            .takeIf { it.split(Regex("\\s+")).size >= 2 }
     }
 
-    private fun isLikelyPersonName(rawName: String): Boolean {
+    private fun isLikelyPersonName(rawName: String, allowSingle: Boolean = false): Boolean {
         val name = rawName.replace(Regex("^(Mr|Ms|Mrs|Dr|Adv)\\.?\\s+", RegexOption.IGNORE_CASE), "").trim()
-        if (name.split(Regex("\\s+")).size < 2 || COMPANY.containsMatchIn(name)) return false
+        if ((!allowSingle && name.split(Regex("\\s+")).size < 2) || COMPANY.containsMatchIn(name)) return false
         // The surrounding patterns are case-insensitive for labels/verbs; their
         // [A-Z] groups therefore also matched ordinary prose ("have your").
         val parts = name.split(Regex("\\s+"))
         val particles = setOf("van", "von", "de", "der", "den", "du", "la", "le")
-        if (parts.count { it.firstOrNull()?.isUpperCase() == true } < 2) return false
+        if (parts.count { it.firstOrNull()?.isUpperCase() == true } < if (allowSingle && parts.size == 1) 1 else 2) return false
+        if (parts.size == 1 && (name.all { !it.isLetter() || it.isUpperCase() } || name.length < 3)) return false
         if (parts.any { it.lowercase(Locale.ROOT) !in particles && it.firstOrNull()?.isUpperCase() != true }) return false
         val blockedWords = setOf(
             "court", "company", "limited", "ltd", "llc", "inc", "legal", "department",
             "ministry", "report", "analysis", "statement", "affidavit", "invoice",
             "dear", "to", "from", "the", "witness", "respondent", "claimant",
-            "have", "your", "even", "accounting", "firm", "has", "government", "rakez"
+            "have", "your", "even", "accounting", "firm", "has", "government", "rakez",
+            "this", "that", "they", "their", "there", "please", "kind", "regards",
+            "hello", "dear", "best", "client", "customer", "general", "manager",
+            "signature", "email", "nationality", "address", "greensky", "ornamentals"
         )
         return name.split(Regex("\\s+")).none { it.trim('.', ',').lowercase(Locale.ROOT) in blockedWords }
     }
@@ -231,8 +249,22 @@ object EntityExtractor {
         val quoteIndex = if (line > 0 && line <= lines.size && quote in lines[line - 1]) line - 1
             else lines.indices.singleOrNull { quote in lines[it] } ?: return null
         // Bounded local context; never inherit an author across the whole PDF.
-        return lines.subList(maxOf(0, quoteIndex - 8), quoteIndex + 1)
-            .asReversed().firstNotNullOfOrNull { PERSON_FROM.matchEntire(it)?.let(::personName) }
+        for (localLine in lines.subList(maxOf(0, quoteIndex - 8), quoteIndex + 1).asReversed()) {
+            if (Regex("""(?i)^\s*(?:On\b.*\bwrote:|[- ]*original message[- ]*)""").containsMatchIn(localLine)) return null
+            // "Name:" and "Respondent:" identify a person, not the speaker of
+            // surrounding prose. A nearby From/signed/deponent header is required.
+            if (Regex("""(?i)^\s*(?:from|signed by|prepared by|deponent|deponent's name)\s*[:\-]""").containsMatchIn(localLine)) {
+                PERSON_FROM.matchEntire(localLine)?.let(::personName)?.let { return it }
+            }
+        }
+        // A letter can continue onto a page without repeating its From header.
+        // A nearby closing signature before any new/forwarded message is explicit
+        // source context; never carry that author into the quoted message below it.
+        val following = lines.subList(quoteIndex, minOf(lines.size, quoteIndex + 26))
+            .takeWhile { !Regex("""(?i)^\s*(?:On\b.*\bwrote:|from\s*:|[- ]*original message[- ]*)""").containsMatchIn(it) }
+            .joinToString("\n")
+        PERSON_SIGNATURE.find(following)?.let(::personName)?.let { return it }
+        return null
     }
 
     /** Split each document into sentence-level statements with metadata. */

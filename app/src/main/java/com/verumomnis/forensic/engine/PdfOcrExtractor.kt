@@ -108,7 +108,7 @@ class PdfOcrExtractor(
                     pageText.add(try { stripper.getText(doc).orEmpty().trim() } catch (_: Exception) { null })
                     onPageProgress(PdfPageProgress(
                         i, n,
-                        if (pageText.last().orEmpty().length >= thinPageChars)
+                        if (EvidenceTextQuality.hasSubstantiveTextLayer(pageText.last(), thinPageChars))
                             com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER
                         else com.verumomnis.forensic.model.PageReadStatus.UNREAD,
                         ocrAttempted = false,

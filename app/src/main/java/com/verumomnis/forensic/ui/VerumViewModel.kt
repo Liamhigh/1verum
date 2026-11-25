@@ -2108,7 +2108,7 @@ class VerumViewModel(
                     author = VERUM_OMNIS,
                     text = "Analyzed ${result.findings.documentsAnalyzed} documents. " +
                         "Detected ${result.findings.contradictions.size} contradiction(s) and " +
-                        "${result.findings.legalMappings.size} legal mapping(s). " +
+                        "${result.findings.legalMappings.count { it.contains(" — Official source: ") }} official-source legal mapping(s); unverified source citations are listed separately for review. " +
                         "Evidence sealed: ${result.seal.sealFooter()} " +
                         result.findings.extractionCoverage.joinToString(" ") { "${it.fileName}: ${it.coverage.summary()}" },
                     fromUser = false
@@ -2445,7 +2445,7 @@ class VerumViewModel(
                 "INSUFFICIENT: no dated events extracted."
             } else findings.timeline.joinToString("\n") { "${it.dateTime}: ${it.description}" }
             "law" in q || "legal" in q || "framework" in q ->
-                "Applicable framework: " + findings.legalMappings.joinToString("; ")
+                "Legal references for review (including any unverified source citations): " + findings.legalMappings.joinToString("; ")
             "tax" in q || "financ" in q ->
                 findings.financial?.companyTax?.let {
                     "Company tax (${it.jurisdiction}): taxable R%,.2f at %.0f%% = R%,.2f. Confidence: HIGH."

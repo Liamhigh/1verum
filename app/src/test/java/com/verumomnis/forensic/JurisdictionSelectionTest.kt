@@ -68,7 +68,7 @@ class JurisdictionSelectionTest {
         val jsonDocument = Json.decodeFromString<FindingsJsonEmitter.FindingsJsonDocument>(
             FindingsJsonEmitter.emit(findings, "VenueCase", now)
         )
-        assertEquals("1.1.0", jsonDocument.findings_json_version)
+        assertEquals(com.verumomnis.forensic.engine.FindingsJsonEmitter.FINDINGS_JSON_VERSION, jsonDocument.findings_json_version)
         assertEquals("ZA-KZN", jsonDocument.jurisdiction)
         assertEquals("South Africa — KwaZulu-Natal", jsonDocument.jurisdiction_source?.venueLabel)
         assertEquals("INVESTIGATOR_SELECTED", jsonDocument.jurisdiction_source?.selectionBasis)

@@ -321,6 +321,7 @@ object ReportGenerator {
             appendLine("7. FINANCIAL ANALYSIS")
             fin.companyTax?.let { appendLine("   Company tax (${it.jurisdiction}): taxable R%,.2f @ %.0f%% = R%,.2f".format(it.taxableIncome, it.rate * 100, it.taxLiability)) }
             fin.flaggedAnomalies.forEach { appendLine("   Anomaly: $it") }
+            fin.reviewObservations.forEach { appendLine("   Review observation (not an adverse finding): $it") }
             appendLine()
         }
         findings.behavioral?.let { b ->

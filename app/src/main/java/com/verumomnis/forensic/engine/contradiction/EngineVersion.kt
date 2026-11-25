@@ -18,7 +18,7 @@ package com.verumomnis.forensic.engine.contradiction
 object EngineVersion {
 
     /** Bare version, e.g. `5.3.1c` — used where a parseable version is wanted. */
-    const val VALUE: String = "5.3.1c"
+    const val VALUE: String = "5.3.1d"
 
     /** Display/stamp form, e.g. `v5.3.1c` — used in patterns and audit reports. */
     const val TAGGED: String = "v$VALUE"

@@ -17,7 +17,7 @@
     },
     "findings_json_version": {
       "type": "string",
-      "const": "1.0.0"
+      "enum": ["1.0.0", "1.1.0", "1.2.0"]
     },
     "generated_utc": {
       "type": "string",
@@ -27,6 +27,7 @@
       "type": "string"
     },
     "jurisdiction": { "type": "string" },
+    "engine_candidate_count": { "type": "integer", "minimum": 0 },
     "case_ids": {
       "type": "array",
       "items": {
@@ -123,6 +124,7 @@
     "verificationStatus": {
       "enum": [
         "ENGINE-VERIFIED",
+        "ENGINE CANDIDATE - PENDING VERIFICATION",
         "G3-RAISED CANDIDATE - PENDING VERIFICATION",
         "CANDIDATE PROMOTED - ENGINE-VERIFIED",
         "CANDIDATE REJECTED - REASON LOGGED",

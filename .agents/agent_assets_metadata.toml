@@ -84,3 +84,17 @@ mtime_ms = 1795565953447
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/588dd807-6b47-41ac-8885-4289b617ac3c/fb9537ce-1914-4558-9d14-60d23a8bbe18"
 storage_version_token = "1795565965188454"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "S0DfP2DK0vimVs_AxT1CK"
+uri = "file://generated-artifacts/report-quality-repair/Verum-Omnis-5.2.13.apk"
+type = "unspecified"
+title = "Verum Omnis 5.2.13 — report-quality repair"
+description = "Signed Android APK, 93.97 MB. Includes duplicate/artifact filtering, safer attribution, stricter corroboration and consistent PDF/JSON candidate labels. 63 focused checks passed. Original 451-page evidence not available for a full replay."
+logical_id = "c5fd2b2c-6c4b-45de-9c5d-bc35afd4ef41"
+content_hash = "sha256:5b8237489d7ef37f04575bce43bc3fd8c0cb2a5fb43fef4b5c4f48c2694d92b8"
+size = 93967656
+mtime_ms = 1795569684204
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/c5fd2b2c-6c4b-45de-9c5d-bc35afd4ef41/7c72064b-6fe8-4b14-8fcf-504241e8415c"
+storage_version_token = "1795569714911184"
+content_type = "application/octet-stream"

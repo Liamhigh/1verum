@@ -1,5 +1,6 @@
 package com.verumomnis.forensic.engine.contradiction
 
+import com.verumomnis.forensic.engine.EvidenceTextQuality
 import java.security.MessageDigest
 
 /**
@@ -11,7 +12,7 @@ object ClaimExtractor {
 
     private val SUBJECT_KEYWORDS = mapOf(
         "GOODWILL_VALUE" to listOf("goodwill", "brand", "franchise", "entrenched"),
-        "CONTRACT_VALIDITY" to listOf("contract", "agreement", "binding", "countersign", "lease"),
+        "CONTRACT_VALIDITY" to listOf("contract", "agreement", "binding", "countersign", "lease", "deal", "transaction"),
         "SIGNATURE_STATUS" to listOf("signature", "signed", "blank", "unsigned"),
         "SECTION_12B" to listOf("section 12B", "arbitration", "referral", "Business Zone"),
         "COMPENSATION" to listOf("fee", "payment", "rent", "compensation", "deposit"),
@@ -49,9 +50,9 @@ object ClaimExtractor {
 
     /** Convert EvidenceAtoms to Claims with subject/actor/statement-type detection. */
     fun extractClaims(atoms: List<EngineEvidenceAtom>, caseConfig: CaseConfig? = null): List<EngineClaim> {
-        return atoms.mapIndexed { i, atom ->
+        return atoms.filter { EvidenceTextQuality.isUsableClaim(it.content) }.mapIndexed { i, atom ->
             val subject = detectSubject(atom.content, caseConfig)
-            val actor = detectActor(atom.content, caseConfig)
+            val actor = detectActor(atom.content)
             EngineClaim(
                 id = "claim-${i + 1}",
                 subject = subject,
@@ -81,23 +82,22 @@ object ClaimExtractor {
         return "OTHER"
     }
 
-    private fun detectActor(text: String, caseConfig: CaseConfig?): String {
-        // Full name pattern
-        Regex("""\\b([A-Z][a-z]+ [A-Z][a-z]+)\\b""").find(text)?.let { return it.value }
-        // Case config entity keywords
-        caseConfig?.entityKeywords?.forEach { entity ->
-            if (text.lowercase().contains(entity.lowercase())) return entity
-        }
-        // First person
-        Regex("""\\b(I|we|our company)\\b""", RegexOption.IGNORE_CASE).find(text)?.let {
-            return it.value.replaceFirstChar { ch -> ch.uppercase() }
-        }
+    private fun detectActor(text: String): String {
+        // A case-configuration name appearing anywhere in a sentence is a mention,
+        // not a speaker. In particular, "your court, Morgan" addresses Morgan.
+        val attribution = Regex(
+            """^\s*(?:[-•]\s*)?(?:(?i:On)\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}\s+)?([A-Z][\p{L}'’.-]+(?:[ \t]+[A-Z][\p{L}'’.-]+){0,3})\s+(?i:states|stated|says|said|denies|denied|admits|admitted|confirms|confirmed|testified|wrote|alleges|alleged)\b"""
+        ).find(text)
+        if (attribution != null) return attribution.groupValues[1]
         return "UNKNOWN"
     }
 
     private fun detectStatementType(text: String): EngineStatementType {
         val lower = text.lowercase()
         return when {
+            Regex("""\b(?:court|judgment)\s+(?:held|found|ordered|ruled|records|states)\b|\btestified\s+(?:in|before)\s+(?:the\s+)?court\b""")
+                .containsMatchIn(lower) ->
+                EngineStatementType.JUDICIAL_RECORD
             lower.contains("sworn") || lower.contains("affidavit") || lower.contains("under oath") ->
                 EngineStatementType.SWORN_STATEMENT
             lower.contains("admit") || lower.contains("confess") -> EngineStatementType.ADMISSION
@@ -108,8 +108,6 @@ object ClaimExtractor {
             lower.contains("threat") || lower.contains("intimidate") -> EngineStatementType.THREAT
             lower.contains("clause") || lower.contains("section") || lower.contains("agreement") ->
                 EngineStatementType.CONTRACT_CLAUSE
-            lower.contains("court") || lower.contains("cct") || lower.contains("judgment") ->
-                EngineStatementType.JUDICIAL_RECORD
             else -> EngineStatementType.CLAIM
         }
     }

@@ -1,6 +1,7 @@
 package com.verumomnis.forensic.engine.contradiction
 
 import com.verumomnis.forensic.update.DownloadedRules
+import com.verumomnis.forensic.engine.EvidenceTextQuality
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -89,22 +90,8 @@ object ContradictionDetectors {
     private val OPPOSITE_WORDS = setOf("no", "not", "never", "false", "deny", "refuse", "none")
 
     private fun isOpposing(a: EngineClaim, b: EngineClaim): Boolean {
-        val textA = a.value.lowercase()
-        val textB = b.value.lowercase()
-        for ((neg, _) in NEGATIONS) {
-            if (neg in textA && neg !in textB && a.subject == b.subject) return true
-            if (neg in textB && neg !in textA && a.subject == b.subject) return true
-        }
-        val wordsA = textA.split(Regex("\\s+")).toSet()
-        val wordsB = textB.split(Regex("\\s+")).toSet()
-        if (wordsA.isNotEmpty() && wordsB.isNotEmpty()) {
-            val overlap = wordsA.intersect(wordsB).size
-            val union = wordsA.union(wordsB).size
-            if (union > 0 && overlap.toDouble() / union < 0.2) {
-                if (wordsA.any { it in OPPOSITE_WORDS } || wordsB.any { it in OPPOSITE_WORDS }) return true
-            }
-        }
-        return a.subject == b.subject && a.predicate == b.predicate && a.value != b.value
+        return a.subject == b.subject && a.subject != "OTHER" &&
+            EvidenceTextQuality.hasOpposingProposition(a.value, b.value)
     }
 
     private fun createContradiction(
@@ -494,12 +481,13 @@ object ContradictionDetectors {
     fun detectPostExpiryEnforcement(claims: List<EngineClaim>): List<EngineContradiction> {
         val expiry = listOf("expired", "terminated", "ended", "lapsed", "no longer valid")
         val enforce = listOf("enforce", "demand", "require", "compel", "pursuant to")
-        val expClaims = claims.filter { c -> expiry.any { c.value.lowercase().contains(it) } }
-        val enfClaims = claims.filter { c -> enforce.any { c.value.lowercase().contains(it) } }
+        val expClaims = claims.filter { c -> expiry.any { Regex("""\b${Regex.escape(it)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value) } }
+        val enfClaims = claims.filter { c -> enforce.any { Regex("""\b${Regex.escape(it)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value) } }
         val results = mutableListOf<EngineContradiction>()
         for (e in expClaims) {
             for (enf in enfClaims) {
-                if (e.actor == enf.actor && e.subject == enf.subject) {
+                if (e.actor != "UNKNOWN" && e.actor == enf.actor && e.subject == enf.subject &&
+                    EvidenceTextQuality.isDistinctUsablePair(e.value, enf.value)) {
                     results += createContradiction(e, enf,
                         EngineContradictionType.POST_EXPIRY_ENFORCEMENT, EngineSeverity.VERY_HIGH, EngineConfidence.VERY_HIGH,
                         "ENFORCING_CLAUSE_AFTER_ITS_OWN_EXPIRY",

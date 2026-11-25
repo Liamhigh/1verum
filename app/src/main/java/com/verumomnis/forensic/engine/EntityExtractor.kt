@@ -179,10 +179,17 @@ object EntityExtractor {
     private fun isLikelyPersonName(rawName: String): Boolean {
         val name = rawName.replace(Regex("^(Mr|Ms|Mrs|Dr|Adv)\\.?\\s+", RegexOption.IGNORE_CASE), "").trim()
         if (name.split(Regex("\\s+")).size < 2 || COMPANY.containsMatchIn(name)) return false
+        // The surrounding patterns are case-insensitive for labels/verbs; their
+        // [A-Z] groups therefore also matched ordinary prose ("have your").
+        val parts = name.split(Regex("\\s+"))
+        val particles = setOf("van", "von", "de", "der", "den", "du", "la", "le")
+        if (parts.count { it.firstOrNull()?.isUpperCase() == true } < 2) return false
+        if (parts.any { it.lowercase(Locale.ROOT) !in particles && it.firstOrNull()?.isUpperCase() != true }) return false
         val blockedWords = setOf(
             "court", "company", "limited", "ltd", "llc", "inc", "legal", "department",
             "ministry", "report", "analysis", "statement", "affidavit", "invoice",
-            "dear", "to", "from", "the", "witness", "respondent", "claimant"
+            "dear", "to", "from", "the", "witness", "respondent", "claimant",
+            "have", "your", "even", "accounting", "firm", "has", "government", "rakez"
         )
         return name.split(Regex("\\s+")).none { it.trim('.', ',').lowercase(Locale.ROOT) in blockedWords }
     }
@@ -211,6 +218,23 @@ object EntityExtractor {
 
     fun authorOf(doc: EvidenceDocument): String? = PERSON_FROM.find(doc.text)?.let(::personName)
 
+    /**
+     * Resolve only a local explicit attribution, not the first sender anywhere
+     * in a consolidated dossier. A name in the quoted text alone is insufficient.
+     */
+    fun authorOfClaim(doc: EvidenceDocument, quote: String, page: Int, line: Int): String? {
+        PERSON_INLINE.find(quote)?.let { personName(it)?.let { name -> return name } }
+        val source = if (page > 0) {
+            doc.extractionCoverage?.pages?.firstOrNull { it.page == page }?.extractedText ?: return null
+        } else doc.text
+        val lines = source.lines()
+        val quoteIndex = if (line > 0 && line <= lines.size && quote in lines[line - 1]) line - 1
+            else lines.indices.singleOrNull { quote in lines[it] } ?: return null
+        // Bounded local context; never inherit an author across the whole PDF.
+        return lines.subList(maxOf(0, quoteIndex - 8), quoteIndex + 1)
+            .asReversed().firstNotNullOfOrNull { PERSON_FROM.matchEntire(it)?.let(::personName) }
+    }
+
     /** Split each document into sentence-level statements with metadata. */
     fun statements(documents: List<EvidenceDocument>): List<Statement> {
         val out = mutableListOf<Statement>()
@@ -220,7 +244,7 @@ object EntityExtractor {
                 if (line.isEmpty()) return@sourceLine
                 splitSentences(line).forEach sentence@{ sentence ->
                     val s = sentence.trim()
-                    if (s.length < 4) return@sentence
+                    if (s.length < 4 || !EvidenceTextQuality.isUsableClaim(s)) return@sentence
                     val subject = SubjectClassifier.subjectOf(s)
                     out += Statement(
                         text = s,

@@ -26,10 +26,11 @@ import java.time.Instant
  */
 object FindingsJsonEmitter {
 
-    const val FINDINGS_JSON_VERSION = "1.1.0"
+    const val FINDINGS_JSON_VERSION = "1.2.0"
     const val ENGINE_VERSION = com.verumomnis.forensic.engine.contradiction.EngineVersion.VALUE
 
     const val STATUS_ENGINE_VERIFIED = "ENGINE-VERIFIED"
+    const val STATUS_ENGINE_CANDIDATE = "ENGINE CANDIDATE - PENDING VERIFICATION"
     const val STATUS_G3_CANDIDATE = "G3-RAISED CANDIDATE - PENDING VERIFICATION"
     const val STATUS_CANDIDATE_PROMOTED = "CANDIDATE PROMOTED - ENGINE-VERIFIED"
     const val STATUS_CANDIDATE_REJECTED = "CANDIDATE REJECTED - REASON LOGGED"
@@ -46,6 +47,7 @@ object FindingsJsonEmitter {
         val jurisdiction: String = "",
         val jurisdiction_source: JurisdictionSource? = null,
         val engine_verified_count: Int = 0,
+        val engine_candidate_count: Int = 0,
         val g3_candidate_count: Int = 0,
         val supplement_date: String? = null,
         val new_contradictions: Int? = null,
@@ -77,6 +79,7 @@ object FindingsJsonEmitter {
         val logical_pattern: JsonElement? = null,
         val legal_hypothesis: JsonElement? = null,
         val verification_status: String,
+        val council_status: String = "NOT_RECORDED",
         val respondent: String = "Unidentified person",
         val person_link_status: String = "UNIDENTIFIED",
         val jurisdiction: String = "",
@@ -125,7 +128,10 @@ object FindingsJsonEmitter {
             corpus_sha512 = corpusSha512,
             jurisdiction = findings.jurisdiction,
             jurisdiction_source = findings.jurisdictionSource,
-            engine_verified_count = records.size - candidateCount,
+            engine_verified_count = records.count {
+                it.verification_status == STATUS_ENGINE_VERIFIED || it.verification_status == STATUS_CANDIDATE_PROMOTED
+            },
+            engine_candidate_count = records.count { it.verification_status == STATUS_ENGINE_CANDIDATE },
             g3_candidate_count = candidateCount,
             integrity_findings = emptyList(),
             contradictions = records,
@@ -218,7 +224,8 @@ object FindingsJsonEmitter {
                 )
                 put("references", Json.encodeToJsonElement(ListSerializer(LegalReference.serializer()), c.legalReferences))
             },
-            verification_status = STATUS_ENGINE_VERIFIED,
+            verification_status = if (c.councilStatus == "ACCEPTED") STATUS_ENGINE_VERIFIED else STATUS_ENGINE_CANDIDATE,
+            council_status = c.councilStatus,
             respondent = c.respondent,
             person_link_status = c.personLinkStatus,
             jurisdiction = c.jurisdiction,

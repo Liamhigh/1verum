@@ -68,11 +68,12 @@ object BrainCouncil {
             EntityExtractor.extractDate(c.claimB.text)?.toString()
         )
 
-        // B2 — Document forensics confirms if a tamper signal touches either evidence file.
+        // Sharing a PDF is not corroboration of a particular proposition. A
+        // document signal must actually reference one of these quoted claims.
         if (findings.documentForensics.any { signal ->
-                evidenceIds.any { signal.contains(it, ignoreCase = true) } ||
-                    signal.contains(c.claimA.source, ignoreCase = true) ||
-                    signal.contains(c.claimB.source, ignoreCase = true)
+                listOf(c.claimA.text, c.claimB.text).any { quote ->
+                    quote.length >= 20 && signal.contains(quote, ignoreCase = true)
+                }
             }) {
             confirmed += "B2-DocumentBrain"
         }
@@ -95,9 +96,13 @@ object BrainCouncil {
             confirmed += "B4-BehavioralBrain"
         }
 
-        // B5 — Timeline brain confirms if an event matches the claim evidence or date.
+        // A dated event elsewhere in a consolidated bundle does not confirm a conflict.
         if (findings.timeline.any { ev ->
-                ev.evidenceId in evidenceIds || claimDates.any { ev.dateTime.contains(it, ignoreCase = true) }
+                ev.evidenceId in evidenceIds &&
+                    claimDates.any { ev.dateTime.contains(it, ignoreCase = true) } &&
+                    listOf(c.claimA.text, c.claimB.text).any { quote ->
+                        quote.length >= 20 && ev.description.contains(quote, ignoreCase = true)
+                    }
             }) {
             confirmed += "B5-TimelineBrain"
         }
@@ -111,12 +116,8 @@ object BrainCouncil {
             confirmed += "B6-FinancialBrain"
         }
 
-        // B7 — Legal brain confirms if any mapped statute overlaps the contradiction's applicable law.
-        if (findings.legalMappings.any { mapping ->
-                c.applicableLaw.any { law -> mapping.contains(law, ignoreCase = true) }
-            }) {
-            confirmed += "B7-LegalBrain"
-        }
+        // A possible statute classifies a legal question; it is not evidence
+        // that either source proposition is true or that they conflict.
 
         // B8 — Audio/media brain confirms if tamper signals or transcript mention the respondent or claim text.
         if (findings.audio?.tamperSignals?.any { signal ->

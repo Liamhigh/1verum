@@ -1,6 +1,7 @@
 package com.verumomnis.forensic.engine.contradiction
 
 import com.verumomnis.forensic.model.Contradiction
+import com.verumomnis.forensic.engine.EvidenceTextQuality
 import com.verumomnis.forensic.model.ContradictionCategory
 import com.verumomnis.forensic.model.ContradictionClaim
 import com.verumomnis.forensic.model.ContradictionType
@@ -37,7 +38,9 @@ object ContradictionToForensicAdapter {
         brainSource: String = "B1-HybridContradiction",
         idPrefix: String? = null
     ): List<Contradiction> =
-        report.contradictions.mapIndexed { i, c -> toContradiction(c, now, brainSource, idPrefix, i) }
+        report.contradictions.filter {
+            EvidenceTextQuality.isDistinctUsablePair(it.propositionAText, it.propositionBText)
+        }.mapIndexed { i, c -> toContradiction(c, now, brainSource, idPrefix, i) }
 
     fun toExtractedPersons(report: EngineForensicReport): List<ExtractedPerson> =
         report.actorProfiles.map { toExtractedPerson(it) }

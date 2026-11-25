@@ -75,7 +75,8 @@ class ReportAndEmailTest {
         )
         val report = ReportGenerator.generate(scan.findings, "QuotedTerms", now)
 
-        assertTrue(report.body.contains("potential contradiction indicator"))
+        assertTrue(report.body.contains("distinct text-pair candidate"))
+        assertTrue(report.body.contains("not a count of proven contradictions or offences"))
         assertTrue(report.body.contains("not proven facts, legal findings, or legal advice"))
         assertTrue(report.body.contains("Safety screening indicators are keyword matches only"))
         assertTrue(report.body.contains("lethal targeting"))

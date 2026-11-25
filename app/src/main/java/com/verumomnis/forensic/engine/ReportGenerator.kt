@@ -132,7 +132,10 @@ object ReportGenerator {
         }
         append("This report presents the screening results of the Verum Omnis Nine-Brain forensic engine ")
         append("over ${findings.documentsAnalyzed} evidence item(s) within jurisdiction ${findings.jurisdiction}. ")
-        append("${findings.contradictions.size} potential contradiction indicator(s) were flagged. ")
+        val accepted = findings.contradictions.count { it.councilStatus == "ACCEPTED" }
+        append("${findings.contradictions.size} distinct text-pair candidate(s) were retained after artifact and duplicate checks; ")
+        append("$accepted met the engine's corroboration rules and ${findings.contradictions.size - accepted} remain unconfirmed. ")
+        append("These counts are not a count of proven contradictions or offences. ")
         append("A named person is shown only when an explicit source attribution supports that link; unknown links and page locations are labelled. ")
         findings.financial?.companyTax?.let {
             append("Estimated company tax exposure: R%,.2f. ".format(it.taxLiability))
@@ -282,7 +285,9 @@ object ReportGenerator {
             appendLine("   The following indicator(s) did NOT reach council concurrence (B1 plus two corroborating brains).")
             appendLine("   They are recorded for transparency only and are NOT findings of this report.")
             notConfirmed.forEach { c ->
-                appendLine("   ${c.contradictionId} [${c.severity}] ${c.category} / ${c.type} — Respondent: ${c.respondent} — Council status: ${c.councilStatus}")
+                appendLine("   ${c.contradictionId} — Unconfirmed source comparison — Person attribution: ${c.respondent}")
+                appendLine("      Proposed screening category (not an offence finding): ${c.category} / ${c.type}")
+                appendLine("      Unvalidated engine priority: ${c.severity} · Council status: ${c.councilStatus}")
                 appendLine("      Person link: ${c.personLinkStatus} · Jurisdiction: ${c.jurisdiction}")
                 appendLine("      Claim A evidence: \"${c.claimA.text}\" (${formatClaimLocation(c.claimA.source, c.claimA.page, c.claimA.line)})")
                 appendLine("      Claim B evidence: \"${c.claimB.text}\" (${formatClaimLocation(c.claimB.source, c.claimB.page, c.claimB.line)})")

@@ -177,10 +177,10 @@ class ContradictionEngineTest {
             evidenceText.lines().filter { it.isNotBlank() },
             evidenceText.lines().filter { it.isNotBlank() }.mapIndexed { i, _ -> "SB-${i + 1}" }
         )
-        assertTrue(
-            "Expected at least 5 contradictions from Standard Bank sample, got ${report.contradictions.size}",
-            report.contradictions.size >= 5
-        )
+        // An arbitrary minimum rewarded boilerplate pairings. Check meaningful
+        // retained signals below, and do not treat a jurisdiction mention as testimony.
+        assertTrue(report.contradictions.isNotEmpty())
+        assertTrue(report.contradictions.none { it.type == EngineContradictionType.JUDICIAL_VS_DOCUMENTARY })
         assertTrue(
             "Expected at least one CRITICAL or HIGH severity contradiction",
             report.contradictions.any { it.severity == EngineSeverity.VERY_HIGH || it.severity == EngineSeverity.HIGH }

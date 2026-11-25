@@ -74,7 +74,8 @@ object ContradictionExtractor {
             val a = firstMatch(documents, rule.patternA) ?: continue
             val b = firstMatch(documents, rule.patternB) ?: continue
             if (a.docIndex == b.docIndex && a.page == b.page && a.line == b.line) continue
-            val respondent = EntityExtractor.authorOf(b.doc) ?: EntityExtractor.authorOf(a.doc) ?: "Unidentified person"
+            val respondent = EntityExtractor.authorOfClaim(b.doc, b.text, b.page, b.line)
+                ?: EntityExtractor.authorOfClaim(a.doc, a.text, a.page, a.line) ?: "Unidentified person"
             results += Contradiction(
                 contradictionId = "C-000",
                 brainSource = "B1-ContradictionBrain",
@@ -130,7 +131,8 @@ object ContradictionExtractor {
                     if (neg.page == pos.page && neg.line == pos.line && neg.doc.evidenceId == pos.doc.evidenceId) continue
                     val severity = severity(neg, pos)
                     val type = contradictionType(neg, pos)
-                    val respondent = EntityExtractor.authorOf(pos.doc) ?: EntityExtractor.authorOf(neg.doc) ?: "Unidentified person"
+                    val respondent = EntityExtractor.authorOfClaim(pos.doc, pos.text, pos.page, pos.line)
+                        ?: EntityExtractor.authorOfClaim(neg.doc, neg.text, neg.page, neg.line) ?: "Unidentified person"
                     results += Contradiction(
                         contradictionId = "C-000",
                         brainSource = "B1-ContradictionBrain",

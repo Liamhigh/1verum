@@ -253,10 +253,11 @@ object NineBrainEngine {
     ): List<Contradiction> = contradictions.map { c ->
         val claimA = anchorClaim(c.claimA, documents)
         val claimB = anchorClaim(c.claimB, documents)
-        val claimDocs = listOf(claimA, claimB).mapNotNull { claim ->
-            documentsForSource(claim.source, claim.evidenceId, documents)
-        }
-        val explicitAuthors = claimDocs.mapNotNull(EntityExtractor::authorOf).distinctBy { it.lowercase() }
+        val explicitAuthors = listOf(claimA, claimB).mapNotNull { claim ->
+            documentsForSource(claim.source, claim.evidenceId, documents)?.let { doc ->
+                EntityExtractor.authorOfClaim(doc, claim.text, claim.page, claim.line)
+            }
+        }.distinctBy { it.lowercase() }
         // The detector's proposed actor must agree with an explicit source
         // attribution; merely being the only named speaker in a file is not enough.
         val personAuthor = explicitAuthors.firstOrNull { it.equals(c.respondent, ignoreCase = true) }
@@ -371,8 +372,12 @@ object NineBrainEngine {
         val seen = mutableSetOf<String>()
         val out = mutableListOf<Contradiction>()
         val addIfUnique: (Contradiction) -> Unit = { c ->
-            val key = "${c.claimA.text}|${c.claimB.text}|${c.category}".lowercase()
-            if (key !in seen) {
+            val pair = listOf(
+                EvidenceTextQuality.comparisonKey(c.claimA.text),
+                EvidenceTextQuality.comparisonKey(c.claimB.text)
+            ).sorted()
+            val key = "${pair[0]}|${pair[1]}"
+            if (EvidenceTextQuality.isDistinctUsablePair(c.claimA.text, c.claimB.text) && key !in seen) {
                 seen += key
                 out += c
             }

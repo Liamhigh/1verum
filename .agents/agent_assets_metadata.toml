@@ -70,3 +70,17 @@ mtime_ms = 1795400327293
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/4785794f-74c3-442f-a9e0-f95a6faa2986/e58c3227-084d-4cdd-86a9-8c3a29a1594c"
 storage_version_token = "1795400344446397"
 content_type = "image/png"
+
+[[outputs]]
+id = "wTtDuz9d424Du9fREzaFG"
+uri = "file://generated-artifacts/Verum-Omnis-5.2.12.apk"
+type = "unspecified"
+title = "Verum Omnis Android APK 5.2.12"
+description = "Fresh signed release build. Direct .apk file, 89.6 MiB. Signature verification passed."
+logical_id = "588dd807-6b47-41ac-8885-4289b617ac3c"
+content_hash = "sha256:159da4cf863f807700e25c5abc4e55aebcd6036cebdc1738cd390445bd4b9e90"
+size = 93951272
+mtime_ms = 1795565953447
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/588dd807-6b47-41ac-8885-4289b617ac3c/fb9537ce-1914-4558-9d14-60d23a8bbe18"
+storage_version_token = "1795565965188454"
+content_type = "application/octet-stream"

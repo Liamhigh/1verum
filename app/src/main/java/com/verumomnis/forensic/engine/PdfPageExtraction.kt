@@ -17,6 +17,7 @@ internal fun extractPdfPages(
     pageCountKnown: Boolean,
     thinPageChars: Int,
     maxOcrPages: Int,
+    onPageProgress: (PdfPageProgress) -> Unit = {},
     openOcr: () -> PdfOcrPages
 ): PdfExtractionResult {
     require(thinPageChars >= 0 && maxOcrPages >= 0)
@@ -74,6 +75,7 @@ internal fun extractPdfPages(
                 textLayerFailed = layers.getOrNull(index) == null,
                 extractedText = output.takeIf { it.isNotBlank() }
             )
+            onPageProgress(PdfPageProgress(index + 1, count ?: 0, status, attempted))
             text += if (status == PageReadStatus.OCR) "[OCR] $output" else output
         }
     } finally {

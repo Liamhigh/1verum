@@ -1,9 +1,12 @@
 package com.verumomnis.forensic.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -153,7 +156,7 @@ fun SealDocumentScreen(
             Spacer(Modifier.height(8.dp))
             HeaderSection()
             Spacer(Modifier.height(20.dp))
-            if (!state.sealBusy && state.sealResult == null) {
+            if (!state.sealBusy && !state.sealForensicRunning && state.sealResult == null) {
             SealingModeSelector(selected = state.sealMode, onSelect = viewModel::setSealMode)
             if (state.sealMode == "forensic") {
                 Spacer(Modifier.height(14.dp))
@@ -200,11 +203,26 @@ fun SealDocumentScreen(
             )
             }
             Spacer(Modifier.height(24.dp))
+            val notificationPermission = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) {
+                // Notifications are optional; the durable report job runs either way.
+                viewModel.sealDocument()
+            }
             SealButton(
                 label = if (state.sealMode == "forensic") "Seal with forensic report" else "Seal document",
                 enabled = state.sealPdfBytes != null && !state.sealBusy,
                 busy = state.sealBusy,
-                onClick = { viewModel.sealDocument() }
+                onClick = {
+                    if (state.sealMode == "forensic" &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        viewModel.sealDocument()
+                    }
+                }
             )
             }
             if (state.sealBusy) {
@@ -444,14 +462,35 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
         Text("Forensic report", fontFamily = Cormorant, fontSize = 20.sp, color = VoHeading)
         Spacer(Modifier.height(10.dp))
         if (scanning) {
-            Text(if (state.reportPdfGenerating) "Writing the sealed report PDF…" else "Please wait for analysis and report generation to finish.",
+            Text(
+                state.forensicWorkDetail.ifBlank {
+                    if (state.reportPdfGenerating) "Preparing extraction and report…" else "Sealing the document before background analysis starts…"
+                },
                 color = VoTextPrimary, fontSize = 13.sp)
+            if (state.forensicWorkPage > 0 && state.forensicWorkTotalPages > 0) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Page ${state.forensicWorkPage} of ${state.forensicWorkTotalPages}",
+                    color = VoAccentBlue,
+                    fontSize = 12.sp
+                )
+            }
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
-                progress = { state.sealStage.progress },
+                progress = {
+                    if (state.forensicWorkPercent > 0) state.forensicWorkPercent / 100f
+                    else state.sealStage.progress
+                },
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
                 color = VoGold,
                 trackColor = VoBackground
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Once the sealed PDF is ready, extraction and report generation continue if you leave this screen or rotate your phone. Force-stopping the app can stop background work.",
+                color = VoTextMuted,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
             )
         }
         if (error.isNotBlank() && !scanning) {

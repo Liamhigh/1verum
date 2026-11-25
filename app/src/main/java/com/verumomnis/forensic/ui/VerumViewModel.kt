@@ -8,7 +8,11 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.verumomnis.forensic.blockchain.BlockchainService
 import com.verumomnis.forensic.blockchain.OpenTimestampsService
 import com.verumomnis.forensic.core.Constitution
@@ -68,6 +72,8 @@ import com.verumomnis.forensic.seal.SealVerifier
 import com.verumomnis.forensic.seal.AnchorUpgrader
 import com.verumomnis.forensic.vault.CaseMemory
 import com.verumomnis.forensic.vault.EvidenceVault
+import com.verumomnis.forensic.work.ForensicReportWorkScheduler
+import com.verumomnis.forensic.work.ForensicReportWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +86,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class FileEntry(
@@ -272,6 +279,11 @@ data class UiState(
     val sealForensicRunning: Boolean = false,
     val sealForensicError: String = "",
     val sealReportReference: String = "",
+    val forensicWorkStage: String = "",
+    val forensicWorkDetail: String = "",
+    val forensicWorkPercent: Int = 0,
+    val forensicWorkPage: Int = 0,
+    val forensicWorkTotalPages: Int = 0,
     /** Verify Document screen state. */
     val verifyHashInput: String = "",
     val verifyFileBytes: ByteArray? = null,
@@ -333,6 +345,9 @@ class VerumViewModel(
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
     @Volatile private var activePdfRetryCancellation: AtomicBoolean? = null
+    private var forensicWorkObserver: Observer<WorkInfo?>? = null
+    private var forensicWorkObservedId: UUID? = null
+    private var forensicWorkLiveData: LiveData<WorkInfo?>? = null
 
     private val documents = mutableListOf<EvidenceDocument>()
     private val audios = mutableListOf<AudioEvidence>()
@@ -564,6 +579,7 @@ class VerumViewModel(
             )
         }
 
+        restoreForensicReportWork()
         refreshVaultStats()
         upgradePendingAnchors()
 
@@ -584,6 +600,139 @@ class VerumViewModel(
                     }
                 }
         }
+    }
+
+    private fun restoreForensicReportWork() {
+        val prefs = getApplication<Application>()
+            .getSharedPreferences(ForensicReportWorkScheduler.PREFS, android.content.Context.MODE_PRIVATE)
+        val id = prefs.getString(ForensicReportWorkScheduler.PREF_WORK_ID, null)
+            ?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return
+        val sourceName = prefs.getString(ForensicReportWorkScheduler.PREF_SOURCE_NAME, "").orEmpty()
+        _state.update {
+            it.copy(
+                sealPdfName = sourceName,
+                reportPdfSourceName = sourceName,
+                sealForensicRequested = true,
+                sealForensicRunning = true,
+                sealPipeline = it.sealPipeline.withForensicStep(
+                    SealPipelineStepStatus.PROCESSING,
+                    "Restoring report progress"
+                )
+            )
+        }
+        observeForensicReportWork(id)
+    }
+
+    private fun observeForensicReportWork(id: UUID) {
+        forensicWorkObserver?.let { observer ->
+            forensicWorkLiveData?.removeObserver(observer)
+        }
+        val observer = Observer<WorkInfo?> { info ->
+            if (info == null) return@Observer
+            val terminal = info.state.isFinished
+            val data = if (info.state == WorkInfo.State.SUCCEEDED) info.outputData else info.progress
+            val stage = data.getString(ForensicReportWorker.PROGRESS_STAGE).orEmpty()
+                .ifBlank { if (info.state == WorkInfo.State.SUCCEEDED) "Complete" else "Preparing report" }
+            val detail = data.getString(ForensicReportWorker.PROGRESS_DETAIL).orEmpty()
+                .ifBlank { if (info.state == WorkInfo.State.SUCCEEDED) "Report saved to the Evidence Vault" else "Waiting for background processing" }
+            val percent = data.getInt(ForensicReportWorker.PROGRESS_PERCENT, if (terminal) 100 else 0)
+            val page = data.getInt(ForensicReportWorker.PROGRESS_PAGE, 0)
+            val totalPages = data.getInt(ForensicReportWorker.PROGRESS_TOTAL_PAGES, 0)
+            val running = info.state == WorkInfo.State.ENQUEUED ||
+                info.state == WorkInfo.State.BLOCKED || info.state == WorkInfo.State.RUNNING
+            _state.update { current ->
+                current.copy(
+                    sealForensicRequested = true,
+                    sealBusy = if (terminal) false else current.sealBusy,
+                    sealForensicRunning = running,
+                    forensicWorkStage = stage,
+                    forensicWorkDetail = detail,
+                    forensicWorkPercent = percent.coerceIn(0, 100),
+                    forensicWorkPage = page,
+                    forensicWorkTotalPages = totalPages,
+                    sealStage = if (running) SealStage.SCANNING
+                    else if (info.state == WorkInfo.State.SUCCEEDED) SealStage.DONE else current.sealStage,
+                    sealPipeline = current.sealPipeline.withForensicStep(
+                        if (info.state == WorkInfo.State.SUCCEEDED) SealPipelineStepStatus.COMPLETE
+                        else if (running) SealPipelineStepStatus.PROCESSING
+                        else SealPipelineStepStatus.ERROR,
+                        detail
+                    )
+                )
+            }
+            when (info.state) {
+                WorkInfo.State.SUCCEEDED -> loadCompletedForensicWork(data)
+                WorkInfo.State.FAILED -> _state.update {
+                    it.copy(
+                        sealForensicError = data.getString(ForensicReportWorker.OUTPUT_ERROR)
+                            ?: "The forensic report could not be completed. The sealed document remains in the vault.",
+                        reportPdfGenerating = false
+                    )
+                }
+                WorkInfo.State.CANCELLED -> _state.update {
+                    it.copy(
+                        sealForensicError = "The forensic report job was stopped. The sealed document remains in the vault.",
+                        reportPdfGenerating = false
+                    )
+                }
+                else -> Unit
+            }
+        }
+        forensicWorkObserver = observer
+        forensicWorkObservedId = id
+        val liveData = WorkManager.getInstance(getApplication()).getWorkInfoByIdLiveData(id)
+        forensicWorkLiveData = liveData
+        liveData.observeForever(observer)
+    }
+
+    private fun loadCompletedForensicWork(data: androidx.work.Data) {
+        val reference = data.getString(ForensicReportWorker.OUTPUT_REFERENCE).orEmpty()
+        val sourceName = data.getString(ForensicReportWorker.OUTPUT_SOURCE_NAME).orEmpty()
+        val pdfPath = data.getString(ForensicReportWorker.OUTPUT_PDF_PATH).orEmpty()
+        val linkId = data.getString(ForensicReportWorker.OUTPUT_LINK_ID).orEmpty()
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = vault.listReports().firstOrNull { it.reference == reference }
+            val pdf = File(pdfPath).takeIf { it.isFile && it.length() > 0L }
+            val link = vault.listDocumentLinks().firstOrNull { it.id == linkId }
+            _state.update {
+                it.copy(
+                    report = report,
+                    sealReportReference = reference,
+                    reportPdfFile = pdf,
+                    reportPdfGenerating = false,
+                    reportPdfError = if (pdf == null) "The report was created, but its PDF could not be loaded from the vault." else "",
+                    reportPdfSourceName = sourceName,
+                    reportDocumentLinkIds = listOfNotNull(link?.id),
+                    sealPdfName = sourceName,
+                    websiteSealedFile = link?.sealedPdfPath?.let { path ->
+                        runCatching { vault.resolveDocumentPath(path) }.getOrNull()
+                    },
+                    sealForensicError = "",
+                    sealPipeline = it.sealPipeline.withForensicStep(
+                        SealPipelineStepStatus.COMPLETE,
+                        if (pdf == null) "Report saved; PDF needs attention" else "Report saved to the Evidence Vault"
+                    )
+                )
+            }
+            loadPdfPageReview()
+            refreshVaultStats()
+        }
+    }
+
+    private fun List<SealPipelineStep>.withForensicStep(
+        status: SealPipelineStepStatus,
+        detail: String
+    ): List<SealPipelineStep> {
+        val updated = SealPipelineStep("Forensic report", "Forensic report", detail, status)
+        return if (any { it.name == updated.name }) map { if (it.name == updated.name) updated else it }
+        else this + updated
+    }
+
+    override fun onCleared() {
+        forensicWorkObserver?.let { observer ->
+            forensicWorkLiveData?.removeObserver(observer)
+        }
+        super.onCleared()
     }
 
     fun postEngine(text: String) {
@@ -1354,16 +1503,41 @@ class VerumViewModel(
                 sealBusy = true, sealError = "", sealResult = null,
                 sealForensicRequested = forensic, sealForensicRunning = forensic,
                 sealForensicError = "", sealReportReference = "",
+                forensicWorkStage = if (forensic) "Queued" else "",
+                forensicWorkDetail = if (forensic) "The report will continue while the sealed PDF is being prepared" else "",
+                forensicWorkPercent = 0,
+                forensicWorkPage = 0,
+                forensicWorkTotalPages = 0,
                 sealPipeline = UiState.defaultSealPipeline() + if (forensic) listOf(
                     SealPipelineStep("Forensic report", "Forensic report", "Nine-Brain analysis and sealed PDF")
                 ) else emptyList()
             )
         }
 
+        var scheduledForensicWorkId: UUID? = null
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val sourceHash = vault.preservePdfSource(bytes)
                 var link = newDocumentLink(name, sourceHash, now, forensic)
+                if (forensic) {
+                    val workId = ForensicReportWorkScheduler.enqueue(
+                        context = getApplication(),
+                        sourceSha512 = sourceHash,
+                        sourceName = name,
+                        linkId = link.id,
+                        selectedVenueCode = request.selectedVenueCode,
+                        gps = request.gps
+                    )
+                    scheduledForensicWorkId = workId
+                    getApplication<Application>()
+                        .getSharedPreferences(ForensicReportWorkScheduler.PREFS, android.content.Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(ForensicReportWorkScheduler.PREF_WORK_ID, workId.toString())
+                        .putString(ForensicReportWorkScheduler.PREF_LINK_ID, link.id)
+                        .putString(ForensicReportWorkScheduler.PREF_SOURCE_NAME, name)
+                        .apply()
+                    withContext(Dispatchers.Main) { observeForensicReportWork(workId) }
+                }
                 updatePipelineStep("GPS + Device", SealPipelineStepStatus.PROCESSING)
                 val gps = request.gps
                 updatePipelineStep("GPS + Device", SealPipelineStepStatus.COMPLETE,
@@ -1486,47 +1660,27 @@ class VerumViewModel(
                 postEngine("Website-format seal complete: ${result.sealId} · ${result.verifyUrl}")
 
                 // Seal + Forensic Analysis mode (website parity): after the seal is
-                // applied, the same document goes through the Nine-Brain scan and a
-                // sealed forensic report is generated for human review.
+                // applied, the same document goes through durable background
+                // extraction and report generation. WorkManager retains the job if
+                // the screen is closed, the app is swiped away, or the device rotates.
                 if (forensic) {
-                    updatePipelineStep("Forensic report", SealPipelineStepStatus.PROCESSING, "Reading evidence and running Nine-Brain analysis")
-                    vault.preservePdfSource(bytes)
-                    val extraction = documentSealServices.extractPdf(bytes)
-                    vault.storePdfExtraction("DOC001", name, sha512ForAnchor, extraction.coverage)
-                    loadPdfPageReview()
-                    val text = extraction.text.trim()
-                    check(text.isNotBlank()) {
-                        "No readable text was extracted. Analysis did not complete; this is not a clean result. ${extraction.coverage.summary()}"
-                    }
-                    // Each selected document starts a fresh active case, rather
-                    // than accidentally including previous uploads. Vault files stay.
-                    val selectedVenueCode = _state.value.selectedVenueCode
-                    clearCase()
-                    _state.update {
-                        it.copy(
-                            reportPdfSourceName = name,
-                            selectedVenueCode = selectedVenueCode
-                        )
-                    }
-                    addDocument(EvidenceDocument(
-                        evidenceId = "DOC001", fileName = name, type = "pdf",
-                        text = text, sha512 = sha512ForAnchor, gps = gps,
-                        extractionCoverage = extraction.coverage
-                    ))
-                    sealCase(now, name.removeSuffix(".pdf"), awaitReportPdf = true, documentLinkId = link.id)
-                    val completed = _state.value
-                    _state.update { it.copy(sealReportReference = completed.report?.reference.orEmpty()) }
-                    check(completed.report != null) { "The forensic report could not be generated." }
-                    check(completed.reportPdfFile?.isFile == true && completed.reportPdfError.isBlank()) {
-                        completed.reportPdfError.ifBlank { "The sealed forensic report PDF could not be saved." }
-                    }
-                    updatePipelineStep("Forensic report", SealPipelineStepStatus.COMPLETE,
-                        if (extraction.coverage.incomplete) "Report saved with incomplete page coverage — review warnings"
-                        else "Sealed report PDF ready to save or share")
+                    updatePipelineStep(
+                        "Forensic report",
+                        SealPipelineStepStatus.PROCESSING,
+                        "Saved PDF; page extraction continues in the background"
+                    )
+                    postEngine("The sealed PDF is saved. Forensic page extraction and report generation will continue in the background.")
                 }
-                _state.update { it.copy(sealBusy = false, sealForensicRunning = false) }
+                _state.update {
+                    it.copy(
+                        sealBusy = false,
+                        sealForensicRunning = if (forensic) it.sealForensicRunning else false,
+                        reportPdfSourceName = if (forensic) name else it.reportPdfSourceName
+                    )
+                }
                 refreshVaultStats()
             }.onFailure { e ->
+                scheduledForensicWorkId?.let { WorkManager.getInstance(getApplication()).cancelWorkById(it) }
                 val partial = forensic && _state.value.sealResult != null
                 val message = if (partial) "Document sealed, but the forensic report did not complete. ${e.message.orEmpty()}"
                     else "Sealing could not finish. Existing vault files were kept. Please try again."

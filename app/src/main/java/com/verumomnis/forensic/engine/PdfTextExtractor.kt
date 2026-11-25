@@ -39,6 +39,14 @@ data class PdfExtractionResult(
     val coverage: com.verumomnis.forensic.model.PdfExtractionCoverage
 )
 
+/** One-based per-page extraction progress. Status describes extraction, not OCR accuracy. */
+data class PdfPageProgress(
+    val page: Int,
+    val totalPages: Int,
+    val status: com.verumomnis.forensic.model.PageReadStatus,
+    val ocrAttempted: Boolean
+)
+
 /** Test/production fake that treats the bytes as UTF-8 text (useful for plain-text tests). */
 object PlainTextExtractor : PdfTextExtractor {
     override fun extractText(bytes: ByteArray): String =

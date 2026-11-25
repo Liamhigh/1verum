@@ -33,6 +33,8 @@ class PdfOcrExtractor(
     private val thinPageChars: Int = DEFAULT_THIN_PAGE_CHARS,
     /** Cap on pages to OCR, to bound worst-case time on very large scans. */
     private val maxOcrPages: Int = DEFAULT_MAX_OCR_PAGES,
+    /** Called after each source page is classified/read, including ordinary text-layer pages. */
+    private val onPageProgress: (PdfPageProgress) -> Unit = {},
 ) : PdfTextExtractor {
 
     /** Test seam: actual PDFBox parsing plus a deterministic substitute for device OCR. */
@@ -110,7 +112,7 @@ class PdfOcrExtractor(
             // If parsing fails before the count is known, the renderer may recover it.
         }
 
-        return extractPdfPages(pageText, pageCountKnown, thinPageChars, maxOcrPages) {
+        return extractPdfPages(pageText, pageCountKnown, thinPageChars, maxOcrPages, onPageProgress) {
             ocrSource?.invoke(file) ?: openDeviceOcr(file)
         }.also { result ->
             lastOcrPageCount = result.coverage.pages.count { it.status == com.verumomnis.forensic.model.PageReadStatus.OCR }

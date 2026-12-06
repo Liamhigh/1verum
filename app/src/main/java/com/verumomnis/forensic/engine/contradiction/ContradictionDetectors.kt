@@ -360,7 +360,9 @@ object ContradictionDetectors {
         val results = mutableListOf<EngineContradiction>()
         for (j in judicial) {
             for (d in docs) {
-                if (j.subject == d.subject && isOpposing(j, d)) {
+                val separateSources = j.documentId.isNotBlank() && d.documentId.isNotBlank() &&
+                    j.documentId != d.documentId
+                if ((sameActor(j, d) || separateSources) && j.subject == d.subject && isOpposing(j, d)) {
                     results += createContradiction(j, d,
                         EngineContradictionType.JUDICIAL_VS_DOCUMENTARY,
                         EngineSeverity.VERY_HIGH, EngineConfidence.VERY_HIGH,
@@ -516,8 +518,8 @@ object ContradictionDetectors {
      * is the LESSEE (not the owner) under a head lease that ended — but the
      * record shows that party had become the OWNER of the premises, so the
      * clause's trigger never occurred and the termination may be void. This is
-     * the evidence the engine missed: the lease clause must be read against the
-     * ownership record.
+     * A review candidate requires the SAME expressly named property party.
+     * Franchisor ownership and franchisee tenancy are compatible, not a conflict.
      */
     fun detectConditionalClauseMisinvoked(claims: List<EngineClaim>): List<EngineContradiction> {
         val clauseCondition = listOf("lessee", "head lease", "not the owner", "effluxion")
@@ -526,19 +528,34 @@ object ContradictionDetectors {
             "transfer of the property", "registered owner", "acquired the property", "bought the site",
             "took transfer", "ownership of the premises", "owns the premises", "owns the property"
         )
-        val clauseClaims = claims.filter { c -> clauseCondition.any { c.value.contains(it, ignoreCase = true) } }
-        val ownershipFacts = claims.filter { c -> ownership.any { c.value.contains(it, ignoreCase = true) } }
+        val clauseClaims = claims.filter { c ->
+            EvidenceTextQuality.isAssertedProposition(c.value) &&
+                clauseCondition.any { c.value.contains(it, ignoreCase = true) } &&
+                Regex("""\b(?:terminat\w*|expir\w*|lapsed)\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value)
+        }
+        val ownershipFacts = claims.filter { c ->
+            EvidenceTextQuality.isAssertedProposition(c.value) &&
+                ownership.any { c.value.contains(it, ignoreCase = true) } &&
+                !Regex("""\b(?:not|never)\s+(?:the\s+)?owner\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value)
+        }
         val results = mutableListOf<EngineContradiction>()
         for (clause in clauseClaims) {
             if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
             for (own in ownershipFacts) {
                 if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
-                if (clause.sha512Hash.isNotEmpty() && clause.sha512Hash == own.sha512Hash) continue
+                if (!sameActor(clause, own) ||
+                    !EvidenceTextQuality.isDistinctUsablePair(clause.value, own.value)) continue
+                // A speaker can describe several parties. Only an explicit
+                // matching grammatical property subject links these propositions.
+                val party = Regex("""\b([A-Z][\p{L}]+(?:[ \t]+[A-Z][\p{L}]+){0,3}|[Tt]he [Ff]ranchis(?:ee|or))\s+(?:is|became|owns|purchased|acquired)\b""")
+                val clauseParty = party.find(clause.value)?.groupValues?.get(1)
+                val ownerParty = party.find(own.value)?.groupValues?.get(1)
+                if (clauseParty == null || !clauseParty.equals(ownerParty, ignoreCase = true)) continue
                 results += createContradiction(clause, own,
                     EngineContradictionType.CONDITIONAL_CLAUSE_MISINVOKED,
                     EngineSeverity.VERY_HIGH, EngineConfidence.VERY_HIGH,
                     "TERMINATION_UNDER_LESSEE_CLAUSE_WHILE_OWNER",
-                    "A termination/expiry rests on a clause conditioned on the party being a lessee (not the owner), but contemporaneous evidence shows that party was the owner of the premises — the clause's precondition never occurred, so the invoked termination is void",
+                    "The same expressly named party is described as a lessee for a termination clause and as a property owner elsewhere. Verify property identity, dates and whether the clause was actually invoked; this does not determine the validity of termination.",
                     listOf(clause.value, own.value), 0.95
                 )
             }
@@ -553,8 +570,8 @@ object ContradictionDetectors {
      */
     fun detectAssetValueDenial(claims: List<EngineClaim>): List<EngineContradiction> {
         val asset = listOf("goodwill", "value of the business")
-        val recognitionMarkers = listOf("means", "value", "clawback", "percentage", "inure", "entitled", "recognis", "quantif", "compensat")
-        val denialMarkers = listOf("no goodwill", "no compensable", "has no value", "not entitled to any compensation", "without compensation", "no value", "not compensable")
+        val recognitionMarkers = listOf("has value", "is compensable", "recognises the goodwill", "recognizes the goodwill", "goodwill is valued")
+        val denialMarkers = listOf("no goodwill", "no compensable", "has no value", "not entitled to any compensation", "no value", "not compensable")
         val recognition = claims.filter { c ->
             val t = c.value.lowercase()
             asset.any { t.contains(it) } && recognitionMarkers.any { t.contains(it) } && denialMarkers.none { t.contains(it) }
@@ -568,12 +585,12 @@ object ContradictionDetectors {
             if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
             for (d in denial) {
                 if (results.size >= MAX_CONTRADICTIONS_PER_DETECTOR) break
-                if (r.sha512Hash.isNotEmpty() && r.sha512Hash == d.sha512Hash) continue
+                if (!sameActor(r, d) || !EvidenceTextQuality.hasOpposingProposition(r.value, d.value)) continue
                 results += createContradiction(r, d,
                     EngineContradictionType.ACKNOWLEDGE_THEN_DENY,
                     EngineSeverity.VERY_HIGH, EngineConfidence.VERY_HIGH,
                     "ASSET_VALUE_RECOGNISED_THEN_DENIED",
-                    "An asset (goodwill / value of the business) is recognised or quantified in one document but its existence or compensable value is denied elsewhere — a forfeiture or clawback of the asset is itself an admission that it exists",
+                    "The same attributed actor makes opposing assertions about asset value. Verify the asset, time and scope; neither forfeiture wording nor a fee alone establishes compensable goodwill or wrongdoing.",
                     listOf(r.value, d.value), 0.9
                 )
             }
@@ -739,13 +756,15 @@ object ContradictionDetectors {
         for (a in claims) {
             for ((first, second) in triggers) {
                 if (a.value.contains(first, ignoreCase = true)) {
-                    claims.filter { it != a && sameActor(it, a) && it.value.contains(second, ignoreCase = true) }
+                    claims.filter { it != a && sameActor(it, a) &&
+                        it.value.contains(second, ignoreCase = true) &&
+                        EvidenceTextQuality.hasOpposingProposition(a.value, it.value) }
                         .forEach { b ->
                             results += createContradiction(a, b,
                                 EngineContradictionType.ACKNOWLEDGE_THEN_DENY,
                                 EngineSeverity.HIGH, EngineConfidence.HIGH,
                                 "ACKNOWLEDGE_THEN_DENY",
-                                "Actor ${a.actor} acknowledged/admitted a fact and later denied/rejected it",
+                                "Attributed statements by ${a.actor} assert and deny the same proposition; verify dates and context before inferring any change of position.",
                                 listOf(a.value, b.value), 0.85
                             )
                         }
@@ -970,11 +989,17 @@ object ContradictionDetectors {
             val first = pair.first.lowercase()
             val second = pair.second.lowercase()
             if (first.isEmpty() || second.isEmpty()) continue
-            val firstClaims = claims.filter { c -> c.value.lowercase().contains(first) }
-            val secondClaims = claims.filter { c -> c.value.lowercase().contains(second) }
+            fun matchesPhrase(text: String, phrase: String): Boolean =
+                Regex("""(?<![\p{L}\p{N}])${Regex.escape(phrase)}(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(text)
+            fun onlySide(text: String, side: String, other: String): Boolean =
+                matchesPhrase(text, side) && (!matchesPhrase(text, other) || side.contains(other))
+            val firstClaims = claims.filter { onlySide(it.value, first, second) }
+            val secondClaims = claims.filter { onlySide(it.value, second, first) }
             for (a in firstClaims) {
                 for (b in secondClaims) {
-                    if (relatedClaims(a, b)) {
+                    if (sameActor(a, b) &&
+                        EvidenceTextQuality.hasOpposingProposition(a.value, b.value)) {
                         results += createContradiction(
                             a, b,
                             EngineContradictionType.BEHAVIORAL,
@@ -1100,9 +1125,16 @@ object ContradictionDetectors {
         // detector's results are held at a time, and the duplicates it sheds
         // become collectable immediately instead of pinning the whole run in
         // memory until the end.
+        // Keep single-source diagnostic detectors available to their callers.
+        // Publication as a contradiction is gated separately by NineBrainEngine.
+        val assertions = claims.filter { EvidenceTextQuality.isUsableClaim(it.value) }
         for (detector in ALL_DETECTORS) {
-            for (c in detector(claims)) {
-                val key = "${c.propositionAActor}:${c.propositionBActor}:${c.type}:${c.logicalPattern.patternType}"
+            for (c in detector(assertions)) {
+                // Distinct evidence pairs must not disappear merely because
+                // they share an actor, type and rule (especially UNKNOWN).
+                val texts = listOf(c.propositionAText, c.propositionBText)
+                    .map(EvidenceTextQuality::comparisonKey).sorted()
+                val key = "${c.type}:${c.logicalPattern.patternType}:${texts.joinToString("|")}"
                 if (key !in seen) {
                     seen += key
                     unique += c

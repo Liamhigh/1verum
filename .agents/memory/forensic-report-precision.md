@@ -47,3 +47,19 @@ be the only embedded text over an otherwise unread image page.
 inside analysis buffers. Verify representative extracted page text as well as
 synthetic cases. A host replay with empty substituted OCR must leave image-page
 content unverified and must not claim parity with the phone's candidate count.
+
+Separate contractual review issues from contradictory factual assertions.
+Goodwill forfeiture, a site fee and a conditional sale-value allocation do not
+by themselves establish opposing propositions. An owner's role and another
+party's tenancy can coexist. Questions and conditional clauses do not assert
+that their hypothetical premise happened.
+
+**Why:** Reviewing the user's franchise dossier against the original clauses
+showed that plausible legal narratives had been mistaken for source evidence.
+In particular, rights during a term and rights at expiry have different scope.
+
+**How to apply:** Preserve complete clause scope and identify the same party,
+asset, agreement and time before pairing statements. Surface relevant clauses
+as anchored review observations when no genuine contradiction is established.
+A visibly blank signature line warrants review, not an automatic legal ruling
+that the agreement is invalid or that fraud occurred.

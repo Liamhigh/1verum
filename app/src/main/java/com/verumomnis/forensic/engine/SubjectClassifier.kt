@@ -22,7 +22,7 @@ object SubjectClassifier {
             ContradictionCategory.GOODWILL_VALUE,
             triggers = listOf("goodwill", "compensable", "entrenched value", "brand fee", "forfeiture", "extension fee"),
             negative = listOf("no compensable goodwill", "goodwill has no value", "no value", "not compensable", "no compensable"),
-            positive = listOf("demanded", "brand fee", "extension fee", "forfeit goodwill", "forfeiture", "quantifiable asset", "pay r", "r3.8m", "r3.25m")
+            positive = listOf("have compensable goodwill", "goodwill has value", "demanded", "brand fee", "extension fee", "forfeit goodwill", "forfeiture", "quantifiable asset", "pay r", "r3.8m", "r3.25m")
         ),
         Rule(
             ContradictionCategory.SIGNATURE_STATUS,
@@ -72,6 +72,15 @@ object SubjectClassifier {
         if (subject == ContradictionCategory.OTHER) return 0
         val rule = RULES.first { it.subject == subject }
         val t = text.lowercase(Locale.ROOT)
+        if (subject == ContradictionCategory.GOODWILL_VALUE) {
+            // Explicit value assertions take precedence over contextual fee or
+            // forfeiture words. A fee mention is not an assertion of asset value.
+            val denial = Regex("""\b(?:have no compensable goodwill|has no compensable goodwill|goodwill has no value|goodwill is not compensable)\b""")
+                .containsMatchIn(t)
+            val recognition = Regex("""\b(?:have compensable goodwill|has compensable goodwill|goodwill has value|goodwill is compensable)\b""")
+                .containsMatchIn(t)
+            if (denial && !recognition) return -1
+        }
         fun hits(markers: List<String>): List<Boolean> = markers.flatMap { marker ->
             Regex("""(?<![\p{L}\p{N}])${Regex.escape(marker)}(?![\p{L}\p{N}])""")
                 .findAll(t).map { hit ->

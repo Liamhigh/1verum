@@ -246,8 +246,9 @@ object EntityExtractor {
             doc.extractionCoverage?.pages?.firstOrNull { it.page == page }?.extractedText ?: return null
         } else doc.text
         val lines = source.lines()
-        val quoteIndex = if (line > 0 && line <= lines.size && quote in lines[line - 1]) line - 1
-            else lines.indices.singleOrNull { quote in lines[it] } ?: return null
+        val quoteIndex = SourceStatements.spans(source).firstOrNull {
+            (line <= 0 || it.line == line) && it.text.contains(quote)
+        }?.let { it.line - 1 } ?: lines.indices.singleOrNull { quote in lines[it] } ?: return null
         // Bounded local context; never inherit an author across the whole PDF.
         for (localLine in lines.subList(maxOf(0, quoteIndex - 8), quoteIndex + 1).asReversed()) {
             if (Regex("""(?i)^\s*(?:On\b.*\bwrote:|[- ]*original message[- ]*)""").containsMatchIn(localLine)) return null
@@ -300,12 +301,12 @@ object EntityExtractor {
             .mapNotNull { p -> p.extractedText?.let { Triple(p.page, it, p.status) } }
         if (extractedPages.isNotEmpty()) {
             return extractedPages.flatMap { (page, text, _) ->
-                text.lines().mapIndexed { index, line -> Triple(page, index + 1, line) }
+                SourceStatements.spans(text).map { span -> Triple(page, span.line, span.text) }
             }
         }
         // A flattened PDF has no trustworthy page boundary. Keep line citations,
         // but represent the page as unknown rather than manufacturing page 1.
-        return doc.text.lines().mapIndexed { index, line -> Triple(0, index + 1, line) }
+        return SourceStatements.spans(doc.text).map { span -> Triple(0, span.line, span.text) }
     }
 
     private fun splitSentences(line: String): List<String> =

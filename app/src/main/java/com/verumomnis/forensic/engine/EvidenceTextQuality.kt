@@ -11,6 +11,10 @@ object EvidenceTextQuality {
     /** Recognise our own stamp, not the underlying evidence. Never alter stored bytes. */
     fun isSealArtifact(text: String): Boolean {
         val value = comparisonKey(text.replace("\u0000", ""))
+        if (Regex("""^(?:verum omnis sealed evidence|verify seal|private seal\s*--\s*free tier|sha-?512\s*(?:\(partial\))?\s*:.*|source:\s*.+\.pdf|page\s+\d+\s+of\s+\d+|\d+/\d+|seal:\s*vo-[a-z0-9]+.*|verumglobal\.foundation\s*\|.*)$""")
+                .matches(value)) return true
+        if (value.startsWith("verum omnis seal |") &&
+            Regex("""\b(?:case-|seal-|sha-?512|[a-f0-9]{12,})""").containsMatchIn(value)) return true
         if (value.length > 220 || !Regex("""\bverum\s+omnis\b""").containsMatchIn(value)) return false
         val residue = value.replace(Regex("""verum\s+omnis|patent\s+pending|constitution|(?:ai\s+)?forensics\s+for\s+truth|\bseal\b|sha[- ]?512"""), "")
         // Metadata contains hashes, a version and ISO timestamps. Other prose
@@ -22,7 +26,7 @@ object EvidenceTextQuality {
     fun hasSubstantiveTextLayer(text: String?, minimumChars: Int): Boolean {
         val content = text.orEmpty().lineSequence().filterNot(::isSealArtifact).joinToString("\n").trim()
         return content.isNotBlank() && content.length >= minimumChars &&
-            content.none { it == '\u0000' || it == '\uFFFD' }
+            content.none { it == '\u0000' || it == '\uFFFD' || (it.isISOControl() && !it.isWhitespace()) }
     }
 
     fun comparisonKey(text: String): String =
@@ -45,19 +49,42 @@ object EvidenceTextQuality {
     fun isDistinctUsablePair(a: String, b: String): Boolean =
         isUsableClaim(a) && isUsableClaim(b) && comparisonKey(a) != comparisonKey(b)
 
+    /** Questions, section titles and conditional boilerplate are not asserted events. */
+    fun isAssertedProposition(text: String): Boolean {
+        if (!isUsableClaim(text)) return false
+        val value = comparisonKey(text)
+        if (value.endsWith("?")) return false
+        if (Regex("""^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:if|whether|should|suppose|assuming|why|how|what|when|where)\b""")
+                .containsMatchIn(value)) return false
+        if (Regex("""^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:table of contents|contents|claim [ab]:|thesis:|antithesis:|synthesis:)""")
+                .containsMatchIn(value)) return false
+        return Regex("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|stated|states|told|paid|received|signed|proceeded|collapsed|completed|binding|available|owns|owned|purchased|acquired)\b""")
+            .containsMatchIn(value)
+    }
+
     /**
      * Different wording is not a contradiction. Require both a shared proposition
      * and opposing polarity; a shared broad subject or dissimilar wording is insufficient.
      */
     fun hasOpposingProposition(a: String, b: String): Boolean {
         if (!isDistinctUsablePair(a, b)) return false
-        val deniedGoodwillValue = Regex("""\bno\s+compensable\s+goodwill\b|\bgoodwill\s+has\s+no\s+value\b""", RegexOption.IGNORE_CASE)
-        val goodwillForfeiture = Regex("""\bforfeit\s+(?:the\s+)?goodwill\b|\bforfeiture\s+of\s+(?:the\s+)?goodwill\b""", RegexOption.IGNORE_CASE)
-        // A specific value/forfeiture tension remains reviewable; unlike a
-        // shared broad topic, these propositions refer to the same named asset.
-        fun deniedOnly(value: String) = deniedGoodwillValue.containsMatchIn(value) && !goodwillForfeiture.containsMatchIn(value)
-        fun forfeitedOnly(value: String) = goodwillForfeiture.containsMatchIn(value) && !deniedGoodwillValue.containsMatchIn(value)
-        if ((deniedOnly(a) && forfeitedOnly(b)) || (deniedOnly(b) && forfeitedOnly(a))) return true
+        if (!isAssertedProposition(a) || !isAssertedProposition(b)) return false
+        fun agreementQualifier(text: String): String? =
+            Regex("""\b([\p{L}]+)\s+(?:agreement|contract)\b""")
+                .findAll(comparisonKey(text)).map { it.groupValues[1] }
+                .firstOrNull { it !in setOf("the", "this", "that", "a", "an", "any", "binding", "valid", "written", "signed", "unsigned", "said", "such", "new", "original", "underlying") }
+        val qualifierA = agreementQualifier(a)
+        val qualifierB = agreementQualifier(b)
+        if (qualifierA != null && qualifierB != null && qualifierA != qualifierB) return false
+        fun transactionRefs(text: String): Set<String> =
+            Regex("""\b(?:invoice|transaction|account)\s*(?:number|no\.?|#)?\s*([a-z0-9-]*\d[a-z0-9-]*)\b""")
+                .findAll(comparisonKey(text)).map { it.groupValues[1] }.toSet()
+        val refsA = transactionRefs(a)
+        val refsB = transactionRefs(b)
+        if (refsA.isNotEmpty() && refsB.isNotEmpty() && refsA.intersect(refsB).isEmpty()) return false
+        // A forfeiture clause and an extension fee do not logically prove a
+        // compensable goodwill interest, criminal intent, or inconsistent facts.
+        // Require opposing assertions, not that legal inference.
         // Names/headings cannot be one side of a factual contradiction.
         val predicate = Regex("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|told|paid|received|signed|proceeded|collapsed|completed|binding|available)\b""", RegexOption.IGNORE_CASE)
         if (!predicate.containsMatchIn(a) || !predicate.containsMatchIn(b)) return false
@@ -72,8 +99,14 @@ object EvidenceTextQuality {
         val bw = words(b)
         val negations = setOf("no", "not", "never", "false", "deny", "denies", "denied", "refuse", "refused", "none", "without", "didn't", "wasn't")
         if (aw.any { it in negations } == bw.any { it in negations }) return false
-        val nonSpecific = setOf("this", "that", "with", "from", "have", "been", "were", "they", "their", "said", "states", "stated", "claims", "claimed", "would", "could", "should", "there", "which", "about", "either", "party", "under", "before", "after", "company", "memorandum", "association", "general", "shareholder", "shareholders")
+        val nonSpecific = setOf("this", "that", "with", "from", "have", "been", "were", "they", "their", "said", "states", "stated", "claims", "claimed", "would", "could", "should", "there", "which", "about", "either", "party", "under", "before", "after", "company", "memorandum", "association", "general", "shareholder", "shareholders", "franchisee", "franchisor", "agreement", "clause", "terms", "contract")
         val shared = aw.intersect(bw).filter { it.length >= 4 && it !in nonSpecific && it !in negations }
-        return shared.size >= 2
+        // A shared document/party label cannot bridge unrelated predicates.
+        val binding = Regex("""\bbinding\b|\benforceable\b""")
+        if (binding.containsMatchIn(comparisonKey(a)) && binding.containsMatchIn(comparisonKey(b))) return true
+        val substantiveA = aw.filter { it.length >= 4 && it !in nonSpecific && it !in negations }.toSet()
+        val substantiveB = bw.filter { it.length >= 4 && it !in nonSpecific && it !in negations }.toSet()
+        return shared.size >= 2 &&
+            shared.size.toDouble() / minOf(substantiveA.size, substantiveB.size).coerceAtLeast(1) >= 0.6
     }
 }

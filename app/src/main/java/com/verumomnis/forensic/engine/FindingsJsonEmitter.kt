@@ -55,7 +55,8 @@ object FindingsJsonEmitter {
         val integrity_findings: List<String> = emptyList(),
         val contradictions: List<FindingsJsonRecord>,
         val extraction_coverage: List<com.verumomnis.forensic.model.DocumentExtractionCoverage> = emptyList(),
-        val coverage_warnings: List<String> = emptyList()
+        val coverage_warnings: List<String> = emptyList(),
+        val contract_evidence: List<com.verumomnis.forensic.model.ContractEvidenceObservation> = emptyList()
     )
 
     @Serializable
@@ -135,6 +136,7 @@ object FindingsJsonEmitter {
             g3_candidate_count = candidateCount,
             integrity_findings = emptyList(),
             contradictions = records,
+            contract_evidence = findings.contractEvidence,
             extraction_coverage = findings.extractionCoverage,
             coverage_warnings = findings.extractionCoverage.map { "${it.fileName}: ${it.coverage.summary()}" }
         )

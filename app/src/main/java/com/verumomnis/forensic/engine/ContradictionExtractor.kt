@@ -71,9 +71,15 @@ object ContradictionExtractor {
     private fun explicitContradictions(documents: List<EvidenceDocument>, now: Instant): List<Contradiction> {
         val results = mutableListOf<Contradiction>()
         for (rule in EXPLICIT_RULES) {
-            val a = firstMatch(documents, rule.patternA) ?: continue
-            val b = firstMatch(documents, rule.patternB) ?: continue
-            if (a.docIndex == b.docIndex && a.page == b.page && a.line == b.line) continue
+            val matchesA = matchingStatements(documents, rule.patternA)
+            val matchesB = matchingStatements(documents, rule.patternB)
+            val pair = matchesA.asSequence().flatMap { a ->
+                matchesB.asSequence().map { b -> a to b }
+            }.firstOrNull { (a, b) ->
+                !(a.docIndex == b.docIndex && a.page == b.page && a.line == b.line) &&
+                    EvidenceTextQuality.hasOpposingProposition(a.text, b.text)
+            } ?: continue
+            val (a, b) = pair
             val respondent = EntityExtractor.authorOfClaim(b.doc, b.text, b.page, b.line)
                 ?: EntityExtractor.authorOfClaim(a.doc, a.text, a.page, a.line) ?: "Unidentified person"
             results += Contradiction(
@@ -103,17 +109,15 @@ object ContradictionExtractor {
         )
     }
 
-    private fun firstMatch(documents: List<EvidenceDocument>, pattern: Regex): LineHit? {
-        EntityExtractor.statements(documents).forEach { statement ->
-            if (pattern.containsMatchIn(statement.text)) {
-                return LineHit(
+    private fun matchingStatements(documents: List<EvidenceDocument>, pattern: Regex): List<LineHit> =
+        EntityExtractor.statements(documents).filter {
+            pattern.containsMatchIn(it.text) && EvidenceTextQuality.isAssertedProposition(it.text)
+        }.map { statement ->
+                LineHit(
                     documents.indexOfFirst { it.evidenceId == statement.doc.evidenceId },
                     statement.doc, statement.page, statement.line, statement.text
                 )
-            }
         }
-        return null
-    }
 
     // ---- Subject-based statement pairing ----
 

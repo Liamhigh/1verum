@@ -31,7 +31,7 @@ class ContradictionEngineTest {
             "DOC001", "cct_affidavit.txt", "affidavit",
             (
                 "From: AllFuels\n" +
-                    "Sworn before the Constitutional Court (CCT237/20, para 27): operators have no compensable goodwill.\n" +
+                    "Sworn before the Constitutional Court (CCT237/20, para 27): operators have no compensable goodwill for the R3.8M extension fee.\n" +
                     "The MOU was never countersigned by AllFuels.\n" +
                     "We comply with PPA requirements and have filed Section 12B referral to Gary Highcock.\n" +
                     "Gary was grateful and agreed to exit gracefully.\n"
@@ -43,7 +43,8 @@ class ContradictionEngineTest {
             (
                 "From: AllFuels\n" +
                     "Date: 14 January 2026\n" +
-                    "AllFuels demanded R3.8M extension fee and drafted a clause forcing Gary to forfeit goodwill.\n" +
+                    "AllFuels states operators have compensable goodwill for the R3.8M extension fee.\n" +
+                    "AllFuels demanded a clause forcing Gary to forfeit goodwill.\n" +
                     "AllFuels collected rent under the binding MOU terms for 7 years.\n" +
                     "The MOU was presented as binding and fully countersigned by AllFuels.\n" +
                     "Witness: Gary Highcock\n" +

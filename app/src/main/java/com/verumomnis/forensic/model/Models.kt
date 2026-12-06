@@ -242,5 +242,13 @@ data class ForensicFindings(
     val mediaExhibits: List<MediaExhibit> = emptyList(),
     val brainVerdicts: Map<String, String>,
     val guardian: GuardianAssessment? = null,
-    val extractionCoverage: List<DocumentExtractionCoverage> = emptyList()
+    val extractionCoverage: List<DocumentExtractionCoverage> = emptyList(),
+    val contractEvidence: List<ContractEvidenceObservation> = emptyList()
+)
+
+@Serializable
+data class ContractEvidenceObservation(
+    val label: String,
+    val source: ContradictionClaim,
+    val limitation: String
 )

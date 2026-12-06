@@ -1,6 +1,7 @@
 package com.verumomnis.forensic.engine.contradiction
 
 import com.verumomnis.forensic.engine.EvidenceTextQuality
+import com.verumomnis.forensic.engine.SourceStatements
 import java.security.MessageDigest
 
 /**
@@ -11,7 +12,7 @@ import java.security.MessageDigest
 object ClaimExtractor {
 
     private val SUBJECT_KEYWORDS = mapOf(
-        "GOODWILL_VALUE" to listOf("goodwill", "brand", "franchise", "entrenched"),
+        "GOODWILL_VALUE" to listOf("goodwill", "brand fee", "entrenched value"),
         "CONTRACT_VALIDITY" to listOf("contract", "agreement", "binding", "countersign", "lease", "deal", "transaction"),
         "SIGNATURE_STATUS" to listOf("signature", "signed", "blank", "unsigned"),
         "SECTION_12B" to listOf("section 12B", "arbitration", "referral", "Business Zone"),
@@ -24,14 +25,13 @@ object ClaimExtractor {
     /** Extract evidence atoms from text content — no file I/O. */
     fun extractFromText(text: String, sourceName: String, injectedTs: Long? = null): List<EngineEvidenceAtom> {
         val md = MessageDigest.getInstance("SHA-512")
-        return text.lineSequence()
-            .mapIndexed { i, line -> i to line.trim() }
-            .filter { (_, line) -> line.isNotEmpty() }
-            .map { (i, line) ->
+        return SourceStatements.spans(text)
+            .map { span ->
+                val line = span.text
                 EngineEvidenceAtom(
                     artifactHash = md.digest(line.toByteArray()).joinToString("") { "%02x".format(it) },
                     pageNumber = 0,
-                    lineNumber = i + 1,
+                    lineNumber = span.line,
                     timestamp = injectedTs,
                     sourcePath = sourceName,
                     content = line,

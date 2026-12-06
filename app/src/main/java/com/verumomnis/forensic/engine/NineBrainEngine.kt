@@ -107,6 +107,7 @@ object NineBrainEngine {
             jurisdiction = jurisdiction,
             jurisdictionSource = jurisdictionSource,
             extractedPersons = extractedPersons,
+            contractEvidence = ContractEvidenceReview.collect(allDocs),
             financial = financial,
             behavioral = behavioral.takeUnless { it.isEmpty() },
             audio = audioAnalysis.takeUnless { it.isEmpty() },
@@ -317,9 +318,9 @@ object NineBrainEngine {
                 page.extractedText?.let { Triple(page.page, it, page.status) }
             }
             val spans = if (pageTexts.isNotEmpty()) {
-                pageTexts.flatMap { (page, text, _) -> text.lines().mapIndexed { index, line -> Triple(page, index + 1, line) } }
+                pageTexts.flatMap { (page, text, _) -> SourceStatements.spans(text).map { Triple(page, it.line, it.text) } }
             } else {
-                doc.text.lines().mapIndexed { index, line -> Triple(0, index + 1, line) }
+                SourceStatements.spans(doc.text).map { Triple(0, it.line, it.text) }
             }
             val normalizedQuote = claim.text.replace(Regex("\\s+"), " ").trim()
             spans.firstOrNull { (_, _, line) ->
@@ -386,7 +387,9 @@ object NineBrainEngine {
                 EvidenceTextQuality.comparisonKey(c.claimB.text)
             ).sorted()
             val key = "${pair[0]}|${pair[1]}"
-            if (EvidenceTextQuality.isDistinctUsablePair(c.claimA.text, c.claimB.text) && key !in seen) {
+            if (EvidenceTextQuality.isDistinctUsablePair(c.claimA.text, c.claimB.text) &&
+                EvidenceTextQuality.isAssertedProposition(c.claimA.text) &&
+                EvidenceTextQuality.isAssertedProposition(c.claimB.text) && key !in seen) {
                 seen += key
                 out += c
             }

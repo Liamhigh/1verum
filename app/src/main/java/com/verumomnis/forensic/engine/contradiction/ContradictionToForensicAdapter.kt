@@ -127,6 +127,7 @@ object ContradictionToForensicAdapter {
         val text = (type.name + " " + context).lowercase()
         return when {
             type == EngineContradictionType.TACIT_LEASE_VIOLATION ||
+                type == EngineContradictionType.CONDITIONAL_CLAUSE_MISINVOKED ||
                 type == EngineContradictionType.POST_EXPIRY_ENFORCEMENT ||
                 type == EngineContradictionType.SHAM_TRANSACTION ||
                 type == EngineContradictionType.ACKNOWLEDGE_THEN_DENY ||
@@ -160,7 +161,7 @@ object ContradictionToForensicAdapter {
                 ContradictionCategory.COERCION
             type == EngineContradictionType.STATEMENT_VS_EVIDENCE && text.contains("goodwill") ->
                 ContradictionCategory.GOODWILL_VALUE
-            text.contains("goodwill") || text.contains("franchise") || text.contains("brand") ->
+            text.contains("goodwill") || text.contains("brand fee") ->
                 ContradictionCategory.GOODWILL_VALUE
             text.contains("signature") || text.contains("signed") || text.contains("unsigned") || text.contains("countersign") ->
                 ContradictionCategory.SIGNATURE_STATUS

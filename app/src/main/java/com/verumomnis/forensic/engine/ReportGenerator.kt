@@ -82,7 +82,8 @@ object ReportGenerator {
             gemmaNarrative = gemmaNarrative,
             judicialFindings = judicialFindings,
             judicialCrossReferenceSection = judicialCrossReferenceSection,
-            sourceProvenance = sourceProvenance
+            sourceProvenance = sourceProvenance,
+            contractEvidence = findings.contractEvidence
         )
     }
 
@@ -250,6 +251,19 @@ object ReportGenerator {
             }
         }
         appendLine()
+        if (findings.contractEvidence.isNotEmpty()) {
+            appendLine("2c. SOURCE CONTRACT CLAUSES — REVIEW OBSERVATIONS, NOT CONTRADICTIONS")
+            appendLine("   These quotations do not establish payment, signature validity, ownership of goodwill or wrongdoing.")
+            appendLine("   A source passage may discuss or quote an instrument; authenticate the original clause and read its conditions and adjoining pages.")
+            findings.contractEvidence.forEach { observation ->
+                val source = observation.source
+                appendLine("   ${observation.label} · ${formatClaimLocation(source.source, source.page, source.line)}")
+                appendLine("   Quote: ${source.text}")
+                appendLine("   SHA-512: ${source.sha512}")
+                appendLine("   Review limit: ${observation.limitation}")
+            }
+            appendLine()
+        }
         appendLine("3. CONTRADICTION INDICATORS (person link · source page · legal review) — council-ACCEPTED only")
         if (acceptedContradictions.isEmpty()) {
             appendLine("   No council-confirmed contradictions detected in extracted text only. This is not assurance about unread material.")

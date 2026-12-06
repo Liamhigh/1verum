@@ -126,3 +126,17 @@ mtime_ms = 1795648019662
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/ab658fc6-e285-44de-bcf0-8efbbbac3a46/c8646ea7-a1f8-470d-b9b4-12b5c7b6e0fe"
 storage_version_token = "1795648124533438"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "ZH1wqsMrQdUiS8IHAfgNC"
+uri = "file://generated-artifacts/releases/Verum-Omnis-5.2.16.apk"
+type = "unspecified"
+title = "Verum Omnis Android app 5.2.16"
+description = "Signed Android release APK. Version 5.2.16, package com.verumomnis.forensic. SHA-256: 29a4cf00ec0f137264247efbcfeb52dfeb4757ac4bdb2361aa0ceb1b5f7b504a."
+logical_id = "05476de2-8a8e-4a67-ae5f-9dbae5350ea1"
+content_hash = "sha256:29a4cf00ec0f137264247efbcfeb52dfeb4757ac4bdb2361aa0ceb1b5f7b504a"
+size = 94082432
+mtime_ms = 1796566753448
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/05476de2-8a8e-4a67-ae5f-9dbae5350ea1/de1a7d72-d5f3-4a4c-8b61-568d466d04cc"
+storage_version_token = "1796566777686361"
+content_type = "application/octet-stream"

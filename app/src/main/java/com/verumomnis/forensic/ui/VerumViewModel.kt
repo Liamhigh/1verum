@@ -60,10 +60,13 @@ import com.verumomnis.forensic.ojrs.DeepResearchEngine
 import com.verumomnis.forensic.ojrs.JudicialPairingService
 import com.verumomnis.forensic.ojrs.WebSearchService
 import com.verumomnis.forensic.model.Contradiction
+import com.verumomnis.forensic.model.BundleDocumentProvenance
 import com.verumomnis.forensic.trust.TrustEngine
 import com.verumomnis.forensic.trust.TrustScore
 import com.verumomnis.forensic.pdf.SealedPdfExporter
 import com.verumomnis.forensic.pdf.SealedOutputNames
+import com.verumomnis.forensic.pdf.PdfBundleBuilder
+import com.verumomnis.forensic.pdf.PdfBundleInput
 import com.verumomnis.forensic.security.SilenceLedger
 import com.verumomnis.forensic.seal.DocumentSealer
 import com.verumomnis.forensic.seal.OpenTimestampsClient
@@ -133,6 +136,11 @@ data class SealPipelineStep(
     val label: String,
     val detail: String = "",
     val status: SealPipelineStepStatus = SealPipelineStepStatus.PENDING
+)
+
+data class SealBundleSourceSelection(
+    val temporaryFile: File,
+    val provenance: BundleDocumentProvenance
 )
 
 data class SealIdentityInput(
@@ -263,6 +271,8 @@ data class UiState(
     val sealPdfBytes: ByteArray? = null,
     val sealPdfName: String = "",
     val sealPdfSize: Long = 0L,
+    val sealPdfLoading: Boolean = false,
+    val sealBundleSources: List<SealBundleSourceSelection> = emptyList(),
     val sealType: String = "private",
     /** Sealing mode mirroring the website: "seal-only" (default) or "forensic". */
     val sealMode: String = "seal-only",
@@ -835,6 +845,8 @@ class VerumViewModel(
         sealPdfBytes = null,
         sealPdfName = "",
         sealPdfSize = 0L,
+        sealPdfLoading = false,
+        sealBundleSources = emptyList(),
         sealResult = null,
         sealError = "",
         sealNotice = "",
@@ -864,6 +876,9 @@ class VerumViewModel(
 
     override fun onCleared() {
         disposed = true
+        if (!_state.value.sealBusy && !_state.value.sealForensicRunning) {
+            _state.value.sealBundleSources.forEach { it.temporaryFile.delete() }
+        }
         forensicWorkObserver?.let { observer ->
             forensicWorkLiveData?.removeObserver(observer)
         }
@@ -1188,11 +1203,21 @@ class VerumViewModel(
      */
     fun deleteScanSet(set: ScanSet) {
         viewModelScope.launch(Dispatchers.IO) {
+            val targetLink = set.id.takeIf { it.startsWith("linked:") }
+                ?.removePrefix("linked:")
+                ?.let { id -> vault.listDocumentLinks().firstOrNull { it.id == id } }
             val sharedPaths = vault.listDocumentLinks().filter { "linked:${it.id}" != set.id }
-                .flatMap { listOfNotNull(it.sourcePath, it.sealedPdfPath, it.reportPdfPath, it.timestampProofPath) }
+                .flatMap {
+                    listOfNotNull(it.sourcePath, it.sealedPdfPath, it.reportPdfPath, it.timestampProofPath) +
+                        it.bundleSources.mapNotNull { source -> source.sourcePath }
+                }
                 .map { vault.resolveDocumentPath(it).canonicalPath }.toSet()
-            set.artifacts.filter { it.file.canonicalPath !in sharedPaths }
-                .forEach { vault.delete(it.file) }
+            val targetFiles = set.artifacts.map { it.file } +
+                targetLink?.bundleSources.orEmpty().mapNotNull { it.sourcePath }
+                    .map { vault.resolveDocumentPath(it) }
+            targetFiles.distinctBy { it.canonicalPath }
+                .filter { it.canonicalPath !in sharedPaths }
+                .forEach { vault.delete(it) }
             if (set.id.startsWith("linked:")) {
                 vault.delete(File(vault.documentLinks, "${set.id.removePrefix("linked:")}.json"))
             }
@@ -1207,6 +1232,8 @@ class VerumViewModel(
         WorkManager.getInstance(getApplication()).cancelAllWorkByTag(ForensicReportWorkScheduler.TAG)
         detachForensicWorkObserver()
         clearActiveReportWork(null)
+        val stagedBundleFiles = _state.value.sealBundleSources.map { it.temporaryFile }
+        stagedBundleFiles.forEach { it.delete() }
         _state.update { it.resetSealProgress() }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { vault.emptyVault() }
@@ -1627,7 +1654,17 @@ class VerumViewModel(
 
     /** Select a PDF for the VO-DSS-1.2 Seal Document screen. */
     fun selectPdfForSealing(bytes: ByteArray, name: String, size: Long) {
-        if (_state.value.sealBusy || _state.value.sealForensicRunning) return
+        if (_state.value.sealBusy || _state.value.sealForensicRunning || _state.value.sealPdfLoading) return
+        if (!PdfBundleBuilder.hasPdfHeader(bytes)) {
+            _state.update {
+                it.copy(
+                    sealError = "$name is not a PDF. Timestamp proofs and other sidecar files cannot be added as document pages.",
+                    sealPdfLoading = false
+                )
+            }
+            return
+        }
+        _state.value.sealBundleSources.forEach { it.temporaryFile.delete() }
         forensicWorkObserver?.let { forensicWorkLiveData?.removeObserver(it) }
         forensicWorkObserver = null
         forensicWorkLiveData = null
@@ -1639,6 +1676,8 @@ class VerumViewModel(
                 sealPdfBytes = bytes,
                 sealPdfName = name,
                 sealPdfSize = size,
+                sealPdfLoading = false,
+                sealBundleSources = emptyList(),
                 sealResult = null,
                 sealError = "",
                 sealForensicRequested = false,
@@ -1656,6 +1695,116 @@ class VerumViewModel(
                 websiteSealStatus = "Selected $name (${formatFileSize(size)})"
             )
         }
+    }
+
+    /** Prepare several PDFs as one ordered, page-mapped evidence bundle. */
+    fun selectPdfsForSealing(inputs: List<PdfBundleInput>) {
+        val cacheRoot = getApplication<Application>().cacheDir.canonicalPath + File.separator
+        fun deleteStagedInputs() {
+            inputs.forEach { input ->
+                val path = runCatching { input.file.canonicalPath }.getOrNull()
+                if (path?.startsWith(cacheRoot) == true) input.file.delete()
+            }
+        }
+        if (_state.value.sealBusy || _state.value.sealForensicRunning || _state.value.sealPdfLoading) {
+            deleteStagedInputs()
+            return
+        }
+        if (inputs.size < 2) {
+            deleteStagedInputs()
+            _state.update { it.copy(sealError = "Select at least two PDFs to create a bundle.") }
+            return
+        }
+        if (inputs.any { !runCatching { it.file.canonicalPath.startsWith(cacheRoot) }.getOrDefault(false) }) {
+            deleteStagedInputs()
+            _state.update { it.copy(sealError = "The selected PDFs could not be staged safely. Please select them again.") }
+            return
+        }
+        _state.update { it.copy(sealPdfLoading = true, sealError = "", sealNotice = "") }
+        DocumentSealScope.scope.launch {
+            val prepared = runCatching {
+                withContext(Dispatchers.IO) {
+                    val bundle = PdfBundleBuilder.build(inputs, getApplication<Application>().cacheDir)
+                    val sourceSelections = bundle.components.mapIndexed { index, component ->
+                        val sourceFile = inputs[index].file
+                        val sourceBytes = sourceFile.readBytes()
+                        val check = com.verumomnis.forensic.seal.PresealedDocumentCheck.classify(
+                            sourceBytes, knownSealedSha512(sourceFile.length())
+                        )
+                        val existingSealId = check.sealId ?: runCatching {
+                            vault.listDocumentLinks().firstOrNull {
+                                it.sealedSha512.equals(component.sha512, ignoreCase = true)
+                            }?.sealId
+                        }.getOrNull()
+                        SealBundleSourceSelection(
+                            temporaryFile = sourceFile,
+                            provenance = BundleDocumentProvenance(
+                                fileName = component.fileName,
+                                sha512 = component.sha512,
+                                pageCount = component.pageCount,
+                                firstBundlePage = component.firstBundlePage,
+                                lastBundlePage = component.lastBundlePage,
+                                sourceAlreadySealed = check.status ==
+                                    com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.VERIFIED_ORIGINAL,
+                                sealId = existingSealId,
+                                sealCheckBasis = check.basis,
+                                earlierSealIds = check.earlierSealIds
+                            )
+                        )
+                    }
+                    val firstName = inputs.first().fileName.substringBeforeLast('.')
+                        .takeIf { it.isNotBlank() } ?: "evidence"
+                    Triple(bundle, sourceSelections, "${firstName}_bundle.pdf")
+                }
+            }
+            withContext(Dispatchers.Main) {
+                prepared.onSuccess { (bundle, sources, bundleName) ->
+                    forensicWorkObserver?.let { forensicWorkLiveData?.removeObserver(it) }
+                    forensicWorkObserver = null
+                    forensicWorkLiveData = null
+                    getApplication<Application>().getSharedPreferences(
+                        ForensicReportWorkScheduler.PREFS, android.content.Context.MODE_PRIVATE
+                    ).edit().clear().apply()
+                    _state.value.sealBundleSources.forEach { it.temporaryFile.delete() }
+                    _state.update {
+                        it.copy(
+                            sealPdfBytes = bundle.bytes,
+                            sealPdfName = bundleName,
+                            sealPdfSize = bundle.bytes.size.toLong(),
+                            sealPdfLoading = false,
+                            sealBundleSources = sources,
+                            sealResult = null,
+                            sealError = "",
+                            sealNotice = "Selected ${sources.size} PDFs in order. They will be merged into one new bundle; findings will cite bundle page numbers.",
+                            sealForensicRequested = false,
+                            sealForensicRunning = false,
+                            sealForensicError = "",
+                            sealSourceAlreadySealed = false,
+                            sealReportReference = "",
+                            forensicWorkStage = "",
+                            forensicWorkDetail = "",
+                            forensicWorkPercent = 0,
+                            forensicWorkPage = 0,
+                            forensicWorkTotalPages = 0,
+                            sealPipeline = UiState.defaultSealPipeline(),
+                            websiteSealStatus = "Selected ${sources.size} PDFs as one bundle · ${bundle.pageCount} pages"
+                        )
+                    }
+                }.onFailure { error ->
+                    deleteStagedInputs()
+                    _state.update {
+                        it.copy(
+                            sealPdfLoading = false,
+                            sealError = error.message ?: "The selected PDFs could not be combined."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun setSealSelectionError(message: String) {
+        _state.update { it.copy(sealPdfLoading = false, sealError = message) }
     }
 
     fun setSealType(type: String) {
@@ -1684,7 +1833,8 @@ class VerumViewModel(
     }
 
     fun clearSealDocument() {
-        if (_state.value.sealBusy || _state.value.sealForensicRunning) return
+        if (_state.value.sealBusy || _state.value.sealForensicRunning || _state.value.sealPdfLoading) return
+        val stagedBundleFiles = _state.value.sealBundleSources.map { it.temporaryFile }
         forensicWorkObserver?.let { forensicWorkLiveData?.removeObserver(it) }
         forensicWorkObserver = null
         forensicWorkLiveData = null
@@ -1696,6 +1846,8 @@ class VerumViewModel(
                 sealPdfBytes = null,
                 sealPdfName = "",
                 sealPdfSize = 0L,
+                sealPdfLoading = false,
+                sealBundleSources = emptyList(),
                 sealResult = null,
                 sealError = "",
                 sealPipeline = UiState.defaultSealPipeline(),
@@ -1718,6 +1870,7 @@ class VerumViewModel(
                 sealOrganisation = ""
             )
         }
+        stagedBundleFiles.forEach { it.delete() }
     }
 
     private fun updatePipelineStep(name: String, status: SealPipelineStepStatus, detail: String = "") {
@@ -1757,6 +1910,7 @@ class VerumViewModel(
         }
 
         val forensic = request.sealMode == "forensic"
+        val isBundle = request.sealBundleSources.size > 1
         if (forensic) clearCase()
         _state.update {
             it.copy(
@@ -1777,21 +1931,56 @@ class VerumViewModel(
         var scheduledForensicWorkId: UUID? = null
         DocumentSealScope.scope.launch {
             runCatching {
-                // An already-sealed original is never sealed again: verify it and,
-                // when a report was requested, analyse it as-is.
-                val sealCheck = com.verumomnis.forensic.seal.PresealedDocumentCheck.classify(
-                    bytes, knownSealedSha512(bytes.size.toLong())
-                )
-                if (sealCheck.status == com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.VERIFIED_ORIGINAL) {
-                    scheduledForensicWorkId = handleVerifiedSealedOriginal(bytes, name, now, forensic, request, sealCheck)
+                // A single verified sealed original is analysed as-is. A selected
+                // multi-file bundle is a new composite and is sealed exactly once.
+                val sealCheck = if (isBundle) null else
+                    com.verumomnis.forensic.seal.PresealedDocumentCheck.classify(
+                        bytes, knownSealedSha512(bytes.size.toLong())
+                    )
+                if (sealCheck?.status ==
+                    com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.VERIFIED_ORIGINAL) {
+                    scheduledForensicWorkId = handleVerifiedSealedOriginal(
+                        bytes, name, now, forensic, request, requireNotNull(sealCheck)
+                    )
                     return@runCatching
                 }
                 val sourceHash = vault.preservePdfSource(bytes)
-                var link = newDocumentLink(name, sourceHash, now, forensic)
-                if (sealCheck.status == com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.CONTAINS_EARLIER_SEAL) {
-                    link = link.copy(earlierSealIds = sealCheck.earlierSealIds, sealCheckBasis = sealCheck.basis)
-                    vault.saveDocumentLink(link)
-                    val ids = sealCheck.earlierSealIds.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                val bundleSources = if (isBundle) request.sealBundleSources.map { selected ->
+                    val componentHash = vault.preservePdfSource(selected.temporaryFile)
+                    require(componentHash.equals(selected.provenance.sha512, ignoreCase = true)) {
+                        "A selected source PDF changed after it was added to the bundle. The originals were not sealed."
+                    }
+                    val sourcePath = vault.documentPath(
+                        File(vault.evidenceRaw, "pdf_source_$componentHash.pdf")
+                    )
+                    selected.provenance.copy(sourcePath = sourcePath)
+                } else emptyList()
+                var link = newDocumentLink(name, sourceHash, now, forensic).copy(
+                    bundleSources = bundleSources
+                )
+                if (isBundle) {
+                    val earlierIds = bundleSources.flatMap { source ->
+                        source.earlierSealIds + listOfNotNull(
+                            source.sealId.takeIf { source.sourceAlreadySealed }
+                        )
+                    }.distinct()
+                    link = link.copy(
+                        earlierSealIds = earlierIds,
+                        sealCheckBasis = "A new PDF bundle was assembled from ${bundleSources.size} source documents. " +
+                            "Component-level seals cover only their original source PDFs, not this merged bundle."
+                    )
+                    _state.update {
+                        it.copy(sealNotice = "The ${bundleSources.size} selected PDFs were merged and sealed as one new bundle. " +
+                            "Original files are preserved separately; source seal IDs do not cover the bundle.")
+                    }
+                } else if (sealCheck?.status ==
+                    com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.CONTAINS_EARLIER_SEAL) {
+                    link = link.copy(
+                        earlierSealIds = requireNotNull(sealCheck).earlierSealIds,
+                        sealCheckBasis = requireNotNull(sealCheck).basis
+                    )
+                    val ids = requireNotNull(sealCheck).earlierSealIds
+                        .takeIf { it.isNotEmpty() }?.joinToString(", ")
                     _state.update {
                         it.copy(sealNotice = "This PDF contains earlier Verum Omnis seal material" +
                             (ids?.let { list -> " ($list)" } ?: "") +
@@ -1799,6 +1988,8 @@ class VerumViewModel(
                             (if (forensic) " and the report will reference the earlier seal(s)." else "."))
                     }
                 }
+                vault.saveDocumentLink(link)
+                if (isBundle) request.sealBundleSources.forEach { it.temporaryFile.delete() }
                 if (forensic) {
                     val workId = ForensicReportWorkScheduler.enqueue(
                         context = getApplication(),

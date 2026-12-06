@@ -110,8 +110,10 @@ import com.verumomnis.forensic.ui.theme.VoSurfaceAlt
 import com.verumomnis.forensic.ui.theme.VoTextMuted
 import com.verumomnis.forensic.ui.theme.VoTextPrimary
 import com.verumomnis.forensic.ui.theme.VoTextSecondary
+import com.verumomnis.forensic.pdf.PdfBundleInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -127,13 +129,48 @@ fun SealDocumentScreen(
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     var showOptionalDetails by rememberSaveable { mutableStateOf(false) }
+    var copyingPdfSelection by remember { mutableStateOf(false) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            copyingPdfSelection = true
             scope.launch(Dispatchers.IO) {
-                val name = viewModel.uriFileName(it, context)
-                val bytes = context.contentResolver.openInputStream(it)?.use { stream -> stream.readBytes() }
-                bytes?.let { b -> viewModel.selectPdfForSealing(b, name, b.size.toLong()) }
+                val staged = mutableListOf<PdfBundleInput>()
+                try {
+                    uris.forEach { uri ->
+                        val name = viewModel.uriFileName(uri, context).ifBlank { "document.pdf" }
+                        val file = File(context.cacheDir, "seal-pick-${java.util.UUID.randomUUID()}.pdf")
+                        staged += PdfBundleInput(name, file)
+                        val copied = context.contentResolver.openInputStream(uri)?.use { stream ->
+                            file.outputStream().use { output -> stream.copyTo(output) }
+                            true
+                        } ?: false
+                        check(copied && file.isFile && file.length() > 0L) {
+                            "Could not read $name from the selected location."
+                        }
+                    }
+                    val singleBytes = staged.singleOrNull()?.file?.readBytes()
+                    withContext(Dispatchers.Main) {
+                        if (staged.size == 1) {
+                            val file = staged.single().file
+                            viewModel.selectPdfForSealing(
+                                requireNotNull(singleBytes), staged.single().fileName, file.length()
+                            )
+                            file.delete()
+                        } else {
+                            viewModel.selectPdfsForSealing(staged)
+                        }
+                        copyingPdfSelection = false
+                    }
+                } catch (error: Exception) {
+                    staged.forEach { it.file.delete() }
+                    withContext(Dispatchers.Main) {
+                        copyingPdfSelection = false
+                        viewModel.setSealSelectionError(
+                            error.message ?: "The selected PDFs could not be read."
+                        )
+                    }
+                }
             }
         }
     }
@@ -156,7 +193,8 @@ fun SealDocumentScreen(
             Spacer(Modifier.height(8.dp))
             HeaderSection()
             Spacer(Modifier.height(20.dp))
-            if (!state.sealBusy && !state.sealForensicRunning && state.sealResult == null) {
+            if (!state.sealBusy && !state.sealForensicRunning && !copyingPdfSelection &&
+                !state.sealPdfLoading && state.sealResult == null) {
             SealingModeSelector(selected = state.sealMode, onSelect = viewModel::setSealMode)
             if (state.sealMode == "forensic") {
                 Spacer(Modifier.height(14.dp))
@@ -174,6 +212,50 @@ fun SealDocumentScreen(
             if (state.sealPdfBytes != null) {
                 Spacer(Modifier.height(12.dp))
                 FileInfoCard(name = state.sealPdfName, size = formatFileSize(state.sealPdfSize), onClear = { viewModel.clearSealDocument() })
+                if (state.sealBundleSources.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .background(VoSurfaceAlt.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                            .border(1.dp, VoBorder.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            "BUNDLE ORDER · ${state.sealBundleSources.size} SOURCE PDFs",
+                            color = VoGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        state.sealBundleSources.forEach { source ->
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Pages ${source.provenance.firstBundlePage}–${source.provenance.lastBundlePage} · ${source.provenance.fileName}",
+                                color = VoTextPrimary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Original PDFs stay unchanged in the Vault. The merged bundle is a new document; any earlier seals or signatures cover only their originals. Report page numbers refer to this bundle.",
+                            color = VoTextMuted,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+            }
+            if (copyingPdfSelection || state.sealPdfLoading) {
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = VoAccentBlue,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Preparing the PDF bundle…", color = VoTextMuted, fontSize = 13.sp)
+                }
             }
             Spacer(Modifier.height(20.dp))
             Text("GPS and device details are captured when available. You can seal without running analysis.",
@@ -211,7 +293,8 @@ fun SealDocumentScreen(
             }
             SealButton(
                 label = if (state.sealMode == "forensic") "Seal with forensic report" else "Seal document",
-                enabled = state.sealPdfBytes != null && !state.sealBusy,
+                enabled = state.sealPdfBytes != null && !state.sealBusy &&
+                    !copyingPdfSelection && !state.sealPdfLoading,
                 busy = state.sealBusy,
                 onClick = {
                     if (state.sealMode == "forensic" &&
@@ -348,17 +431,15 @@ private fun UploadZone(hasFile: Boolean, onClick: () -> Unit) {
         Icon(Icons.Filled.FileUpload, contentDescription = null, tint = if (hasFile) VoGold else VoAccentBlue, modifier = Modifier.size(48.dp))
         Spacer(Modifier.height(12.dp))
         Text(
-            "Choose a PDF",
+            if (hasFile) "Replace selected PDF(s)" else "Choose PDF document(s)",
             fontFamily = Cormorant,
             fontSize = 22.sp,
             color = VoHeading,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(6.dp))
-        // This screen uses a single-document picker, not the website's merge flow.
         Text(
-            "Tap to choose one PDF. Your sealed document and any forensic report " +
-                "are saved separately.",
+            "Select one or more PDFs. Multiple files are merged in selection order into one sealed bundle; the report uses bundle page numbers.",
             fontSize = 13.sp,
             color = VoAccentBlue,
             lineHeight = 18.sp,

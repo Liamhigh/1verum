@@ -12,6 +12,10 @@ import com.verumomnis.forensic.identity.IdentityService
 import com.verumomnis.forensic.identity.InMemoryIdentityKeyStore
 import com.verumomnis.forensic.model.*
 import com.verumomnis.forensic.pdf.SealedOutputNames
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.verumomnis.forensic.pdf.PdfBundleInput
 import com.verumomnis.forensic.seal.DocumentSealer
 import com.verumomnis.forensic.seal.OpenTimestampsClient
 import com.verumomnis.forensic.seal.SealMetadataCodec
@@ -39,6 +43,7 @@ import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** Workflow tests: real analysis/report generation, substituted device PDF/OCR/network boundaries. */
 @RunWith(RobolectricTestRunner::class)
@@ -74,7 +79,8 @@ class DocumentSealFlowTest {
         initializeWorkManager: Boolean = true,
         anchor: () -> OpenTimestampsClient.OtsResult = {
             OpenTimestampsClient.OtsResult.Failure("Offline fixture")
-        }
+        },
+        onExtractPdf: ((ByteArray) -> Unit)? = null
     ): VerumViewModel {
         val workerVault = com.verumomnis.forensic.vault.EvidenceVault(File(app.filesDir, "vault"),
             masterKeyProvider = { javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES") })
@@ -90,7 +96,8 @@ class DocumentSealFlowTest {
                     if (workerClassName != ForensicReportWorker::class.java.name) return null
                     return ForensicReportWorker(
                         appContext, workerParameters, workerVault, workerIdentity,
-                        extractPdf = { _, progress ->
+                        extractPdf = { file, progress ->
+                            onExtractPdf?.invoke(file.readBytes())
                             extractionCalls.incrementAndGet()
                             val savedCoverage = coverage ?: PdfExtractionCoverage(documentFailure = "Synthetic legacy extractor")
                             savedCoverage.pages.forEach { page ->
@@ -143,6 +150,16 @@ class DocumentSealFlowTest {
         assertTrue("Workflow did not finish within the test deadline", predicate())
     }
 
+    private fun createPdf(name: String, pageCount: Int): File {
+        val directory = File(app.cacheDir, "test-${java.util.UUID.randomUUID()}").apply { mkdirs() }
+        val file = File(directory, name)
+        PDDocument().use { document ->
+            repeat(pageCount) { document.addPage(PDPage()) }
+            document.save(file)
+        }
+        return file
+    }
+
     @Test fun sealOnlyNeverReadsContentsOrCreatesAForensicReport() {
         val vm = vm()
         vm.selectPdfForSealing(input, "original.pdf", input.size.toLong())
@@ -180,6 +197,60 @@ class DocumentSealFlowTest {
         assertNull(link.timestampProofPath)
         assertEquals(OtsStatus.OFFLINE, state.sealResult!!.timestampSubmission)
         assertEquals(OtsStatus.OFFLINE, link.timestampSubmission)
+    }
+
+    @Test fun multiplePdfsAreSealedOnceAndReportPagesAnchorToTheBundle() {
+        PDFBoxResourceLoader.init(app)
+        val first = createPdf("bundle-first.pdf", 2)
+        val second = createPdf("bundle-second.pdf", 1)
+        val firstBytes = first.readBytes()
+        val secondBytes = second.readBytes()
+        val firstHash = Sha512.hash(firstBytes)
+        val secondHash = Sha512.hash(secondBytes)
+        val extractedBundle = AtomicReference<ByteArray?>()
+        val vm = vm(
+            text = "Text extracted from every page in the combined evidence bundle.",
+            onExtractPdf = { extractedBundle.set(it.copyOf()) }
+        )
+
+        vm.selectPdfsForSealing(listOf(
+            PdfBundleInput(first.name, first),
+            PdfBundleInput(second.name, second)
+        ))
+        await { !vm.state.value.sealPdfLoading && vm.state.value.sealPdfBytes != null }
+        val bundleBytes = vm.state.value.sealPdfBytes!!.copyOf()
+        PDDocument.load(bundleBytes).use { assertEquals(3, it.numberOfPages) }
+
+        vm.setSealMode("forensic")
+        vm.sealDocument(now)
+        await { !vm.state.value.sealBusy && vm.state.value.reportPdfFile?.isFile == true }
+
+        val link = savedLinks().single()
+        assertEquals(1, sealCalls.get())
+        assertEquals(1, extractionCalls.get())
+        assertEquals("bundle-first_bundle.pdf", link.sourceName)
+        assertEquals(Sha512.hash(bundleBytes), link.sourceSha512)
+        assertEquals(2, link.bundleSources.size)
+        assertEquals(listOf(1 to 2, 3 to 3), link.bundleSources.map {
+            it.firstBundlePage to it.lastBundlePage
+        })
+        val analysed = requireNotNull(extractedBundle.get())
+        assertEquals(link.sourceSha512, Sha512.hash(analysed))
+        PDDocument.load(analysed).use { assertEquals(3, it.numberOfPages) }
+        assertTrue(vm.state.value.report!!.sourceProvenance.any {
+            it.contains("Finding page numbers refer to the merged bundle")
+        })
+        assertTrue(vm.state.value.report!!.sourceProvenance.any {
+            it.contains("Bundle pages 3 map to bundle-second.pdf pages 1–1")
+        })
+
+        val vault = com.verumomnis.forensic.vault.EvidenceVault(
+            File(app.filesDir, "vault"),
+            masterKeyProvider = { javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES") }
+        )
+        assertArrayEquals(firstBytes, vault.readEvidence("pdf_source_$firstHash.pdf"))
+        assertArrayEquals(secondBytes, vault.readEvidence("pdf_source_$secondHash.pdf"))
+        assertTrue(link.bundleSources.all { it.sourcePath != null })
     }
 
     @Test fun timestampSidecarIsExplicitlyLinkedToItsSealedSource() {

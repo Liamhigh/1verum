@@ -28,13 +28,33 @@ object ReportProvenance {
             link.sealCheckBasis?.let { add("Seal verification: $it") }
             add("Analysed file SHA-512 (the sealed original): $analysedSha512")
         } else {
-            add("Analysed content SHA-512 (original file before sealing): $analysedSha512")
+            if (link.bundleSources.isNotEmpty()) {
+                add("Analysed bundle SHA-512: $analysedSha512")
+                add("Finding page numbers refer to the merged bundle; use the source page ranges below to locate each original page.")
+            } else {
+                add("Analysed content SHA-512 (original file before sealing): $analysedSha512")
+            }
             if (link.sealId != null || link.sealedSha512 != null) {
                 add("Sealed once on this device as seal ${link.sealId ?: "(ID not recorded)"}" +
                     (link.sealedAt?.let { " at $it (device clock)" } ?: "") + ".")
             }
             link.sealedSha512?.let { add("Sealed PDF SHA-512: $it") }
             add("The analysed pages are the same content as the sealed PDF; the seal adds only the watermark, QR code and footers, which are excluded from analysis.")
+        }
+        if (link.bundleSources.isNotEmpty()) {
+            add("BUNDLE COMPONENTS — source PDFs preserved unchanged in the Evidence Vault")
+            link.bundleSources.forEach { source ->
+                val bundleRange = formatRange(source.firstBundlePage, source.lastBundlePage)
+                add("Bundle pages $bundleRange map to ${source.fileName} pages 1–${source.pageCount}; source SHA-512: ${source.sha512}.")
+                if (source.sourceAlreadySealed) {
+                    add("${source.fileName} was verified as the original sealed component" +
+                        (source.sealId?.let { " (seal $it)" } ?: "") +
+                        "; that seal covers this component only, not the merged bundle.")
+                } else if (source.earlierSealIds.isNotEmpty()) {
+                    add("${source.fileName} contains earlier seal material ${source.earlierSealIds.joinToString(", ")}; it does not cover the merged bundle.")
+                }
+            }
+            add("The merged bundle is a new document sealed once. Original component seals and signatures, if any, are not transferred to the bundle.")
         }
         if (link.earlierSealIds.isNotEmpty()) {
             add("Earlier Verum Omnis seal(s) detected in this file: ${link.earlierSealIds.joinToString(", ")}. " +
@@ -71,4 +91,7 @@ object ReportProvenance {
         }
         return ranges.joinToString(", ")
     }
+
+    private fun formatRange(first: Int, last: Int): String =
+        if (first == last) first.toString() else "$first–$last"
 }

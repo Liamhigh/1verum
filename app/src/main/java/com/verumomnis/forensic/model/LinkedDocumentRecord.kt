@@ -28,5 +28,7 @@ data class LinkedDocumentRecord(
     /** How the existing seal was verified, or why earlier seal traces do not cover this file. */
     val sealCheckBasis: String? = null,
     /** Earlier seal IDs detected in this file that do not cover it (e.g. a combined bundle). */
-    val earlierSealIds: List<String> = emptyList()
+    val earlierSealIds: List<String> = emptyList(),
+    /** Original component PDFs and their page positions inside a merged bundle. */
+    val bundleSources: List<BundleDocumentProvenance> = emptyList()
 )

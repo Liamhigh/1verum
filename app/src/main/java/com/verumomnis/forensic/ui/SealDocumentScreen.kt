@@ -228,8 +228,16 @@ fun SealDocumentScreen(
             if (state.sealBusy) {
                 Text(state.sealPdfName, color = VoTextPrimary, fontSize = 14.sp)
                 Spacer(Modifier.height(8.dp))
-                Text(if (state.sealForensicRequested) "Sealing document and preparing forensic report…"
-                    else "Sealing document…", color = VoTextMuted, fontSize = 13.sp)
+                Text(when {
+                    state.sealSourceAlreadySealed -> "Verified sealed original — preparing forensic report…"
+                    state.sealForensicRequested -> "Sealing document and preparing forensic report…"
+                    else -> "Sealing document…"
+                }, color = VoTextMuted, fontSize = 13.sp)
+            }
+            if (state.sealNotice.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text(state.sealNotice, color = VoAccentBlue, fontSize = 13.sp, lineHeight = 19.sp,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
             if (state.sealError.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
@@ -258,9 +266,12 @@ fun SealDocumentScreen(
                     Text("Save / share sealed source PDF", color = VoAccentBlue)
                 }
             }
-            if (!state.sealBusy && state.sealResult != null) {
+            val finishedRun = state.sealResult != null ||
+                state.sealPipeline.any { it.status != SealPipelineStepStatus.PENDING }
+            if (!state.sealBusy && !state.sealForensicRunning && finishedRun) {
                 TextButton(onClick = { viewModel.clearSealDocument() }) {
-                    Text("Seal another document", color = VoAccentBlue)
+                    Text(if (state.sealResult != null) "Seal another document" else "Start another document",
+                        color = VoAccentBlue)
                 }
             }
             Spacer(Modifier.height(32.dp))

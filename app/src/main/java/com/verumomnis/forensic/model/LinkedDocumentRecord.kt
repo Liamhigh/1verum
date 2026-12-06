@@ -16,5 +16,17 @@ data class LinkedDocumentRecord(
     val timestampProofPath: String? = null,
     val reportReference: String? = null,
     val timestampSubmission: OtsStatus? = null,
-    val timestampVerification: OtsVerifyResult? = null
+    val timestampVerification: OtsVerifyResult? = null,
+    /** True when the selected file was a verified sealed original and was NOT sealed again. */
+    val sourceAlreadySealed: Boolean = false,
+    /** Seal ID covering [sealedPdfPath] (new seal, or the verified existing seal). */
+    val sealId: String? = null,
+    /** SHA-512 of the exact sealed PDF bytes at [sealedPdfPath]. */
+    val sealedSha512: String? = null,
+    /** Device-clock seal time recorded in the seal metadata (not an external timestamp). */
+    val sealedAt: String? = null,
+    /** How the existing seal was verified, or why earlier seal traces do not cover this file. */
+    val sealCheckBasis: String? = null,
+    /** Earlier seal IDs detected in this file that do not cover it (e.g. a combined bundle). */
+    val earlierSealIds: List<String> = emptyList()
 )

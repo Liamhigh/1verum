@@ -117,20 +117,24 @@ class ForensicReportWorker @JvmOverloads constructor(
             val sourceArtifact = File(vault.evidenceRaw, "pdf_source_$sha512.pdf")
             require(sourceArtifact.isFile) { "The saved original PDF could not be found in the vault." }
             publish("Waiting for seal", "Keeping the report job active while the sealed PDF is saved", 2)
-            var sealedSourceAvailable = false
+            var sealedLink: com.verumomnis.forensic.model.LinkedDocumentRecord? = null
             for (attempt in 0 until 300) {
                 if (isStopped) throw CancellationException("Report work was stopped.")
                 val link = vault.listDocumentLinks().firstOrNull { it.id == linkId }
-                val sealedFile = link?.sealedPdfPath?.let { path ->
+                    // The vault was emptied or this document was deleted: stop now
+                    // instead of holding the screen in a waiting state.
+                    ?: error("This document is no longer in the Evidence Vault. No report was created.")
+                val sealedFile = link.sealedPdfPath?.let { path ->
                     runCatching { vault.resolveDocumentPath(path) }.getOrNull()
                 }
-                if (sealedFile?.isFile == true && sealedFile.length() > 0L) {
-                    sealedSourceAvailable = true
+                // A verified already-sealed original is analysed as-is; it is never resealed.
+                if (link.sourceAlreadySealed || sealedFile?.isFile == true && sealedFile.length() > 0L) {
+                    sealedLink = link
                     break
                 }
                 delay(2_000)
             }
-            require(sealedSourceAvailable) {
+            val linkForReport = requireNotNull(sealedLink) {
                 "The sealed PDF was not ready within ten minutes. The original remains in the vault."
             }
             vault.materializeEvidence(sourceArtifact.name, sourceFile)
@@ -180,7 +184,29 @@ class ForensicReportWorker @JvmOverloads constructor(
                     com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime = it
                 }
             }
+            // Report time is the time of THIS analysis, never the earlier seal time.
             val now = Instant.now()
+            val pageSealReferences = com.verumomnis.forensic.seal.PresealedDocumentCheck.findPageSealReferences(
+                extraction.coverage.pages.mapNotNull { page -> page.extractedText?.let { page.page to it } },
+                ownSealIds = setOfNotNull(linkForReport.sealId)
+            )
+            val earlierReports = vault.listDocumentLinks()
+                .filter { other ->
+                    other.id != linkId && !other.reportReference.isNullOrBlank() &&
+                        (other.sourceSha512.equals(sha512, ignoreCase = true) ||
+                            other.sealedSha512?.equals(sha512, ignoreCase = true) == true ||
+                            (linkForReport.sealedSha512 != null &&
+                                other.sealedSha512?.equals(linkForReport.sealedSha512, ignoreCase = true) == true))
+                }
+                .mapNotNull { it.reportReference }
+                .distinct()
+            val provenance = ReportProvenance.lines(
+                link = linkForReport,
+                analysedSha512 = sha512,
+                reportTime = now,
+                pageSealReferences = pageSealReferences,
+                earlierReportReferences = earlierReports
+            )
             val document = EvidenceDocument(
                 evidenceId = "DOC001",
                 fileName = sourceName,
@@ -220,7 +246,8 @@ class ForensicReportWorker @JvmOverloads constructor(
                     reportWriterModel = null,
                     hasResearch = false,
                     gemma3RuntimeAvailable = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()
-                )
+                ),
+                sourceProvenance = provenance
             )
             val signedReport = identity.signSeal(unsigned.seal)?.let { proof ->
                 unsigned.copy(seal = unsigned.seal.copy(identityProof = proof))

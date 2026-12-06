@@ -116,7 +116,8 @@ class DocumentSealFlowTest {
                 sealCalls.incrementAndGet()
                 inspectOptions(options)
                 DocumentSealer.SealedDocument(
-                    sealedPdf = bytes.copyOf(), sealId = "fixture-seal",
+                    // A real seal always changes the file bytes.
+                    sealedPdf = bytes + "\n%fixture-seal".toByteArray(), sealId = "fixture-seal",
                     sha256 = "b".repeat(64), sha512 = Sha512.hash(bytes),
                     verifyUrl = "https://verumglobal.foundation/verify.html",
                     metadata = SealMetadataCodec.SealMetadata(v = "1.2", t = options.timestampMs, type = options.sealType),
@@ -446,5 +447,157 @@ class DocumentSealFlowTest {
         await { vm.state.value.report != null }
         assertEquals(coverage, vm.state.value.report!!.extractionCoverage.single().coverage)
         assertTrue(vm.state.value.report!!.executiveSummary.contains("not a clean-content assurance"))
+    }
+
+    @Test fun alreadySealedOriginalIsVerifiedNotResealedAndReportCitesItsSeal() {
+        val vm = vm()
+        vm.selectPdfForSealing(input, "contract.pdf", input.size.toLong())
+        vm.setSealMode("forensic")
+        vm.sealDocument(now)
+        await { !vm.state.value.sealBusy && vm.state.value.reportPdfFile?.isFile == true }
+        val firstReport = vm.state.value.report!!.reference
+        val sealedBytes = vm.state.value.websiteSealedFile!!.readBytes()
+        val firstLink = savedLinks().single()
+        assertEquals("fixture-seal", firstLink.sealId)
+        assertEquals(Sha512.hash(sealedBytes), firstLink.sealedSha512)
+        assertEquals(1, sealCalls.get())
+
+        vm.clearSealDocument()
+        vm.selectPdfForSealing(sealedBytes, "contract_sealed.pdf", sealedBytes.size.toLong())
+        vm.setSealMode("forensic")
+        val later = now.plusSeconds(3600)
+        vm.sealDocument(later)
+        await { !vm.state.value.sealBusy && vm.state.value.reportPdfFile?.isFile == true &&
+            vm.state.value.report?.body?.contains("NOT sealed again") == true }
+
+        // Never resealed: the sealer ran once in total.
+        assertEquals(1, sealCalls.get())
+        assertTrue(vm.state.value.sealSourceAlreadySealed)
+        assertNull(vm.state.value.sealResult)
+        assertTrue(vm.state.value.sealNotice.contains("not sealed again"))
+        val body = vm.state.value.report!!.body
+        assertTrue(body.contains("seal fixture-seal"))
+        assertTrue(body.contains(Sha512.hash(sealedBytes)))
+        assertTrue(body.contains("Earlier forensic report(s) on this document, kept unchanged: $firstReport"))
+        val second = savedLinks().single { it.id != firstLink.id }
+        assertTrue(second.sourceAlreadySealed)
+        assertNull(second.sealedPdfPath)
+        assertEquals(Sha512.hash(sealedBytes), second.sourceSha512)
+        // The first document's records are unchanged.
+        assertEquals(firstLink, savedLinks().single { it.id == firstLink.id })
+    }
+
+    @Test fun alreadySealedOriginalInSealOnlyModeIsNotSealedAgain() {
+        val vm = vm()
+        vm.selectPdfForSealing(input, "deed.pdf", input.size.toLong())
+        vm.sealDocument(now)
+        await { !vm.state.value.sealBusy }
+        val sealedBytes = vm.state.value.websiteSealedFile!!.readBytes()
+        vm.clearSealDocument()
+        vm.selectPdfForSealing(sealedBytes, "deed_sealed.pdf", sealedBytes.size.toLong())
+        vm.sealDocument(now.plusSeconds(60))
+        await { !vm.state.value.sealBusy && vm.state.value.sealSourceAlreadySealed }
+        assertEquals(1, sealCalls.get())
+        assertEquals(1, savedLinks().size)
+        assertEquals(0, extractionCalls.get())
+        assertEquals("Seal check", vm.state.value.sealPipeline.single().name)
+    }
+
+    @Test fun newDocumentReportCitesTheExactSealedPdfAndCurrentReportTime() {
+        val vm = vm()
+        vm.selectPdfForSealing(input, "statement.pdf", input.size.toLong())
+        vm.setSealMode("forensic")
+        vm.sealDocument(now)
+        await { !vm.state.value.sealBusy && vm.state.value.reportPdfFile?.isFile == true }
+        val link = savedLinks().single()
+        val sealedHash = Sha512.hash(vm.state.value.websiteSealedFile!!.readBytes())
+        assertEquals(sealedHash, link.sealedSha512)
+        assertEquals(now.toString(), link.sealedAt)
+        val report = vm.state.value.report!!
+        assertTrue(report.body.contains("Sealed PDF SHA-512: $sealedHash"))
+        assertTrue(report.body.contains("Sealed once on this device as seal fixture-seal at $now"))
+        assertTrue(report.body.contains("Analysed content SHA-512 (original file before sealing): ${Sha512.hash(input)}"))
+        assertTrue(report.body.contains("Report generated: ${report.createdAt}"))
+        assertEquals(report.sourceProvenance.size, report.sourceProvenance.distinct().size)
+    }
+
+    @Test fun finishedReportJobResetsAndIsNotRestoredOnNextLaunch() {
+        val vm = vm()
+        vm.selectPdfForSealing(input, "finished.pdf", input.size.toLong())
+        vm.setSealMode("forensic")
+        vm.sealDocument(now)
+        await { !vm.state.value.sealBusy && vm.state.value.reportPdfFile?.isFile == true }
+        val preferences = app.getSharedPreferences(
+            com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREFS, Context.MODE_PRIVATE
+        )
+        await { preferences.getString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, null) == null }
+        assertFalse(vm.state.value.sealForensicRunning)
+        // Ready for another document straight away.
+        vm.selectPdfForSealing("%PDF-1.4\nnext".toByteArray(), "next.pdf", 13)
+        assertEquals("next.pdf", vm.state.value.sealPdfName)
+        val reopened = vm(initializeWorkManager = false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(reopened.state.value.sealBusy)
+        assertFalse(reopened.state.value.sealForensicRunning)
+    }
+
+    @Test fun staleReportJobForARemovedDocumentDoesNotHoldTheScreen() {
+        val preferences = app.getSharedPreferences(
+            com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREFS, Context.MODE_PRIVATE
+        )
+        vm() // initialise the test WorkManager
+        preferences.edit()
+            .putString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, java.util.UUID.randomUUID().toString())
+            .putString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_LINK_ID, "removed-link")
+            .putString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_SOURCE_NAME, "Combine 26 November 2026.PDF")
+            .commit()
+        val vm = vm(initializeWorkManager = false)
+        await { preferences.getString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, null) == null }
+        assertFalse(vm.state.value.sealBusy)
+        assertFalse(vm.state.value.sealForensicRunning)
+    }
+
+    @Test fun unknownReportJobIdResetsInsteadOfRestoringForever() {
+        val preferences = app.getSharedPreferences(
+            com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREFS, Context.MODE_PRIVATE
+        )
+        vm()
+        preferences.edit()
+            .putString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, java.util.UUID.randomUUID().toString())
+            .putString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_SOURCE_NAME, "old.pdf")
+            .commit()
+        val vm = vm(initializeWorkManager = false)
+        await { preferences.getString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, null) == null }
+        assertFalse(vm.state.value.sealBusy)
+        assertFalse(vm.state.value.sealForensicRunning)
+        assertEquals("", vm.state.value.sealPdfName)
+    }
+
+    @Test fun emptyingTheVaultStopsReportWorkAndResetsTheSealScreen() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val vm = vm(writer = { report, sourceName ->
+            entered.countDown()
+            check(release.await(15, TimeUnit.SECONDS))
+            SealedOutputNames.createUniqueFile(
+                app.cacheDir, SealedOutputNames.forensicReport(sourceName, report.reference)
+            ).apply { writeText("%PDF-1.4\nfixture") }
+        })
+        vm.selectPdfForSealing(input, "Combine 26 November 2026.PDF", input.size.toLong())
+        vm.setSealMode("forensic")
+        vm.sealDocument(now)
+        try {
+            await { entered.count == 0L }
+            vm.emptyVault()
+            assertFalse(vm.state.value.sealBusy)
+            assertFalse(vm.state.value.sealForensicRunning)
+            assertEquals("", vm.state.value.sealPdfName)
+        } finally { release.countDown() }
+        val preferences = app.getSharedPreferences(
+            com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREFS, Context.MODE_PRIVATE
+        )
+        assertNull(preferences.getString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, null))
+        vm.selectPdfForSealing(input, "again.pdf", input.size.toLong())
+        assertEquals("again.pdf", vm.state.value.sealPdfName)
     }
 }

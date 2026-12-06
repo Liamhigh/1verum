@@ -29,7 +29,9 @@ object ReportGenerator {
         publicKeyFingerprint: String = "",
         findingsJsonPath: String = "",
         narrativeWriter: ReportWriter = DeterministicReportWriter,
-        judicialFindings: List<Contradiction> = emptyList()
+        judicialFindings: List<Contradiction> = emptyList(),
+        /** Source-file and seal provenance lines; rendered into the sealed body. */
+        sourceProvenance: List<String> = emptyList()
     ): ForensicReport {
         val retryIds = findings.extractionCoverage.mapNotNull { it.coverage.retryAttempt?.id }
         val reference = "VO-${caseName.uppercase().take(6).replace(" ", "")}-${now.toString().take(10).replace("-", "")}-FOR" +
@@ -47,7 +49,7 @@ object ReportGenerator {
         val aiNarrativeUsed = narrativeWriter !is DeterministicReportWriter
         val body = renderBody(
             reference, title, classification, findings, acceptedContradictions, offenceMatrix, now,
-            deviceId, publicKeyFingerprint, aiNarrativeUsed
+            deviceId, publicKeyFingerprint, aiNarrativeUsed, sourceProvenance
         )
         val gemmaNarrative = narrativeWriter.writeNarrative(findings, caseName, findingsJsonPath)
         val judicialCrossReferenceSection = renderJudicialCrossReferenceSection(judicialFindings)
@@ -79,7 +81,8 @@ object ReportGenerator {
             body = body,
             gemmaNarrative = gemmaNarrative,
             judicialFindings = judicialFindings,
-            judicialCrossReferenceSection = judicialCrossReferenceSection
+            judicialCrossReferenceSection = judicialCrossReferenceSection,
+            sourceProvenance = sourceProvenance
         )
     }
 
@@ -160,7 +163,8 @@ object ReportGenerator {
         deviceId: String,
         publicKeyFingerprint: String,
         /** True only when a real on-device model produced the narrative appendix. */
-        aiNarrativeUsed: Boolean
+        aiNarrativeUsed: Boolean,
+        sourceProvenance: List<String> = emptyList()
     ): String = buildString {
         appendLine("VERUM OMNIS — ${Constitution.TAGLINE}")
         appendLine(title)
@@ -184,6 +188,11 @@ object ReportGenerator {
         appendLine("Constitution: v${Constitution.VERSION} | Nine-Brain: ${Constitution.NINE_BRAIN_VERSION}")
         appendLine("=".repeat(72))
         appendLine()
+        if (sourceProvenance.isNotEmpty()) {
+            appendLine("SOURCE DOCUMENT AND SEAL PROVENANCE")
+            sourceProvenance.forEach { appendLine("- $it") }
+            appendLine()
+        }
         appendLine("1. EXECUTIVE SUMMARY")
         appendLine(buildExecutiveSummary(findings))
         appendLine("Document quotations and source anchors are evidence; categories, conflict descriptions, severity and legal significance are automated interpretations.")

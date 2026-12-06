@@ -5,8 +5,9 @@
 - [Compose UI test visibility](compose-ui-test-visibility.md) — scroll off-screen nodes into view before clicking them in Compose UI tests.
 - [Storage client compatibility](storage-client-compatibility.md) — verify sidecar authentication before upgrading Google storage client major versions.
 - [Verum brand preference](download-brand-preference.md) — the user prefers the website appearance and restrained gold.
-- [Simple document sealing](sealing-flow-intent.md) — the user wants one seal flow, with forensic reporting as an explicit option, not a separate scan journey.
+- [Simple document sealing](sealing-flow-intent.md) — one seal flow with optional report; never reseal a verified sealed original.
 - [PDF retry scope](pdf-retry-scope.md) — retries are explicitly PDF-only; never imply that they revise an earlier sealed mixed-evidence case.
 - [Saved page search placement](saved-text-search-ui.md) — the user chose inline search; preserve exact saved-record and original-page navigation.
 - [Forensic report precision](forensic-report-precision.md) — test source-backed conflicts, not result counts; unrelated signals in the same dossier do not corroborate a claim.
 - [Android scan continuity](android-scan-continuity.md) — show actual page/OCR progress; ordinary closing or rotation must not discard report work.
+- [WorkManager restore quirk](workmanager-restore.md) — live work status never reports a missing job; query it directly before restoring busy UI.

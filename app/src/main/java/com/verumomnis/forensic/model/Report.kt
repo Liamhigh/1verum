@@ -45,5 +45,7 @@ data class ForensicReport(
      */
     val judicialFindings: List<Contradiction> = emptyList(),
     /** Rendered prose for [judicialFindings], ready to append after [body]. */
-    val judicialCrossReferenceSection: String = ""
+    val judicialCrossReferenceSection: String = "",
+    /** Source-file and seal provenance (also rendered inside the sealed [body]). */
+    val sourceProvenance: List<String> = emptyList()
 )

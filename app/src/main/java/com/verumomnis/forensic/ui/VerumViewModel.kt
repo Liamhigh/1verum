@@ -279,6 +279,10 @@ data class UiState(
     val sealForensicRequested: Boolean = false,
     val sealForensicRunning: Boolean = false,
     val sealForensicError: String = "",
+    /** Non-error outcome note, e.g. an already-sealed original that was not sealed again. */
+    val sealNotice: String = "",
+    /** The selected PDF was a verified sealed original; it is analysed without resealing. */
+    val sealSourceAlreadySealed: Boolean = false,
     val sealReportReference: String = "",
     val forensicWorkStage: String = "",
     val forensicWorkDetail: String = "",
@@ -609,6 +613,30 @@ class VerumViewModel(
         val id = prefs.getString(ForensicReportWorkScheduler.PREF_WORK_ID, null)
             ?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return
         val sourceName = prefs.getString(ForensicReportWorkScheduler.PREF_SOURCE_NAME, "").orEmpty()
+        val linkId = prefs.getString(ForensicReportWorkScheduler.PREF_LINK_ID, null)
+        // Check the saved job before showing it as running. WorkManager's live
+        // status never emits "not found" for an unknown ID, so a pruned or
+        // cancelled job (e.g. after Empty Vault) would otherwise leave the Seal
+        // screen on "Restoring report progress" forever.
+        viewModelScope.launch(Dispatchers.IO) {
+            val info = runCatching { WorkManager.getInstance(getApplication()).getWorkInfoById(id).get() }.getOrNull()
+            val documentPresent = linkId == null ||
+                runCatching { vault.listDocumentLinks().any { it.id == linkId } }.getOrDefault(true)
+            withContext(Dispatchers.Main) {
+                when {
+                    info == null -> clearActiveReportWork(id)
+                    !documentPresent -> {
+                        WorkManager.getInstance(getApplication()).cancelWorkById(id)
+                        clearActiveReportWork(id)
+                    }
+                    else -> restoreForensicReportWork(id, sourceName)
+                }
+            }
+        }
+    }
+
+    private fun restoreForensicReportWork(id: UUID, sourceName: String) {
+        if (disposed) return
         _state.update {
             it.copy(
                 sealPdfName = sourceName,
@@ -633,8 +661,21 @@ class VerumViewModel(
             forensicWorkLiveData?.removeObserver(observer)
         }
         val observer = Observer<WorkInfo?> { info ->
-            if (info == null) return@Observer
+            if (info == null) {
+                // WorkManager no longer knows this job (pruned, cancelled with the
+                // vault, or reinstalled). Nothing is running: reset for a new scan.
+                detachForensicWorkObserver()
+                clearActiveReportWork(id)
+                _state.update { it.resetSealProgress() }
+                return@Observer
+            }
             val terminal = info.state.isFinished
+            if (terminal) {
+                // Finished jobs must not be restored on the next launch, and must
+                // not keep the screen busy. Saved reports and vault files are kept.
+                detachForensicWorkObserver()
+                clearActiveReportWork(id)
+            }
             val data = if (terminal) info.outputData else info.progress
             val stage = data.getString(ForensicReportWorker.PROGRESS_STAGE).orEmpty()
                 .ifBlank { if (info.state == WorkInfo.State.SUCCEEDED) "Complete" else "Preparing report" }
@@ -772,6 +813,45 @@ class VerumViewModel(
             refreshVaultStats()
         }
     }
+
+    private fun reportWorkPrefs() = getApplication<Application>()
+        .getSharedPreferences(ForensicReportWorkScheduler.PREFS, android.content.Context.MODE_PRIVATE)
+
+    /** Clears the active-job marker only when it still refers to [id] (or unconditionally when null). */
+    private fun clearActiveReportWork(id: UUID?) {
+        val prefs = reportWorkPrefs()
+        val active = prefs.getString(ForensicReportWorkScheduler.PREF_WORK_ID, null)
+        if (id == null || active == id.toString()) prefs.edit().clear().apply()
+    }
+
+    private fun detachForensicWorkObserver() {
+        forensicWorkObserver?.let { observer -> forensicWorkLiveData?.removeObserver(observer) }
+        forensicWorkObserver = null
+        forensicWorkLiveData = null
+    }
+
+    /** Transient Seal-screen progress only; reports, seals and vault records are untouched. */
+    private fun UiState.resetSealProgress(): UiState = copy(
+        sealPdfBytes = null,
+        sealPdfName = "",
+        sealPdfSize = 0L,
+        sealResult = null,
+        sealError = "",
+        sealNotice = "",
+        sealSourceAlreadySealed = false,
+        sealPipeline = UiState.defaultSealPipeline(),
+        sealBusy = false,
+        sealForensicRequested = false,
+        sealForensicRunning = false,
+        sealForensicError = "",
+        sealReportReference = "",
+        reportPdfGenerating = false,
+        forensicWorkStage = "",
+        forensicWorkDetail = "",
+        forensicWorkPercent = 0,
+        forensicWorkPage = 0,
+        forensicWorkTotalPages = 0
+    )
 
     private fun List<SealPipelineStep>.withForensicStep(
         status: SealPipelineStepStatus,
@@ -1122,6 +1202,12 @@ class VerumViewModel(
 
     /** Clears every stored artifact from this device. See [EvidenceVault.emptyVault]. */
     fun emptyVault() {
+        // Stop any report job for documents that are about to be removed, so the
+        // Seal screen is ready for a new document instead of waiting on them.
+        WorkManager.getInstance(getApplication()).cancelAllWorkByTag(ForensicReportWorkScheduler.TAG)
+        detachForensicWorkObserver()
+        clearActiveReportWork(null)
+        _state.update { it.resetSealProgress() }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { vault.emptyVault() }
             refreshVaultStats()
@@ -1366,6 +1452,91 @@ class VerumViewModel(
     private fun websiteSealDir(): File =
         File(getApplication<Application>().filesDir, "vault/reports/sealed").apply { mkdirs() }
 
+    /** SHA-512 of sealed PDFs already in this vault with the given size (cheap pre-filter). */
+    private fun knownSealedSha512(size: Long): Set<String> {
+        val recorded = runCatching { vault.listDocumentLinks() }.getOrDefault(emptyList())
+        val fromLinks = recorded.mapNotNull { it.sealedSha512 }
+        val fromFiles = websiteSealDir().listFiles().orEmpty()
+            .filter { it.isFile && it.length() == size && it.name.endsWith(".pdf", ignoreCase = true) }
+            .mapNotNull { runCatching { com.verumomnis.forensic.crypto.Sha512.hash(it) }.getOrNull() }
+        return (fromLinks + fromFiles).map { it.lowercase() }.toSet()
+    }
+
+    /**
+     * The selected PDF is a verified sealed original. It is NOT sealed again.
+     * With a report requested, the sealed original itself is preserved and analysed,
+     * and the report cites its seal. Returns the scheduled report work ID, if any.
+     */
+    private suspend fun handleVerifiedSealedOriginal(
+        bytes: ByteArray,
+        name: String,
+        now: Instant,
+        forensic: Boolean,
+        request: UiState,
+        check: com.verumomnis.forensic.seal.PresealedDocumentCheck.Outcome
+    ): UUID? {
+        val sealId = check.sealId ?: runCatching {
+            vault.listDocumentLinks().firstOrNull { it.sealedSha512.equals(check.fileSha512, ignoreCase = true) }?.sealId
+        }.getOrNull()
+        val sealLabel = sealId?.let { "seal $it" } ?: "its existing seal"
+        val checkStep = SealPipelineStep(
+            "Seal check", "Seal check",
+            "Verified original · $sealLabel · not sealed again",
+            SealPipelineStepStatus.COMPLETE
+        )
+        if (!forensic) {
+            _state.update {
+                it.copy(
+                    sealBusy = false,
+                    sealSourceAlreadySealed = true,
+                    sealPipeline = listOf(checkStep),
+                    sealNotice = "This PDF is already sealed ($sealLabel) and was verified as the unaltered original. " +
+                        "It was not sealed again. Choose \"Seal document with forensic report\" to analyse it."
+                )
+            }
+            postEngine("Already-sealed original verified ($sealLabel). Not sealed again.")
+            return null
+        }
+        val sourceHash = vault.preservePdfSource(bytes)
+        val link = newDocumentLink(name, sourceHash, now, true).copy(
+            sourceAlreadySealed = true,
+            sealId = sealId,
+            sealedSha512 = check.fileSha512,
+            sealCheckBasis = check.basis
+        )
+        vault.saveDocumentLink(link)
+        _state.update {
+            it.copy(
+                sealSourceAlreadySealed = true,
+                sealPipeline = listOf(
+                    checkStep,
+                    SealPipelineStep("Forensic report", "Forensic report",
+                        "Analysing the verified sealed original", SealPipelineStepStatus.PROCESSING)
+                ),
+                reportPdfSourceName = name,
+                sealNotice = "This PDF is already sealed ($sealLabel) and was verified as the unaltered original. " +
+                    "It was not sealed again; a new forensic report is being prepared that cites this seal."
+            )
+        }
+        val workId = ForensicReportWorkScheduler.enqueue(
+            context = getApplication(),
+            sourceSha512 = sourceHash,
+            sourceName = name,
+            linkId = link.id,
+            selectedVenueCode = request.selectedVenueCode,
+            gps = request.gps
+        )
+        reportWorkPrefs().edit()
+            .putString(ForensicReportWorkScheduler.PREF_WORK_ID, workId.toString())
+            .putString(ForensicReportWorkScheduler.PREF_LINK_ID, link.id)
+            .putString(ForensicReportWorkScheduler.PREF_SOURCE_NAME, name)
+            .apply()
+        withContext(Dispatchers.Main) { observeForensicReportWork(workId) }
+        postEngine("Already-sealed original verified ($sealLabel). Not sealed again; forensic report continues in the background.")
+        refreshVaultStats()
+        return workId
+    }
+
     private fun newDocumentLink(name: String, hash: String, now: Instant, forensic: Boolean) =
         com.verumomnis.forensic.model.LinkedDocumentRecord(
             id = java.util.UUID.randomUUID().toString(),
@@ -1425,7 +1596,14 @@ class VerumViewModel(
                     SealedOutputNames.sealedDocument(originalName, result.sealId, now.toEpochMilli())
                 )
                 outFile.writeBytes(result.sealedPdf)
-                link = link.copy(sealedPdfPath = vault.documentPath(outFile))
+                // Seal identity is recorded with the path in one write, so the
+                // report job always sees the exact sealed file it must cite.
+                link = link.copy(
+                    sealedPdfPath = vault.documentPath(outFile),
+                    sealId = result.sealId,
+                    sealedSha512 = com.verumomnis.forensic.seal.SealHasher.sha512Hex(result.sealedPdf),
+                    sealedAt = Instant.ofEpochMilli(result.metadata.t).toString()
+                )
                 vault.saveDocumentLink(link)
                 _state.update {
                     it.copy(
@@ -1466,6 +1644,8 @@ class VerumViewModel(
                 sealForensicRequested = false,
                 sealForensicRunning = false,
                 sealForensicError = "",
+                sealNotice = "",
+                sealSourceAlreadySealed = false,
                 sealReportReference = "",
                 forensicWorkStage = "",
                 forensicWorkDetail = "",
@@ -1524,6 +1704,8 @@ class VerumViewModel(
                 sealForensicRequested = false,
                 sealForensicRunning = false,
                 sealForensicError = "",
+                sealNotice = "",
+                sealSourceAlreadySealed = false,
                 sealReportReference = "",
                 forensicWorkStage = "",
                 forensicWorkDetail = "",
@@ -1595,8 +1777,28 @@ class VerumViewModel(
         var scheduledForensicWorkId: UUID? = null
         DocumentSealScope.scope.launch {
             runCatching {
+                // An already-sealed original is never sealed again: verify it and,
+                // when a report was requested, analyse it as-is.
+                val sealCheck = com.verumomnis.forensic.seal.PresealedDocumentCheck.classify(
+                    bytes, knownSealedSha512(bytes.size.toLong())
+                )
+                if (sealCheck.status == com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.VERIFIED_ORIGINAL) {
+                    scheduledForensicWorkId = handleVerifiedSealedOriginal(bytes, name, now, forensic, request, sealCheck)
+                    return@runCatching
+                }
                 val sourceHash = vault.preservePdfSource(bytes)
                 var link = newDocumentLink(name, sourceHash, now, forensic)
+                if (sealCheck.status == com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.CONTAINS_EARLIER_SEAL) {
+                    link = link.copy(earlierSealIds = sealCheck.earlierSealIds, sealCheckBasis = sealCheck.basis)
+                    vault.saveDocumentLink(link)
+                    val ids = sealCheck.earlierSealIds.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                    _state.update {
+                        it.copy(sealNotice = "This PDF contains earlier Verum Omnis seal material" +
+                            (ids?.let { list -> " ($list)" } ?: "") +
+                            " but is not an unaltered sealed original. It is being sealed as a new document" +
+                            (if (forensic) " and the report will reference the earlier seal(s)." else "."))
+                    }
+                }
                 if (forensic) {
                     val workId = ForensicReportWorkScheduler.enqueue(
                         context = getApplication(),
@@ -1698,7 +1900,14 @@ class VerumViewModel(
                     SealedOutputNames.sealedDocument(name, result.sealId, now.toEpochMilli())
                 )
                 outFile.writeBytes(result.sealedPdf)
-                link = link.copy(sealedPdfPath = vault.documentPath(outFile))
+                // Seal identity is recorded with the path in one write, so the
+                // report job always sees the exact sealed file it must cite.
+                link = link.copy(
+                    sealedPdfPath = vault.documentPath(outFile),
+                    sealId = result.sealId,
+                    sealedSha512 = com.verumomnis.forensic.seal.SealHasher.sha512Hex(result.sealedPdf),
+                    sealedAt = Instant.ofEpochMilli(result.metadata.t).toString()
+                )
                 vault.saveDocumentLink(link)
                 // The pipeline's own OTS result carries the pending proof
                 // (DocumentSealer ran with anchorToBlockchain = false, so

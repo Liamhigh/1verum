@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Copy, Check, AlertTriangle, FileDown, ShieldCheck, ExternalLink } from 'lucide-react';
 
-const APK = '/api/releases/verum-omnis-5.2.8.apk';
-const SHA_URL = '/api/releases/verum-omnis-5.2.8.apk.sha256';
-const SHA = '27e9df0693a11739aedc12924cdb376ce76b08a2245473256b75aeecca348cb7';
+const APK = '/api/releases/verum-omnis-5.2.16.apk';
+const SHA_URL = '/api/releases/verum-omnis-5.2.16.apk.sha256';
+const SHA = '29a4cf00ec0f137264247efbcfeb52dfeb4757ac4bdb2361aa0ceb1b5f7b504a';
 
 const facts: [string, string][] = [
-  ['Version', '5.2.8 (versionCode 1)'],
+  ['Version', '5.2.16 (versionCode 9)'],
   ['Package', 'com.verumomnis.forensic'],
-  ['File size', '93.6 MB · 89.2 MiB · 93,558,060 bytes'],
+  ['File size', '94.1 MB · 89.8 MiB · 94,082,432 bytes'],
   ['Requires', 'Android 10 or newer (API 29+)'],
   ['Processor', 'ARM64 only (arm64-v8a)'],
 ];
 
 const steps = [
-  { t: 'Download on your phone', d: 'Tap the download button above. The file is about 93.6 MB, so Wi-Fi is a good idea.' },
+  { t: 'Download on your phone', d: 'Tap the download button above. The file is about 94.1 MB, so Wi-Fi is a good idea.' },
   { t: 'Allow your browser to install apps', d: 'When Android asks, open Settings and turn on "Allow from this source" for the browser you used (for example Chrome). Android only asks once per browser.' },
   { t: 'Open the APK', d: 'Open the file from the download notification or your Downloads folder, then tap Install.' },
   { t: 'Turn the permission off again', d: 'Optional but sensible: go back to Settings > Apps > Special app access > Install unknown apps and switch your browser off.' },
@@ -65,7 +65,7 @@ export default function DownloadPage() {
             <img src={`${import.meta.env.BASE_URL}brand/vo-badge.png`} alt="Verum Omnis logo" width={112} height={112}
               className="h-28 w-28 rounded-full" style={{ filter: 'drop-shadow(0 0 40px rgba(74,126,199,.25))' }} data-testid="img-logo" />
           </div>
-          <p className="vo-eyebrow dl-rise" style={{ animationDelay: '80ms' }}>Android release · v5.2.8</p>
+          <p className="vo-eyebrow dl-rise" style={{ animationDelay: '80ms' }}>Android release · v5.2.16</p>
           <h1 className="vo-h1 dl-rise" style={{ animationDelay: '140ms' }}>Verum Omnis</h1>
           <p className="dl-rise mx-auto mt-4 max-w-[460px] text-[1.05rem] leading-relaxed" style={{ animationDelay: '200ms' }}>
             A native app for preserving and verifying documents. Someone shared it with you; here is the exact file, and everything you need to check it.
@@ -74,8 +74,8 @@ export default function DownloadPage() {
 
         <section className="dl-rise mt-10" style={{ animationDelay: '280ms' }} aria-labelledby="dl-h">
           <h2 id="dl-h" className="sr-only">Download</h2>
-          <a href={APK} download="verum-omnis-5.2.8.apk" className="dl-btn" data-testid="link-download-apk">
-            <Download size={20} aria-hidden /> Download APK · 93.6 MB
+          <a href={APK} download="verum-omnis-5.2.16.apk" className="dl-btn" data-testid="link-download-apk">
+            <Download size={20} aria-hidden /> Download APK · 94.1 MB
           </a>
           <p className="mt-3 text-center font-mono text-[11px] uppercase tracking-[0.1em]" style={{ color: 'var(--vo-blue)' }}>
             Android 10+ · ARM64 phones · direct download
@@ -106,7 +106,7 @@ export default function DownloadPage() {
               {copy === 'ok' ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
               {copy === 'ok' ? 'Copied' : 'Copy SHA-256'}
             </button>
-            <a href={SHA_URL} download="verum-omnis-5.2.8.apk.sha256" className="dl-ghost" data-testid="link-download-sha256">
+            <a href={SHA_URL} download="verum-omnis-5.2.16.apk.sha256" className="dl-ghost" data-testid="link-download-sha256">
               <FileDown size={16} aria-hidden /> Checksum file
             </a>
           </div>
@@ -159,7 +159,7 @@ export default function DownloadPage() {
       </main>
 
       <footer className="vo-seal-footer relative z-10 mt-6">
-        Verum Omnis · Android 5.2.8<br />com.verumomnis.forensic
+        Verum Omnis · Android 5.2.16<br />com.verumomnis.forensic
       </footer>
     </div>
   );

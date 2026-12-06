@@ -11,7 +11,7 @@ tags:
   - name: health
     description: Health operations
 paths:
-  /releases/verum-omnis-5.2.8.apk:
+  /releases/verum-omnis-5.2.16.apk:
     get:
       operationId: downloadAndroidRelease
       summary: Download the signed Verum Omnis Android release
@@ -33,7 +33,7 @@ paths:
           description: Invalid or unsatisfiable byte range
         "503":
           description: Download temporarily unavailable
-  /releases/verum-omnis-5.2.8.apk.sha256:
+  /releases/verum-omnis-5.2.16.apk.sha256:
     get:
       operationId: downloadAndroidChecksum
       summary: Download the SHA-256 checksum file

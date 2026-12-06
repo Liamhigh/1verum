@@ -51,7 +51,7 @@ export const getDownloadAndroidReleaseUrl = () => {
 
 
 
-  return `/api/releases/verum-omnis-5.2.8.apk`
+  return `/api/releases/verum-omnis-5.2.16.apk`
 }
 
 /**
@@ -75,7 +75,7 @@ export const downloadAndroidRelease = async ( options?: Parameters<typeof custom
 
 export const getDownloadAndroidReleaseQueryKey = () => {
     return [
-    `/api/releases/verum-omnis-5.2.8.apk`
+    `/api/releases/verum-omnis-5.2.16.apk`
     ] as const;
     }
 
@@ -129,7 +129,7 @@ export const getDownloadAndroidChecksumUrl = () => {
 
 
 
-  return `/api/releases/verum-omnis-5.2.8.apk.sha256`
+  return `/api/releases/verum-omnis-5.2.16.apk.sha256`
 }
 
 /**
@@ -152,7 +152,7 @@ export const downloadAndroidChecksum = async ( options?: Parameters<typeof custo
 
 export const getDownloadAndroidChecksumQueryKey = () => {
     return [
-    `/api/releases/verum-omnis-5.2.8.apk.sha256`
+    `/api/releases/verum-omnis-5.2.16.apk.sha256`
     ] as const;
     }
 

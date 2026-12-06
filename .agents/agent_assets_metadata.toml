@@ -140,3 +140,17 @@ mtime_ms = 1796566753448
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/05476de2-8a8e-4a67-ae5f-9dbae5350ea1/e8858051-7954-4999-a517-dcd657f6d8e3"
 storage_version_token = "1796568477946694"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "AVzSAyr6UwjvztfLM-Vuh"
+uri = "file://app/build/outputs/apk/release/app-release.apk"
+type = "unspecified"
+title = "Verum Omnis Android 5.2.17"
+description = "Signed release APK with multi-PDF evidence bundling and report page mapping."
+logical_id = "da78e7f6-b704-43f3-935e-5448effcc06e"
+content_hash = "sha256:d27b0bd9a87caf47446d1d849822bfebe0f9da2e291d8666848a02e3b3de88c5"
+size = 94131584
+mtime_ms = 1796572786080
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:15876f3b-aad3-46f8-8fce-221baaa10b57/da78e7f6-b704-43f3-935e-5448effcc06e/78cbed23-7007-4a32-a36a-f4f368d578b4"
+storage_version_token = "1796572845037046"
+content_type = "application/octet-stream"

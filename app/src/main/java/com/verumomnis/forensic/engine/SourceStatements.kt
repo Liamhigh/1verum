@@ -24,7 +24,7 @@ object SourceStatements {
             val continuation = pending.isNotEmpty() && !boundary &&
                 !Regex("""[.!?;:]["'”’]?$""").containsMatchIn(pending.toString()) &&
                 (value.firstOrNull()?.isLowerCase() == true ||
-                    Regex("""\b(?:the|of|to|by|and|contract)\s*$""", RegexOption.IGNORE_CASE).containsMatchIn(pending)) &&
+                    Regex("""\b(?:the|of|to|by|and|contract|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|million|billion)\s*$""", RegexOption.IGNORE_CASE).containsMatchIn(pending)) &&
                 pending.length + value.length <= 1200
             if (!continuation) flush()
             if (pending.isEmpty()) start = index + 1 else pending.append('\n')

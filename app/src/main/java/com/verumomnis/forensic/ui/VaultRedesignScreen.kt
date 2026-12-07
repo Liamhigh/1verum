@@ -66,6 +66,23 @@ import com.verumomnis.forensic.ui.theme.VoTextBody
 import com.verumomnis.forensic.ui.theme.VoTextFaint
 import com.verumomnis.forensic.ui.theme.VoTextMuted
 
+private enum class VaultFilter(val label: String) {
+    ALL("All bundles"),
+    EVIDENCE("Sealed evidence"),
+    REPORTS("Reports"),
+    CERTIFICATES("Certificates"),
+    TIMESTAMPS("Timestamp proofs")
+}
+
+private fun ScanSet.matches(filter: VaultFilter): Boolean = when (filter) {
+    VaultFilter.ALL -> true
+    VaultFilter.EVIDENCE -> artifacts.any { it.kind == VaultArtifact.Kind.SEALED_DOCUMENT }
+    VaultFilter.REPORTS -> reportReference != null ||
+        artifacts.any { it.kind == VaultArtifact.Kind.REPORT || it.kind == VaultArtifact.Kind.FINDINGS }
+    VaultFilter.CERTIFICATES -> artifacts.any { it.kind == VaultArtifact.Kind.SEAL_CERTIFICATE }
+    VaultFilter.TIMESTAMPS -> artifacts.any { it.kind == VaultArtifact.Kind.TIMESTAMP_PROOF }
+}
+
 /**
  * Evidence Vault, matching the Verum Vault mock-up (`isHome`) — spec §3.2/§4.1.
  *
@@ -79,27 +96,46 @@ fun VaultRedesignScreen(
     onOpenArtifact: (VaultArtifact) -> Unit,
     onDeleteSet: (ScanSet) -> Unit,
     onEmptyVault: () -> Unit,
-    onNewDocument: () -> Unit
+    onNewDocument: () -> Unit,
+    onRetryReportPdf: (String) -> Unit = {},
+    reportPdfError: String = "",
+    reportPdfGenerating: Boolean = false
 ) {
-    var folder by remember { mutableStateOf(VaultFolder.ALL) }
+    var filter by remember { mutableStateOf(VaultFilter.ALL) }
     var confirmEmpty by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
 
-    val counts = VaultFolder.entries.associateWith { f ->
-        if (f == VaultFolder.ALL) sets.size else sets.count { it.folder == f }
+    val counts = VaultFilter.entries.associateWith { category ->
+        if (category == VaultFilter.ALL) sets.size else sets.count { it.matches(category) }
     }
-    val filtered = if (folder == VaultFolder.ALL) sets else sets.filter { it.folder == folder }
+    val filtered = if (filter == VaultFilter.ALL) sets else sets.filter { it.matches(filter) }
 
     Box(modifier = Modifier.fillMaxSize().background(VoBackground)) {
         Column(modifier = Modifier.fillMaxSize()) {
             VaultHeader()
             FolderChipRow(
-                selected = folder,
+                selected = filter,
                 counts = counts,
                 showEmptyVault = sets.isNotEmpty(),
-                onSelect = { folder = it },
+                onSelect = { filter = it },
                 onEmptyVault = { confirmEmpty = true }
             )
+            Text(
+                "Each scan is one bundle: sealed evidence, findings JSON, report PDF, seal certificate and timestamp proof. Working files remain untouched.",
+                color = VoTextMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            if (reportPdfError.isNotBlank()) {
+                Text(
+                    reportPdfError,
+                    color = VoRedText,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+            }
             if (filtered.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 24.dp),
@@ -123,7 +159,7 @@ fun VaultRedesignScreen(
                         Spacer(Modifier.height(12.dp))
                         Text(
                             if (sets.isEmpty()) "Your vault is ready"
-                            else "Nothing in ${folder.label.lowercase()} yet",
+                            else "Nothing in ${filter.label.lowercase()} yet",
                             color = VoHeading,
                             fontFamily = Cormorant,
                             fontSize = 23.sp,
@@ -134,7 +170,7 @@ fun VaultRedesignScreen(
                             if (sets.isEmpty()) {
                                 "Seal a document or add evidence to start building your protected case file."
                             } else {
-                                "Try another folder, or return to the full vault."
+                                "Choose another filter, or return to all bundles."
                             },
                             color = VoTextBody,
                             fontSize = 13.sp,
@@ -150,7 +186,7 @@ fun VaultRedesignScreen(
                             )
                         } else {
                             TextButton(
-                                onClick = { folder = VaultFolder.ALL },
+                                onClick = { filter = VaultFilter.ALL },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text("View all documents", color = VoAccentBlue, fontSize = 13.sp)
@@ -171,7 +207,9 @@ fun VaultRedesignScreen(
                             expanded = expanded == set.id,
                             onToggle = { expanded = if (expanded == set.id) null else set.id },
                             onOpenArtifact = onOpenArtifact,
-                            onDelete = { onDeleteSet(set) }
+                            onDelete = { onDeleteSet(set) },
+                            onRetryReportPdf = onRetryReportPdf,
+                            reportPdfGenerating = reportPdfGenerating
                         )
                     }
                 }
@@ -231,10 +269,10 @@ private fun VaultHeader() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FolderChipRow(
-    selected: VaultFolder,
-    counts: Map<VaultFolder, Int>,
+    selected: VaultFilter,
+    counts: Map<VaultFilter, Int>,
     showEmptyVault: Boolean,
-    onSelect: (VaultFolder) -> Unit,
+    onSelect: (VaultFilter) -> Unit,
     onEmptyVault: () -> Unit
 ) {
     Column(
@@ -246,7 +284,7 @@ private fun FolderChipRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            VaultFolder.entries.forEach { f ->
+            VaultFilter.entries.forEach { f ->
                 FolderChip(
                     label = f.label,
                     count = counts[f] ?: 0,
@@ -299,7 +337,9 @@ private fun ScanSetRow(
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpenArtifact: (VaultArtifact) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRetryReportPdf: (String) -> Unit,
+    reportPdfGenerating: Boolean
 ) {
     Column(
         modifier = Modifier
@@ -364,7 +404,7 @@ private fun ScanSetRow(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${set.artifacts.size} file(s) · ${formatBytes(set.sizeBytes)} · ${set.folder.label.lowercase()}",
+                    "${set.artifacts.size} saved item(s) · ${formatBytes(set.sizeBytes)}",
                     fontFamily = JetBrainsMono,
                     color = VoTextFaint,
                     fontSize = 9.5.sp
@@ -427,6 +467,22 @@ private fun ScanSetRow(
                             fontFamily = JetBrainsMono,
                             color = VoTextMuted,
                             fontSize = 10.sp
+                        )
+                    }
+                }
+                val reportPdfAvailable = set.artifacts.any {
+                    it.kind == VaultArtifact.Kind.REPORT && it.available
+                }
+                if (set.reportReference != null && !reportPdfAvailable) {
+                    TextButton(
+                        enabled = !reportPdfGenerating,
+                        onClick = { onRetryReportPdf(set.reportReference) },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            if (reportPdfGenerating) "Creating report PDF…" else "Create or retry report PDF",
+                            color = VoAccentBlue,
+                            fontSize = 12.sp
                         )
                     }
                 }

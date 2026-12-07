@@ -32,6 +32,11 @@ class LinkedDocumentVaultTest {
         val sealed = File(vault.reportsSealed, "unrelated-seal-name.pdf").apply { parentFile.mkdirs(); writeText("sealed bytes") }
         val report = File(vault.reportsSealed, "other-name.pdf").apply { writeText("report bytes") }
         val proof = File(vault.reportsSealed, "proof.ots").apply { writeText("pending proof bytes") }
+        val findings = File(vault.findings, "case_findings.json").apply { parentFile.mkdirs(); writeText("{}") }
+        val certificate = File(vault.seals, "seal_report-shortcode.json").apply {
+            parentFile.mkdirs(); writeText("{}")
+        }
+        val reportProof = File(vault.seals, "seal_report-shortcode.ots").apply { writeText("proof") }
         val record = link(vault, "first-attempt", source).copy(
             sealedPdfPath = vault.documentPath(sealed), reportPdfPath = vault.documentPath(report),
             timestampProofPath = vault.documentPath(proof), reportReference = "synthetic-report"
@@ -43,13 +48,19 @@ class LinkedDocumentVaultTest {
         val sets = VaultGrouping.group(
             reloaded.evidenceRaw.listFiles().orEmpty().toList(), emptyList(),
             reloaded.reportsSealed.listFiles().orEmpty().toList(),
-            links = reloaded.listDocumentLinks(), resolvePath = reloaded::resolveDocumentPath
+            links = reloaded.listDocumentLinks(), resolvePath = reloaded::resolveDocumentPath,
+            findingsByReportReference = mapOf("synthetic-report" to findings),
+            reportSealShortcodes = mapOf("synthetic-report" to "report-shortcode"),
+            certificates = listOf(certificate),
+            timestampProofs = listOf(reportProof)
         )
         assertEquals(1, sets.size)
         assertEquals("same-name.pdf", sets.single().name)
-        assertEquals(4, sets.single().artifacts.size)
-        assertEquals(setOf(VaultArtifact.Kind.ORIGINAL, VaultArtifact.Kind.SEALED_DOCUMENT,
-            VaultArtifact.Kind.REPORT, VaultArtifact.Kind.TIMESTAMP_PROOF), sets.single().artifacts.map { it.kind }.toSet())
+        assertEquals(6, sets.single().artifacts.size)
+        assertEquals(setOf(VaultArtifact.Kind.SEALED_DOCUMENT, VaultArtifact.Kind.REPORT,
+            VaultArtifact.Kind.FINDINGS, VaultArtifact.Kind.SEAL_CERTIFICATE,
+            VaultArtifact.Kind.TIMESTAMP_PROOF), sets.single().artifacts.map { it.kind }.toSet())
+        assertEquals(2, sets.single().artifacts.count { it.kind == VaultArtifact.Kind.TIMESTAMP_PROOF })
         assertTrue(sets.single().artifacts.all { it.available })
         assertEquals(sealedHash, Sha512.hash(sealed.readBytes()))
         assertArrayEquals(source, reloaded.readEvidence(File(record.sourcePath).name))

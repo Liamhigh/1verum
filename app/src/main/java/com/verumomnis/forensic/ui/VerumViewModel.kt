@@ -921,9 +921,11 @@ class VerumViewModel(
         signSealsAndAnchor()
         _state.update { it.copy(sealStage = SealStage.ANCHORING) }
         val r = _state.value.scanResult
+        val reportPdfSaved = _state.value.reportPdfFile?.let { it.isFile && it.length() > 0L } == true
         postEngine(
             "Sealed ${_state.value.files.size} item(s) into the vault. " +
                 "SHA-512 + GPS recorded, findings JSON written, forensic report generated" +
+                (if (reportPdfSaved) " and PDF saved" else "; report PDF still needs to be created") +
                 (r?.let { " (seal ${it.seal.shortcode})" } ?: "") +
                 ". The AI may now read the sealed case file."
         )
@@ -1165,17 +1167,46 @@ class VerumViewModel(
                 }
             // Contradiction counts keyed by the same base name the grouper uses,
             // so a set shows the findings of the report that belongs to it.
-            val byRef = reports.associate {
-                VaultGrouping.baseName(it.reference) to it.contradictions.size
+            val byRef = buildMap {
+                reports.forEach { report ->
+                    put(report.reference, report.contradictions.size)
+                    put(VaultGrouping.baseName(report.reference), report.contradictions.size)
+                }
             }
+            val findingsFiles = vault.findings.listFiles { file ->
+                file.isFile && file.extension.equals("json", ignoreCase = true) &&
+                    file.name.contains("finding", ignoreCase = true)
+            }?.toList().orEmpty()
+            val findingsByReference = reports.mapNotNull { report ->
+                File(report.findingsJsonPath).takeIf { file ->
+                    file.isFile && file.canonicalFile.parentFile == vault.findings.canonicalFile
+                }?.let { report.reference to it }
+            }.toMap()
+            val certificates = vault.seals.listFiles { file ->
+                file.isFile && file.name.startsWith("seal_") &&
+                    file.extension.equals("json", ignoreCase = true)
+            }?.toList().orEmpty()
+            val timestampProofs = vault.seals.listFiles { file ->
+                file.isFile && file.extension.equals("ots", ignoreCase = true)
+            }?.toList().orEmpty()
+            val reportSealShortcodes = reports.associate { it.reference to it.seal.shortcode }
             val sets = runCatching {
                 VaultGrouping.group(
-                    raw = vault.evidenceRaw.listFiles()?.toList().orEmpty(),
-                    processed = vault.evidenceProcessed.listFiles()?.toList().orEmpty(),
-                    sealed = vault.reportsSealed.listFiles()?.toList().orEmpty(),
+                    // Keep operational scratch files and unsealed originals in
+                    // private storage; the user-facing vault is the sealed bundle.
+                    raw = emptyList(),
+                    processed = emptyList(),
+                    sealed = vault.reportsSealed.listFiles { file ->
+                        file.isFile && file.extension.equals("pdf", ignoreCase = true)
+                    }?.toList().orEmpty(),
                     contradictionsByRef = byRef,
                     links = vault.listDocumentLinks(),
-                    resolvePath = vault::resolveDocumentPath
+                    resolvePath = vault::resolveDocumentPath,
+                    findings = findingsFiles,
+                    findingsByReportReference = findingsByReference,
+                    reportSealShortcodes = reportSealShortcodes,
+                    certificates = certificates,
+                    timestampProofs = timestampProofs
                 )
             }.getOrDefault(emptyList())
 
@@ -2333,7 +2364,9 @@ class VerumViewModel(
                         addDocument(doc)
                     }
                 }
-                sealCase(now, caseName)
+                // Do not report the case as complete until the actual report PDF
+                // has either been saved or surfaced as a retryable vault item.
+                sealCase(now, caseName, awaitReportPdf = true)
             } catch (_: Exception) {
                 _state.update {
                     it.copy(
@@ -2359,6 +2392,27 @@ class VerumViewModel(
         val linkIds = _state.value.reportDocumentLinkIds
         _state.update { it.copy(reportPdfGenerating = true, reportPdfError = "", reportPdfFile = null) }
         viewModelScope.launch(Dispatchers.IO) { createReportPdf(report, sourceFileName, linkIds) }
+    }
+
+    /** Retry a missing report PDF directly from its saved vault case. */
+    fun retryReportPdf(reportReference: String) {
+        if (reportReference.isBlank() || _state.value.reportPdfGenerating) return
+        _state.update { it.copy(reportPdfGenerating = true, reportPdfError = "", reportPdfFile = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = vault.listReports().firstOrNull { it.reference == reportReference }
+            if (report == null) {
+                _state.update {
+                    it.copy(
+                        reportPdfGenerating = false,
+                        reportPdfError = "The saved forensic report could not be found. No vault files were changed."
+                    )
+                }
+                return@launch
+            }
+            val links = vault.listDocumentLinks().filter { it.reportReference == reportReference }
+            val sourceName = links.firstOrNull()?.sourceName ?: report.title
+            createReportPdf(report, sourceName, links.map { it.id })
+        }
     }
 
     private fun createReportPdf(report: ForensicReport, sourceFileName: String? = null, linkIds: List<String> = emptyList()) {
@@ -2578,6 +2632,10 @@ class VerumViewModel(
 
         val signedReport = reportWithResearch.copy(seal = signAndUpdateSeal(reportWithResearch.seal))
         vault.storeReport(signedReport)
+        vault.storeSeal(
+            "seal_${signedReport.seal.shortcode}.json",
+            Json.encodeToString(signedReport.seal)
+        )
         val links = if (documentLinkId != null) {
             listOf(vault.listDocumentLinks().single { it.id == documentLinkId })
         } else {

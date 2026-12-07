@@ -107,6 +107,10 @@ class ForensicScanWorker(context: Context, params: WorkerParameters) : Coroutine
 
         setProgress(progress("Vault", "Sealing findings and report", 95))
         val reportPath = vault.storeReport(report)
+        vault.storeSeal(
+            "seal_${report.seal.shortcode}.json",
+            Json.encodeToString(report.seal)
+        )
         vault.storeFinding(findingsName, Json.encodeToString(scanResult.findings))
         vault.storeFinding("${report.reference}_${now.toEpochMilli()}_report.txt", report.body)
         val pdfFile = SealedPdfExporter(applicationContext).exportReport(report)

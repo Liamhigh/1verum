@@ -9,8 +9,8 @@ import java.io.File
  */
 enum class VaultFolder(val label: String) {
     ALL("All"),
-    RAW("Raw"),
-    PROCESSED("Processed"),
+    RAW("Evidence"),
+    PROCESSED("Reports"),
     SEALED("Sealed")
 }
 
@@ -32,6 +32,7 @@ data class ScanSet(
     val timestamp: String = "",
     val sourceSha512: String? = null,
     val linkNotes: List<String> = emptyList(),
+    val reportReference: String? = null,
     /** Absence of a linked result is not a successful clean scan. */
     val analysisKnown: Boolean = contradictionCount > 0
 ) {
@@ -56,11 +57,12 @@ data class VaultArtifact(
     val available: Boolean get() = file.isFile && file.length() > 0
     enum class Kind(val label: String) {
         ORIGINAL("Original evidence"),
-        REPORT("Forensic report"),
+        REPORT("Forensic report PDF"),
         FINDINGS("Findings JSON"),
         OTHER("Document"),
-        SEALED_DOCUMENT("Sealed PDF"),
-        TIMESTAMP_PROOF("Timestamp proof")
+        SEALED_DOCUMENT("Sealed evidence PDF"),
+        TIMESTAMP_PROOF("Bitcoin timestamp proof (.ots)"),
+        SEAL_CERTIFICATE("Seal certificate")
     }
 }
 
@@ -81,31 +83,66 @@ object VaultGrouping {
         sealed: List<File>,
         contradictionsByRef: Map<String, Int> = emptyMap(),
         links: List<com.verumomnis.forensic.model.LinkedDocumentRecord> = emptyList(),
-        resolvePath: (String) -> File = { File(it) }
+        resolvePath: (String) -> File = { File(it) },
+        findings: List<File> = emptyList(),
+        findingsByReportReference: Map<String, File> = emptyMap(),
+        reportSealShortcodes: Map<String, String> = emptyMap(),
+        certificates: List<File> = emptyList(),
+        timestampProofs: List<File> = emptyList()
     ): List<ScanSet> {
         val linkedPaths = mutableSetOf<String>()
         val linkedSets = links.map { link ->
+            runCatching { resolvePath(link.sourcePath).canonicalPath }
+                .getOrNull()
+                ?.let(linkedPaths::add)
             fun artifact(path: String?, kind: VaultArtifact.Kind): VaultArtifact? = path?.let {
                 val file = resolvePath(it)
                 linkedPaths += file.canonicalPath
                 VaultArtifact(file.name, file, kind, file.length())
             }
-            val artifacts = listOfNotNull(
-                artifact(link.sourcePath, VaultArtifact.Kind.ORIGINAL),
+            fun relatedArtifact(file: File?, kind: VaultArtifact.Kind): VaultArtifact? = file?.let {
+                linkedPaths += it.canonicalPath
+                VaultArtifact(it.name, it, kind, it.length())
+            }
+            fun relatedBySealId(files: List<File>, sealIds: Set<String>): List<File> =
+                files.filter { file ->
+                    sealIds.any { sealId ->
+                        sealId.isNotBlank() && file.nameWithoutExtension.endsWith(sealId, ignoreCase = true)
+                    }
+                }
+
+            val reportReference = link.reportReference
+            val reportShortcode = reportReference?.let(reportSealShortcodes::get)
+            val relatedSealIds = setOfNotNull(link.sealId, reportShortcode)
+            val matchingCertificates = relatedBySealId(certificates, relatedSealIds)
+            val matchingProofs = relatedBySealId(timestampProofs, relatedSealIds)
+            val artifacts = (listOfNotNull(
                 artifact(link.sealedPdfPath, VaultArtifact.Kind.SEALED_DOCUMENT),
                 artifact(link.reportPdfPath, VaultArtifact.Kind.REPORT),
-                artifact(link.timestampProofPath, VaultArtifact.Kind.TIMESTAMP_PROOF)
-            )
+                relatedArtifact(
+                    reportReference?.let(findingsByReportReference::get),
+                    VaultArtifact.Kind.FINDINGS
+                )
+            ) + matchingCertificates
+                .mapNotNull { relatedArtifact(it, VaultArtifact.Kind.SEAL_CERTIFICATE) } +
+                listOfNotNull(artifact(link.timestampProofPath, VaultArtifact.Kind.TIMESTAMP_PROOF)) +
+                matchingProofs
+                    .mapNotNull { relatedArtifact(it, VaultArtifact.Kind.TIMESTAMP_PROOF) })
+                .distinctBy { it.file.canonicalPath }
             ScanSet(
                 id = "linked:${link.id}", name = link.sourceName,
                 folder = if (link.sealedPdfPath != null || link.reportPdfPath != null) VaultFolder.SEALED else VaultFolder.RAW,
                 artifacts = artifacts, timestamp = link.createdAt, sourceSha512 = link.sourceSha512,
+                reportReference = reportReference,
+                contradictionCount = reportReference?.let { contradictionsByRef[it] } ?: 0,
+                analysisKnown = reportReference != null && reportReference in contradictionsByRef,
                 linkNotes = buildList {
                     if (link.sealedPdfPath == null) add("Sealed PDF not created")
                     if (link.reportPdfPath == null) add(
                         if (link.forensicRequested) "Forensic report PDF not saved" else "Forensic report not requested"
                     )
-                    if (link.timestampProofPath == null) add("Timestamp proof not saved")
+                    if (matchingCertificates.isEmpty()) add("Seal certificate not saved")
+                    if (link.timestampProofPath == null && matchingProofs.isEmpty()) add("Timestamp proof not saved")
                 }
             )
         }
@@ -123,9 +160,12 @@ object VaultGrouping {
             if (current == null || folder.ordinal > current.ordinal) folderOf[key] = folder
         }
 
-        raw.forEach { add(it, kindOf(it.name), VaultFolder.RAW) }
-        processed.forEach { add(it, kindOf(it.name), VaultFolder.PROCESSED) }
-        sealed.forEach { add(it, kindOf(it.name), VaultFolder.SEALED) }
+        raw.forEach { add(it, kindOf(it.name, VaultFolder.RAW), VaultFolder.RAW) }
+        processed.forEach { add(it, kindOf(it.name, VaultFolder.PROCESSED), VaultFolder.PROCESSED) }
+        sealed.forEach { add(it, kindOf(it.name, VaultFolder.SEALED), VaultFolder.SEALED) }
+        findings.forEach { add(it, VaultArtifact.Kind.FINDINGS, VaultFolder.SEALED) }
+        certificates.forEach { add(it, VaultArtifact.Kind.SEAL_CERTIFICATE, VaultFolder.SEALED) }
+        timestampProofs.forEach { add(it, VaultArtifact.Kind.TIMESTAMP_PROOF, VaultFolder.SEALED) }
 
         return linkedSets + sets.map { (key, artifacts) ->
             ScanSet(
@@ -152,11 +192,14 @@ object VaultGrouping {
             .trim()
     }
 
-    private fun kindOf(fileName: String): VaultArtifact.Kind {
+    private fun kindOf(fileName: String, folder: VaultFolder): VaultArtifact.Kind {
         val lower = fileName.lowercase()
         return when {
             lower.endsWith(".json") && lower.contains("finding") -> VaultArtifact.Kind.FINDINGS
+            lower.endsWith(".json") && lower.startsWith("seal_") -> VaultArtifact.Kind.SEAL_CERTIFICATE
+            lower.endsWith(".ots") -> VaultArtifact.Kind.TIMESTAMP_PROOF
             lower.contains("report") -> VaultArtifact.Kind.REPORT
+            lower.endsWith(".pdf") && folder == VaultFolder.SEALED -> VaultArtifact.Kind.SEALED_DOCUMENT
             lower.endsWith(".pdf") || lower.endsWith(".txt") -> VaultArtifact.Kind.ORIGINAL
             else -> VaultArtifact.Kind.OTHER
         }

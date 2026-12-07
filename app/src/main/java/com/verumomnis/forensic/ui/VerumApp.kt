@@ -324,7 +324,10 @@ fun VerumApp(
                                 onOpenArtifact = { openVaultArtifact(context, it.file) },
                                 onDeleteSet = { viewModel.deleteScanSet(it) },
                                 onEmptyVault = { viewModel.emptyVault() },
-                                onNewDocument = { openSealing() }
+                                onNewDocument = { openSealing() },
+                                onRetryReportPdf = viewModel::retryReportPdf,
+                                reportPdfError = state.reportPdfError,
+                                reportPdfGenerating = state.reportPdfGenerating
                             )
                             Screen.STORY -> {}
                             Screen.LANDING -> {}

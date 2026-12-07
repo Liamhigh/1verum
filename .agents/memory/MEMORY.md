@@ -12,3 +12,4 @@
 - [Android scan continuity](android-scan-continuity.md) — show actual page/OCR progress; ordinary closing or rotation must not discard report work.
 - [WorkManager restore quirk](workmanager-restore.md) — live work status never reports a missing job; query it directly before restoring busy UI.
 - [APK delivery location](apk-library-delivery.md) — add Android APK deliverables to the Library, where the user expects to download them.
+- [Vault artifact scope](vault-artifact-scope.md) — show case bundles with sealed evidence, findings JSON, report PDF, seal certificates, and OTS proofs.

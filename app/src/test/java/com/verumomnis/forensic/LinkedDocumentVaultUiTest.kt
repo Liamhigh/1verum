@@ -28,7 +28,8 @@ class LinkedDocumentVaultUiTest {
         File(root, "sealed.pdf").writeText("synthetic sealed bytes")
         val record = LinkedDocumentRecord(
             "synthetic-id", "uploaded-name.pdf", "a".repeat(128), "2026-11-23T00:00:00Z",
-            "original.pdf", true, sealedPdfPath = "sealed.pdf", reportPdfPath = "missing-report.pdf"
+            "original.pdf", true, sealedPdfPath = "sealed.pdf", reportPdfPath = "missing-report.pdf",
+            reportReference = "report-ref"
         )
         val sets = VaultGrouping.group(emptyList(), emptyList(), emptyList(),
             links = listOf(record), resolvePath = { File(root, it) })
@@ -36,11 +37,12 @@ class LinkedDocumentVaultUiTest {
             VaultRedesignScreen(sets, {}, {}, {}, {})
         } }
         compose.onNodeWithText("uploaded-name.pdf").performClick()
-        compose.onNodeWithText("Original evidence").assertExists()
-        compose.onNodeWithText("Sealed PDF").assertExists()
-        compose.onNodeWithText("Forensic report").assertExists()
-        compose.onNodeWithText("Missing or empty file").assertExists()
-        compose.onNodeWithText("Timestamp proof not saved").assertExists()
+        compose.onNodeWithText("Sealed evidence PDF").performScrollTo().assertExists()
+        compose.onNodeWithText("Forensic report PDF").performScrollTo().assertExists()
+        compose.onNodeWithText("Missing or empty file").performScrollTo().assertExists()
+        compose.onNodeWithText("Seal certificate not saved").performScrollTo().assertExists()
+        compose.onNodeWithText("Timestamp proof not saved").performScrollTo().assertExists()
+        compose.onNodeWithText("Create or retry report PDF").performScrollTo().assertExists()
         compose.onRoot().captureRoboImage("build/screenshots/linked-document-vault.png")
     }
 }

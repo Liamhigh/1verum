@@ -253,6 +253,10 @@ class ForensicReportWorker @JvmOverloads constructor(
                 unsigned.copy(seal = unsigned.seal.copy(identityProof = proof))
             } ?: unsigned
             savedReportPath = vault.storeReport(signedReport).absolutePath
+            vault.storeSeal(
+                "seal_${signedReport.seal.shortcode}.json",
+                Json.encodeToString(signedReport.seal)
+            )
             savedReference = signedReport.reference
             val parentLink = vault.listDocumentLinks().singleOrNull { it.id == linkId }
                 ?: error("The source document's vault record is missing.")

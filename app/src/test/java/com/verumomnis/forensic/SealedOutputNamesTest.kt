@@ -41,6 +41,15 @@ class SealedOutputNamesTest {
         val report = SealedOutputNames.forensicReport("Matter A.pdf", "VO-VAULT-123")
         assertEquals("Matter A_forensic_report_VO-VAULT-123.pdf", report)
         assertEquals("Matter A_sealed_VO-123_42.pdf", SealedOutputNames.sealedDocument("Matter A.pdf", "VO-123", 42))
+        assertEquals("Matter A-sealed.pdf", SealedOutputNames.websiteSealedPdf("Matter A.pdf", false))
+        assertEquals("Matter A-sealed-protected.pdf", SealedOutputNames.websiteSealedPdf("Matter A.pdf", true))
+        assertEquals("Matter A-seal-certificate.pdf", SealedOutputNames.sealCertificate("Matter A.pdf"))
+        assertEquals(
+            "Matter A-seal-certificate-PRIVATE-do-not-share.pdf",
+            SealedOutputNames.privateCertificate("Matter A.pdf")
+        )
+        assertEquals("Matter A-VO-123-anchor-certificate.pdf", SealedOutputNames.anchorCertificate("Matter A.pdf", "VO-123"))
+        assertEquals("Matter A-VO-123.ots", SealedOutputNames.websiteTimestampProof("Matter A.pdf", "VO-123"))
 
         val directory = Files.createTempDirectory("sealed-name-test").toFile()
         try {

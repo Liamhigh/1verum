@@ -54,8 +54,10 @@ class EvidenceVault(
     fun saveDocumentLink(record: com.verumomnis.forensic.model.LinkedDocumentRecord) {
         require(record.id.matches(Regex("[A-Za-z0-9-]+")))
         require(record.sourceSha512.matches(Regex("[a-fA-F0-9]{128}")))
-        (listOfNotNull(record.sourcePath, record.sealedPdfPath, record.reportPdfPath, record.timestampProofPath) +
-            record.bundleSources.mapNotNull { it.sourcePath })
+        (listOfNotNull(
+            record.sourcePath, record.sealedPdfPath, record.reportPdfPath, record.timestampProofPath,
+            record.sealCertificatePath, record.privateCertificatePath, record.anchorCertificatePath
+        ) + record.bundleSources.mapNotNull { it.sourcePath })
             .forEach { resolveDocumentPath(it) }
         initialize()
         val target = File(documentLinks, "${record.id}.json")

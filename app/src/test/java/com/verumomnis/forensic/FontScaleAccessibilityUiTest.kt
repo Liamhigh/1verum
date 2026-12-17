@@ -167,7 +167,7 @@ class FontScaleAccessibilityUiTest {
         renderAtScale(2f) {
             SealDocumentScreen(vm.state.value, vm, onBack = {})
         }
-        compose.onNodeWithText("Choose a PDF").fetchSemanticsNode()
+        compose.onNodeWithText("Choose a PDF", substring = true).fetchSemanticsNode()
         compose.onNodeWithText("Seal a document", ignoreCase = true).fetchSemanticsNode()
         compose.onNodeWithText(
             "GPS and device details are captured when available. You can seal without running analysis.",

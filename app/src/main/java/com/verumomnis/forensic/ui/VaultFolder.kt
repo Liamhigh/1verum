@@ -1,6 +1,11 @@
 package com.verumomnis.forensic.ui
 
+import com.verumomnis.forensic.model.OtsStatus
 import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Vault organisation for the redesigned Evidence Vault (spec §3.2, §4.1).
@@ -34,7 +39,12 @@ data class ScanSet(
     val linkNotes: List<String> = emptyList(),
     val reportReference: String? = null,
     /** Absence of a linked result is not a successful clean scan. */
-    val analysisKnown: Boolean = contradictionCount > 0
+    val analysisKnown: Boolean = contradictionCount > 0,
+    /** Website seal id when this set was linked to one. Older rows leave this empty. */
+    val sealReference: String? = null,
+    val passwordProtected: Boolean = false,
+    /** Short anchor state for the metadata chip. Null when no timestamp was attempted. */
+    val anchorLabel: String? = null
 ) {
     val flagged: Boolean get() = contradictionCount > 0
     val statusLabel: String get() = when {
@@ -62,7 +72,9 @@ data class VaultArtifact(
         OTHER("Document"),
         SEALED_DOCUMENT("Sealed evidence PDF"),
         TIMESTAMP_PROOF("Bitcoin timestamp proof (.ots)"),
-        SEAL_CERTIFICATE("Seal certificate")
+        SEAL_CERTIFICATE("Seal certificate"),
+        PRIVATE_CERTIFICATE("Private certificate"),
+        ANCHOR_CERTIFICATE("Blockchain anchor certificate")
     }
 }
 
@@ -122,7 +134,10 @@ object VaultGrouping {
                 relatedArtifact(
                     reportReference?.let(findingsByReportReference::get),
                     VaultArtifact.Kind.FINDINGS
-                )
+                ),
+                artifact(link.sealCertificatePath, VaultArtifact.Kind.SEAL_CERTIFICATE),
+                artifact(link.privateCertificatePath, VaultArtifact.Kind.PRIVATE_CERTIFICATE),
+                artifact(link.anchorCertificatePath, VaultArtifact.Kind.ANCHOR_CERTIFICATE)
             ) + matchingCertificates
                 .mapNotNull { relatedArtifact(it, VaultArtifact.Kind.SEAL_CERTIFICATE) } +
                 listOfNotNull(artifact(link.timestampProofPath, VaultArtifact.Kind.TIMESTAMP_PROOF)) +
@@ -136,12 +151,16 @@ object VaultGrouping {
                 reportReference = reportReference,
                 contradictionCount = reportReference?.let { contradictionsByRef[it] } ?: 0,
                 analysisKnown = reportReference != null && reportReference in contradictionsByRef,
+                sealReference = link.sealId,
+                passwordProtected = link.passwordProtected ||
+                    artifacts.any { it.fileName.contains("sealed-protected", ignoreCase = true) },
+                anchorLabel = VaultLabels.anchorLabel(link.timestampSubmission, link.timestampProofPath != null || matchingProofs.isNotEmpty()),
                 linkNotes = buildList {
                     if (link.sealedPdfPath == null) add("Sealed PDF not created")
                     if (link.reportPdfPath == null) add(
                         if (link.forensicRequested) "Forensic report PDF not saved" else "Forensic report not requested"
                     )
-                    if (matchingCertificates.isEmpty()) add("Seal certificate not saved")
+                    if (artifacts.none { it.kind == VaultArtifact.Kind.SEAL_CERTIFICATE }) add("Seal certificate not saved")
                     if (link.timestampProofPath == null && matchingProofs.isEmpty()) add("Timestamp proof not saved")
                 }
             )
@@ -168,40 +187,151 @@ object VaultGrouping {
         timestampProofs.forEach { add(it, VaultArtifact.Kind.TIMESTAMP_PROOF, VaultFolder.SEALED) }
 
         return linkedSets + sets.map { (key, artifacts) ->
+            val sorted = artifacts.sortedBy { it.kind.ordinal }
             ScanSet(
                 id = key,
                 name = key,
                 folder = folderOf[key] ?: VaultFolder.RAW,
-                artifacts = artifacts.sortedBy { it.kind.ordinal },
+                artifacts = sorted,
                 linkNotes = listOf("Legacy filename grouping · document relationships were not recorded"),
                 contradictionCount = contradictionsByRef[key] ?: 0,
-                analysisKnown = contradictionsByRef.containsKey(key)
+                analysisKnown = contradictionsByRef.containsKey(key),
+                sealReference = VaultLabels.sealRefFromName(sorted.joinToString(" ") { it.fileName }),
+                passwordProtected = sorted.any { it.fileName.contains("sealed-protected", ignoreCase = true) },
+                anchorLabel = VaultLabels.anchorLabel(
+                    status = null,
+                    proofSaved = sorted.any {
+                        it.kind == VaultArtifact.Kind.TIMESTAMP_PROOF ||
+                            it.kind == VaultArtifact.Kind.ANCHOR_CERTIFICATE
+                    }
+                )
             )
         }
     }
 
     /** Strips the suffixes a scan appends, so all three artifacts share a key. */
     fun baseName(fileName: String): String {
-        val stem = fileName.substringBeforeLast('.', fileName)
-        return stem
-            .removeSuffix("_findings")
+        var stem = fileName.substringBeforeLast('.', fileName)
+        val suffixes = listOf(
+            "-seal-certificate-PRIVATE-do-not-share",
+            "-anchor-certificate",
+            "-seal-certificate",
+            "-sealed-protected",
+            "-sealed",
+            "_sealed",
+            "_findings"
+        )
+        suffixes.forEach { suffix ->
+            if (stem.endsWith(suffix, ignoreCase = true)) stem = stem.dropLast(suffix.length)
+        }
+        stem = stem
             .replace(Regex("_report(?:_\\d+)?$"), "")
             .removeSuffix("_report")
-            .removeSuffix("-sealed")
-            .removeSuffix("_sealed")
-            .trim()
+            .replace(Regex("(?i)-VO-[A-Za-z0-9-]+$"), "")
+        return stem.trim().trim('-', '_')
     }
 
     private fun kindOf(fileName: String, folder: VaultFolder): VaultArtifact.Kind {
         val lower = fileName.lowercase()
         return when {
+            lower.contains("private-do-not-share") -> VaultArtifact.Kind.PRIVATE_CERTIFICATE
+            lower.contains("anchor-certificate") -> VaultArtifact.Kind.ANCHOR_CERTIFICATE
+            lower.contains("seal-certificate") -> VaultArtifact.Kind.SEAL_CERTIFICATE
             lower.endsWith(".json") && lower.contains("finding") -> VaultArtifact.Kind.FINDINGS
             lower.endsWith(".json") && lower.startsWith("seal_") -> VaultArtifact.Kind.SEAL_CERTIFICATE
             lower.endsWith(".ots") -> VaultArtifact.Kind.TIMESTAMP_PROOF
             lower.contains("report") -> VaultArtifact.Kind.REPORT
+            lower.contains("sealed") && lower.endsWith(".pdf") -> VaultArtifact.Kind.SEALED_DOCUMENT
             lower.endsWith(".pdf") && folder == VaultFolder.SEALED -> VaultArtifact.Kind.SEALED_DOCUMENT
             lower.endsWith(".pdf") || lower.endsWith(".txt") -> VaultArtifact.Kind.ORIGINAL
             else -> VaultArtifact.Kind.OTHER
         }
+    }
+}
+
+/** Readable vault titles and search. File names on disk stay unchanged. */
+object VaultLabels {
+    private val whenFormat =
+        DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm 'UTC'", Locale.US).withZone(ZoneOffset.UTC)
+
+    fun anchorLabel(status: OtsStatus?, proofSaved: Boolean): String? = when (status) {
+        OtsStatus.CONFIRMED -> "Bitcoin confirmed"
+        OtsStatus.PENDING -> "Anchor pending"
+        OtsStatus.OFFLINE -> "Anchor offline"
+        OtsStatus.FAILED -> "Anchor not submitted"
+        null -> if (proofSaved) "Timestamp proof saved" else null
+    }
+
+    fun sealRefFromName(name: String): String? =
+        Regex("VO-[A-Za-z0-9]{6,}").find(name)?.value
+
+    fun titleFromSource(sourceName: String): String {
+        val leaf = sourceName.substringAfterLast('/').substringAfterLast('\\')
+        var stem = leaf.replace(Regex("(?i)\\.pdf$"), "")
+        val suffixes = listOf(
+            "-seal-certificate-PRIVATE-do-not-share",
+            "-anchor-certificate",
+            "-seal-certificate",
+            "-sealed-protected",
+            "-sealed"
+        )
+        suffixes.forEach { suffix ->
+            if (stem.endsWith(suffix, ignoreCase = true)) stem = stem.dropLast(suffix.length)
+        }
+        stem = stem
+            .replace(Regex("(?i)[-_]sealed[-_](?:protected[-_])?[A-Za-z0-9._-]+[-_]\\d{10,}$"), "")
+            .replace(Regex("(?i)[-_]forensic[-_]report.*$"), "")
+            .replace(Regex("(?i)-VO-[A-Za-z0-9-]+$"), "")
+            .replace('_', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim(' ', '-', '.')
+        val title = stem.ifBlank { "Document" }
+        return title.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+    }
+
+    fun typeLabel(set: ScanSet): String = when {
+        set.artifacts.any { it.kind == VaultArtifact.Kind.REPORT } -> "Forensic report"
+        set.artifacts.any { it.kind == VaultArtifact.Kind.SEALED_DOCUMENT } -> "Sealed document"
+        set.artifacts.any {
+            it.kind == VaultArtifact.Kind.SEAL_CERTIFICATE ||
+                it.kind == VaultArtifact.Kind.PRIVATE_CERTIFICATE ||
+                it.kind == VaultArtifact.Kind.ANCHOR_CERTIFICATE
+        } -> "Certificate"
+        set.artifacts.any { it.kind == VaultArtifact.Kind.TIMESTAMP_PROOF } -> "Timestamp proof"
+        set.folder == VaultFolder.RAW -> "Evidence"
+        else -> "Document"
+    }
+
+    fun formatWhen(raw: String): String {
+        if (raw.isBlank()) return ""
+        val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+        return whenFormat.format(instant)
+    }
+
+    fun headline(set: ScanSet): String {
+        val parts = listOfNotNull(
+            titleFromSource(set.name),
+            typeLabel(set),
+            formatWhen(set.timestamp).takeIf { it.isNotBlank() },
+            set.sealReference?.takeIf { it.isNotBlank() }
+        )
+        return parts.joinToString(" · ")
+    }
+
+    fun matches(set: ScanSet, query: String): Boolean {
+        val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (terms.isEmpty()) return true
+        val haystack = buildList {
+            add(set.name)
+            add(headline(set))
+            add(set.statusLabel)
+            add(set.sealReference.orEmpty())
+            add(set.anchorLabel.orEmpty())
+            set.artifacts.forEach {
+                add(it.fileName)
+                add(it.kind.label)
+            }
+        }.joinToString(" ").lowercase()
+        return terms.all { haystack.contains(it) }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -94,7 +95,14 @@ fun LandingScreen(
         RecentActivitySection(recent, onViewAll = onViewAll, onOpen = onOpenRecent)
         Spacer(Modifier.height(20.dp))
         FooterLinks(onConstitution = onConstitution, onDocuments = onDocuments)
-        Spacer(Modifier.height(16.dp))
+        Text(
+            "Verum Omnis never accuses or issues verdicts.",
+            color = VoTextBody,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 8.dp)
+        )
+        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -123,7 +131,7 @@ private fun Hero() {
                     listOf(VoAccentBlue.copy(alpha = 0.08f), VoBackground)
                 )
             )
-            .padding(top = 32.dp, start = 20.dp, end = 20.dp, bottom = 20.dp),
+            .padding(top = 28.dp, start = 24.dp, end = 24.dp, bottom = 12.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -136,17 +144,17 @@ private fun Hero() {
             Text(
                 "Truth for All",
                 fontFamily = Cormorant,
-                fontSize = 30.sp,
+                fontSize = 40.sp,
                 fontWeight = FontWeight.Light,
                 color = VoHeading
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 "Seal a document or check its seal. " +
                     "Add a forensic report only when you need analysis.",
                 color = VoTextBody,
-                fontSize = 12.5.sp,
-                lineHeight = 20.sp,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(0.85f)
             )
@@ -210,13 +218,14 @@ private fun CtaRow(onVerify: () -> Unit, onSeal: () -> Unit) {
                 .clip(RoundedCornerShape(12.dp))
                 .border(1.dp, VoBlueBorder.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                 .clickable { onVerify() }
-                .padding(vertical = 14.dp),
+                .heightIn(min = 52.dp)
+                .padding(vertical = 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 "CHECK DOCUMENT",
                 color = VoHeading,
-                fontSize = 12.5.sp,
+                fontSize = 14.sp,
                 letterSpacing = 0.4.sp,
                 textAlign = TextAlign.Center
             )
@@ -228,13 +237,14 @@ private fun CtaRow(onVerify: () -> Unit, onSeal: () -> Unit) {
                 .clip(RoundedCornerShape(12.dp))
                 .background(Brush.linearGradient(listOf(VoGold, VoGoldDark)))
                 .clickable { onSeal() }
-                .padding(vertical = 14.dp),
+                .heightIn(min = 52.dp)
+                .padding(vertical = 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 "SEAL DOCUMENT",
                 color = VoBackground,
-                fontSize = 12.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.4.sp,
                 textAlign = TextAlign.Center

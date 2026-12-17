@@ -70,6 +70,31 @@ class SealStandardTest {
     }
 
     @Test
+    fun `public qr omits identity and gps unless the sender opts in`() {
+        val identity = SealMetadataCodec.SealIdentity(n = "Ada", id = "A1", a = "1 Road", e = "ada@example.com")
+        val options = DocumentSealer.SealOptions(
+            timestampMs = fixedTs,
+            identity = identity,
+            gpsLat = "-26.2",
+            gpsLng = "28.0",
+            gpsAccuracyM = 8,
+            device = "Android|8|Africa/Johannesburg"
+        )
+        val privateQr = SealMetadataCodec.collect(DocumentSealer.publicQrInput(options, locked = false))
+        assertNull(privateQr.id)
+        assertNull(privateQr.gps)
+        assertNull(privateQr.dev)
+        assertEquals("GPS: recorded on the Private Certificate", DocumentSealer.publicGpsLine(options))
+
+        val publicQr = SealMetadataCodec.collect(
+            DocumentSealer.publicQrInput(options.copy(includeIdentityAndGpsInQr = true), locked = false)
+        )
+        assertEquals("Ada", publicQr.id?.n)
+        assertEquals("-26.2,28.0", publicQr.gps)
+        assertEquals("GPS: -26.2, 28.0", DocumentSealer.publicGpsLine(options.copy(includeIdentityAndGpsInQr = true)))
+    }
+
+    @Test
     fun `metadata omits empty identity and org for private seals`() {
         val meta = SealMetadataCodec.collect(
             SealMetadataCodec.SealMetadataInput(timestampMs = fixedTs, sealType = "private", org = "Ignored Org")

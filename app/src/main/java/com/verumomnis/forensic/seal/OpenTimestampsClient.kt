@@ -85,4 +85,38 @@ object OpenTimestampsClient {
             )
         }
     }
+
+    /**
+     * Submit SHA-256 of the exact delivered file bytes. This is the digest the
+     * website's anchor certificate and `.ots` proof use for a new seal.
+     */
+    fun submitDeliveredFile(deliveredBytes: ByteArray): OtsResult {
+        val anchor = runCatching { OpenTimestampsService.anchorDeliveredFile(deliveredBytes) }.getOrElse {
+            return OtsResult.Failure("OpenTimestamps error — ${it.message ?: "unknown"}. Not anchored.", OtsStatus.FAILED)
+        }
+        return when (anchor.status) {
+            OtsStatus.PENDING, OtsStatus.CONFIRMED -> {
+                val proof = anchor.otsProofBase64
+                    ?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+                if (proof != null && proof.isNotEmpty()) {
+                    OtsResult.Success(
+                        calendar = anchor.calendarUrls.firstOrNull().orEmpty(),
+                        proof = proof,
+                        status = anchor.status,
+                        verification = if (anchor.status == OtsStatus.CONFIRMED) {
+                            OpenTimestampsService.verify(proof, checkBitcoin = false)
+                        } else null
+                    )
+                } else {
+                    OtsResult.Failure(anchor.message.ifBlank { "No OTS proof returned. Not anchored." }, OtsStatus.FAILED)
+                }
+            }
+            OtsStatus.OFFLINE -> OtsResult.Failure(
+                anchor.message.ifBlank { "Offline — digest not submitted; retry when online." }
+            )
+            OtsStatus.FAILED -> OtsResult.Failure(
+                anchor.message.ifBlank { "OpenTimestamps anchoring failed." }, OtsStatus.FAILED
+            )
+        }
+    }
 }

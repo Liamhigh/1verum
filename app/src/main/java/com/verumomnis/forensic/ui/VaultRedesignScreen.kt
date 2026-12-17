@@ -30,8 +30,12 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,16 +103,18 @@ fun VaultRedesignScreen(
     onNewDocument: () -> Unit,
     onRetryReportPdf: (String) -> Unit = {},
     reportPdfError: String = "",
-    reportPdfGenerating: Boolean = false
+    reportPdfGenerating: Boolean = false,
+    onShareArtifact: (VaultArtifact) -> Unit = onOpenArtifact
 ) {
     var filter by remember { mutableStateOf(VaultFilter.ALL) }
+    var query by remember { mutableStateOf("") }
     var confirmEmpty by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
 
     val counts = VaultFilter.entries.associateWith { category ->
         if (category == VaultFilter.ALL) sets.size else sets.count { it.matches(category) }
     }
-    val filtered = if (filter == VaultFilter.ALL) sets else sets.filter { it.matches(filter) }
+    val filtered = sets.filter { it.matches(filter) && VaultLabels.matches(it, query) }
 
     Box(modifier = Modifier.fillMaxSize().background(VoBackground)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -120,12 +126,32 @@ fun VaultRedesignScreen(
                 onSelect = { filter = it },
                 onEmptyVault = { confirmEmpty = true }
             )
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                singleLine = true,
+                placeholder = { Text("Search name, type or seal reference", color = VoTextMuted) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = VoAccentBlue) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = VoHeading,
+                    unfocusedTextColor = VoHeading,
+                    focusedBorderColor = VoGold,
+                    unfocusedBorderColor = VoPanelBorder,
+                    cursorColor = VoGold,
+                    focusedContainerColor = VoPanel,
+                    unfocusedContainerColor = VoPanel
+                ),
+                shape = RoundedCornerShape(14.dp)
+            )
             Text(
-                "Each scan is one bundle: sealed evidence, findings JSON, report PDF, seal certificate and timestamp proof. Working files remain untouched.",
+                "Each document is one full-width card. Original files stay under their saved names.",
                 color = VoTextMuted,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             )
             if (reportPdfError.isNotBlank()) {
                 Text(
@@ -199,7 +225,8 @@ fun VaultRedesignScreen(
                     modifier = Modifier.fillMaxSize(),
                     // Bottom padding clears the FAB so the last row is never
                     // trapped underneath it.
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp)
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(filtered, key = { it.id }) { set ->
                         ScanSetRow(
@@ -207,6 +234,7 @@ fun VaultRedesignScreen(
                             expanded = expanded == set.id,
                             onToggle = { expanded = if (expanded == set.id) null else set.id },
                             onOpenArtifact = onOpenArtifact,
+                            onShareArtifact = onShareArtifact,
                             onDelete = { onDeleteSet(set) },
                             onRetryReportPdf = onRetryReportPdf,
                             reportPdfGenerating = reportPdfGenerating
@@ -258,7 +286,7 @@ private fun VaultHeader() {
         Text(
             "Evidence Vault",
             fontFamily = Cormorant,
-            fontSize = 26.sp,
+            fontSize = 34.sp,
             fontWeight = FontWeight.Light,
             color = VoHeading
         )
@@ -337,6 +365,7 @@ private fun ScanSetRow(
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpenArtifact: (VaultArtifact) -> Unit,
+    onShareArtifact: (VaultArtifact) -> Unit,
     onDelete: () -> Unit,
     onRetryReportPdf: (String) -> Unit,
     reportPdfGenerating: Boolean
@@ -344,15 +373,15 @@ private fun ScanSetRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (expanded) VoPanelRaised else Color.Transparent)
+            .clip(RoundedCornerShape(16.dp))
+            .background(VoPanel)
+            .border(1.dp, if (expanded) VoGold.copy(alpha = 0.45f) else VoPanelBorder, RoundedCornerShape(16.dp))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onToggle() }
-                .padding(vertical = 14.dp, horizontal = 10.dp),
+                .padding(vertical = 16.dp, horizontal = 14.dp),
             verticalAlignment = Alignment.Top
         ) {
             Box(
@@ -386,28 +415,25 @@ private fun ScanSetRow(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    set.name,
+                    VaultLabels.headline(set),
                     color = VoHeading,
-                    fontSize = 14.5.sp,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp
                 )
-                set.sourceSha512?.let {
-                    Text(
-                        "Source ${it.take(12)}… · ${set.id.removePrefix("linked:").take(8)}",
-                        color = VoTextMuted, fontFamily = JetBrainsMono, fontSize = 10.sp
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    set.name,
+                    color = VoTextMuted,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                MetadataChips(set)
+                Spacer(Modifier.height(6.dp))
                 Text(
                     set.statusLabel,
                     color = if (set.flagged) VoRedText else VoAccentBlue,
-                    fontSize = 12.5.sp
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "${set.artifacts.size} saved item(s) · ${formatBytes(set.sizeBytes)}",
-                    fontFamily = JetBrainsMono,
-                    color = VoTextFaint,
-                    fontSize = 9.5.sp
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
                 )
             }
             IconButton(onClick = onDelete) {
@@ -462,12 +488,30 @@ private fun ScanSetRow(
                                 Text("Missing or empty file", color = VoRedText, fontSize = 11.sp)
                             }
                         }
-                        Text(
-                            formatBytes(artifact.sizeBytes),
-                            fontFamily = JetBrainsMono,
-                            color = VoTextMuted,
-                            fontSize = 10.sp
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                formatBytes(artifact.sizeBytes),
+                                fontFamily = JetBrainsMono,
+                                color = VoTextMuted,
+                                fontSize = 11.sp
+                            )
+                            if (artifact.available) {
+                                Row {
+                                    TextButton(
+                                        onClick = { onOpenArtifact(artifact) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) { Text("Open", color = VoGold, fontSize = 13.sp) }
+                                    TextButton(
+                                        onClick = { onShareArtifact(artifact) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Share, contentDescription = "Share", tint = VoAccentBlue, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Share", color = VoAccentBlue, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 val reportPdfAvailable = set.artifacts.any {
@@ -559,6 +603,36 @@ private fun EmptyVaultDialog(onCancel: () -> Unit, onConfirm: () -> Unit) {
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MetadataChips(set: ScanSet) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        VaultLabels.formatWhen(set.timestamp).takeIf { it.isNotBlank() }?.let { Chip(it) }
+        set.sealReference?.takeIf { it.isNotBlank() }?.let { Chip(it) }
+        if (set.passwordProtected) Chip("Password protected")
+        set.anchorLabel?.let { Chip(it) }
+        Chip(VaultLabels.typeLabel(set))
+    }
+}
+
+@Composable
+private fun Chip(label: String) {
+    Text(
+        label,
+        color = VoGold,
+        fontFamily = JetBrainsMono,
+        fontSize = 10.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(VoGold.copy(alpha = 0.12f))
+            .border(1.dp, VoGold.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
 }
 
 private fun formatBytes(bytes: Long): String = when {

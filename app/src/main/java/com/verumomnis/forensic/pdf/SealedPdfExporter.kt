@@ -89,7 +89,11 @@ class SealedPdfExporter(
     fun share(file: File) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
+            type = when {
+                file.extension.equals("pdf", ignoreCase = true) -> "application/pdf"
+                file.extension.equals("ots", ignoreCase = true) -> "application/vnd.opentimestamps.ots"
+                else -> "application/octet-stream"
+            }
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

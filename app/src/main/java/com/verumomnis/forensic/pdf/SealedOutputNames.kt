@@ -30,6 +30,23 @@ object SealedOutputNames {
     fun timestampProof(sourceName: String?, sealId: String, timestampMs: Long): String =
         "${sourceStem(sourceName)}_sealed_${safeToken(sealId)}_${timestampMs}.ots"
 
+    /** Website bundle name: `<title>-sealed.pdf` or `<title>-sealed-protected.pdf`. */
+    fun websiteSealedPdf(sourceName: String?, passwordProtected: Boolean): String =
+        "${sourceStem(sourceName)}${if (passwordProtected) "-sealed-protected" else "-sealed"}.pdf"
+
+    fun sealCertificate(sourceName: String?): String =
+        "${sourceStem(sourceName)}-seal-certificate.pdf"
+
+    fun privateCertificate(sourceName: String?): String =
+        "${sourceStem(sourceName)}-seal-certificate-PRIVATE-do-not-share.pdf"
+
+    fun anchorCertificate(sourceName: String?, sealId: String): String =
+        "${sourceStem(sourceName)}-${safeToken(sealId)}-anchor-certificate.pdf"
+
+    /** Website proof name: `<title>-<sealId>.ots`. */
+    fun websiteTimestampProof(sourceName: String?, sealId: String): String =
+        "${sourceStem(sourceName)}-${safeToken(sealId)}.ots"
+
     fun forensicReport(sourceName: String?, reportReference: String): String =
         if (sourceName.isNullOrBlank()) {
             "${safeToken(reportReference)}_forensic_report.pdf"

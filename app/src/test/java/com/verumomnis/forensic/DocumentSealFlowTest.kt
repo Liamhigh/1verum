@@ -168,10 +168,7 @@ class DocumentSealFlowTest {
         val state = vm.state.value
         assertNotNull(state.sealResult)
         assertTrue(state.websiteSealedFile!!.isFile)
-        assertEquals(
-            "original_sealed_fixture-seal_${now.toEpochMilli()}.pdf",
-            state.websiteSealedFile!!.name
-        )
+        assertEquals("original-sealed.pdf", state.websiteSealedFile!!.name)
         val sharedUri = FileProvider.getUriForFile(
             app, "${app.packageName}.fileprovider", state.websiteSealedFile!!
         )
@@ -455,7 +452,7 @@ class DocumentSealFlowTest {
         await { !vm.state.value.sealBusy }
         val firstPdf = vm.state.value.reportPdfFile!!
         assertTrue(firstPdf.name.startsWith("first_forensic_report_"))
-        assertTrue(vm.state.value.websiteSealedFile!!.name.startsWith("first_sealed_fixture-seal_"))
+        assertTrue(vm.state.value.websiteSealedFile!!.name.startsWith("first-sealed"))
         val firstBytes = firstPdf.readBytes()
         vm.clearSealDocument()
         vm.selectPdfForSealing(input, "second.pdf", input.size.toLong())
@@ -465,7 +462,7 @@ class DocumentSealFlowTest {
         vm.sealDocument(now.plusSeconds(2))
         await { !vm.state.value.sealBusy }
         assertTrue(vm.state.value.reportPdfFile!!.name.startsWith("second_forensic_report_"))
-        assertTrue(vm.state.value.websiteSealedFile!!.name.startsWith("second_sealed_fixture-seal_"))
+        assertTrue(vm.state.value.websiteSealedFile!!.name.startsWith("second-sealed"))
         assertEquals(listOf("second.pdf"), vm.state.value.files.map { it.name })
         assertArrayEquals(firstBytes, firstPdf.readBytes())
         assertEquals(2, extractionCalls.get())
@@ -484,6 +481,7 @@ class DocumentSealFlowTest {
             assertEquals("0.0", observed!!.gpsLng)
             assertEquals(12, observed!!.gpsAccuracyM)
             assertEquals(now.toEpochMilli(), observed!!.timestampMs)
+            assertFalse(observed!!.includeIdentityAndGpsInQr)
         }
     }
 
@@ -670,5 +668,35 @@ class DocumentSealFlowTest {
         assertNull(preferences.getString(com.verumomnis.forensic.work.ForensicReportWorkScheduler.PREF_WORK_ID, null))
         vm.selectPdfForSealing(input, "again.pdf", input.size.toLong())
         assertEquals("again.pdf", vm.state.value.sealPdfName)
+    }
+
+    @Test fun sealWritesTheWebsiteCertificateBundleAndKeepsIdentityPrivate() {
+        val vm = vm()
+        vm.setIdentity(com.verumomnis.forensic.ui.SealIdentityInput("Ada Example", "ID-1", "1 Example Road", "ada@example.com"))
+        vm.selectPdfForSealing(input, "bundle.pdf", input.size.toLong())
+        vm.sealDocument(now)
+        await { !vm.state.value.sealBusy }
+        val link = savedLinks().last { it.sourceName == "bundle.pdf" }
+        assertTrue(vm.state.value.websiteSealedFile!!.name.startsWith("bundle-sealed"))
+        assertTrue(link.sealCertificatePath!!.contains("-seal-certificate.pdf"))
+        assertTrue(link.privateCertificatePath!!.contains("PRIVATE-do-not-share"))
+        assertNull(link.anchorCertificatePath)
+        assertFalse(link.identityInPublicQr)
+        assertEquals(
+            listOf("Sealed document", "Seal certificate", "Private certificate"),
+            vm.state.value.sealOutputs.map { it.label }
+        )
+        val vaultRoot = File(app.filesDir, "vault")
+        val privateText = com.tom_roush.pdfbox.pdmodel.PDDocument.load(File(vaultRoot, link.privateCertificatePath!!)).use {
+            com.tom_roush.pdfbox.text.PDFTextStripper().getText(it)
+        }
+        val publicText = com.tom_roush.pdfbox.pdmodel.PDDocument.load(File(vaultRoot, link.sealCertificatePath!!)).use {
+            com.tom_roush.pdfbox.text.PDFTextStripper().getText(it)
+        }
+        assertTrue(privateText.contains("Ada Example"))
+        assertTrue(privateText.contains("1 Example Road"))
+        assertFalse(publicText.contains("Ada Example"))
+        assertFalse(publicText.contains("1 Example Road"))
+        assertTrue(publicText.contains("verumglobal.foundation/verify.html"))
     }
 }

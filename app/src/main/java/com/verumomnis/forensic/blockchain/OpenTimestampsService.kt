@@ -73,6 +73,39 @@ object OpenTimestampsService : BlockchainService {
      */
     fun anchor(sha512Hex: String, now: Instant, timeoutMs: Int): OtsAnchorResult {
         val digest = sha256OfSha512(sha512Hex)
+        return submitPreparedDigest(
+            digest = digest,
+            sha512Field = sha512Hex,
+            now = now,
+            timeoutMs = timeoutMs,
+            proofStem = sha512Hex.take(8)
+        )
+    }
+
+    /**
+     * Timestamp SHA-256 of the exact delivered file bytes (website VO-DSS contract).
+     * The detached proof covers that digest, so the delivered PDF and the `.ots`
+     * file can be checked together.
+     */
+    fun anchorDeliveredFile(deliveredBytes: ByteArray, now: Instant = Instant.now(), timeoutMs: Int = 20_000): OtsAnchorResult {
+        val digest = MessageDigest.getInstance("SHA-256").digest(deliveredBytes)
+        val deliveredSha512 = toHex(MessageDigest.getInstance("SHA-512").digest(deliveredBytes))
+        return submitPreparedDigest(
+            digest = digest,
+            sha512Field = deliveredSha512,
+            now = now,
+            timeoutMs = timeoutMs,
+            proofStem = toHex(digest).take(8)
+        )
+    }
+
+    private fun submitPreparedDigest(
+        digest: ByteArray,
+        sha512Field: String,
+        now: Instant,
+        timeoutMs: Int,
+        proofStem: String
+    ): OtsAnchorResult {
         val digestHex = toHex(digest)
         var proof: ByteArray? = null
         val usedCalendars = mutableListOf<String>()
@@ -86,22 +119,22 @@ object OpenTimestampsService : BlockchainService {
         return if (proof != null) {
             OtsAnchorResult(
                 status = OtsStatus.PENDING,
-                sha512 = sha512Hex,
+                sha512 = sha512Field,
                 sha256Digest = digestHex,
                 calendarUrls = usedCalendars,
                 otsProofBase64 = java.util.Base64.getEncoder().encodeToString(proof),
-                otsProofFile = "seal_${sha512Hex.take(8)}.ots",
+                otsProofFile = "seal_${proofStem}.ots",
                 submittedAt = now.toString(),
                 message = "Pending Bitcoin attestation via ${usedCalendars.size} calendar(s)."
             )
         } else {
             OtsAnchorResult(
                 status = OtsStatus.OFFLINE,
-                sha512 = sha512Hex,
+                sha512 = sha512Field,
                 sha256Digest = digestHex,
                 calendarUrls = emptyList(),
                 otsProofBase64 = null,
-                otsProofFile = "seal_${sha512Hex.take(8)}.ots.pending",
+                otsProofFile = "seal_${proofStem}.ots.pending",
                 submittedAt = now.toString(),
                 message = "Offline — digest stored locally for later submission."
             )

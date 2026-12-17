@@ -1,8 +1,10 @@
 package com.verumomnis.forensic
 
+import com.verumomnis.forensic.ui.ScanSet
 import com.verumomnis.forensic.ui.VaultArtifact
 import com.verumomnis.forensic.ui.VaultFolder
 import com.verumomnis.forensic.ui.VaultGrouping
+import com.verumomnis.forensic.ui.VaultLabels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -101,6 +103,35 @@ class VaultGroupingTest {
         assertEquals("matter", VaultGrouping.baseName("matter_findings.json"))
         assertEquals("matter", VaultGrouping.baseName("matter-sealed.pdf"))
         assertEquals("matter", VaultGrouping.baseName("matter.pdf"))
+        assertEquals("Matter A", VaultGrouping.baseName("Matter A-seal-certificate.pdf"))
+        assertEquals("Matter A", VaultGrouping.baseName("Matter A-seal-certificate-PRIVATE-do-not-share.pdf"))
+        assertEquals("Matter A", VaultGrouping.baseName("Matter A-VO-ABC123-anchor-certificate.pdf"))
+        assertEquals("Matter A", VaultGrouping.baseName("Matter A-sealed-protected.pdf"))
+    }
+
+    @Test
+    fun `readable names keep the file and add a seal reference`() {
+        val whenLabel = VaultLabels.formatWhen("2026-11-21T19:00:00Z")
+        assertEquals("21 Nov 2026, 19:00 UTC", whenLabel)
+        val set = ScanSet(
+            id = "linked:1",
+            name = "lease_agreement.pdf",
+            folder = VaultFolder.SEALED,
+            artifacts = listOf(
+                VaultArtifact("lease-sealed.pdf", file("lease-sealed.pdf"), VaultArtifact.Kind.SEALED_DOCUMENT, 10)
+            ),
+            timestamp = "2026-11-21T19:00:00Z",
+            sealReference = "VO-A1C825E80000",
+            passwordProtected = true,
+            anchorLabel = "Anchor pending"
+        )
+        assertEquals(
+            "Lease agreement · Sealed document · 21 Nov 2026, 19:00 UTC · VO-A1C825E80000",
+            VaultLabels.headline(set)
+        )
+        assertTrue(VaultLabels.matches(set, "lease VO-A1C825"))
+        assertTrue(VaultLabels.matches(set, "sealed document"))
+        assertFalse(VaultLabels.matches(set, "missing-name"))
     }
 
     @Test

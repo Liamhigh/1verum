@@ -330,7 +330,10 @@ fun VerumApp(
                                 onNewDocument = { openSealing() },
                                 onRetryReportPdf = viewModel::retryReportPdf,
                                 reportPdfError = state.reportPdfError,
-                                reportPdfGenerating = state.reportPdfGenerating
+                                reportPdfGenerating = state.reportPdfGenerating,
+                                onShareArtifact = { artifact ->
+                                    com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(artifact.file)
+                                }
                             )
                             Screen.STORY -> {}
                             Screen.LANDING -> {}

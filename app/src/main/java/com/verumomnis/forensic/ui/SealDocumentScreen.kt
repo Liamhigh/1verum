@@ -180,7 +180,7 @@ fun SealDocumentScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
             FlowRow(
@@ -260,24 +260,18 @@ fun SealDocumentScreen(
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Text("GPS and device details are captured when available. You can seal without running analysis.",
-                color = VoTextMuted, fontSize = 12.sp, lineHeight = 18.sp)
-            TextButton(onClick = { showOptionalDetails = !showOptionalDetails }) {
-                Text(if (showOptionalDetails) "Hide optional details" else "+ Optional details",
-                    color = VoAccentBlue)
-            }
-            if (showOptionalDetails) {
-            Text("Identity, password protection and commercial use", color = VoTextMuted, fontSize = 12.sp)
+            Text(
+                "GPS and device details are captured when available. You can seal without running analysis. Identity and GPS stay on your Private Certificate unless you include them in the public QR code.",
+                color = VoTextMuted, fontSize = 14.sp, lineHeight = 20.sp
+            )
+            Spacer(Modifier.height(16.dp))
+            IdentitySection(
+                identity = state.sealIdentity,
+                includeInQr = state.includeIdentityInQr,
+                onIdentityChange = viewModel::setIdentity,
+                onIncludeInQr = viewModel::setIncludeIdentityInQr
+            )
             Spacer(Modifier.height(12.dp))
-            SealTypeSelector(selected = state.sealType, onSelect = viewModel::setSealType)
-            if (state.sealType == "commercial") {
-                Spacer(Modifier.height(16.dp))
-                Label("Organisation Name")
-                VoTextField(value = state.sealOrganisation, onValueChange = viewModel::setSealOrganisation, placeholder = "e.g., Standard Bank, FNB, Legal Firm…")
-            }
-            Spacer(Modifier.height(20.dp))
-            IdentitySection(state.sealIdentity, viewModel::setIdentity)
-            Spacer(Modifier.height(20.dp))
             PasswordSection(
                 enabled = state.passwordProtect,
                 onToggle = viewModel::setPasswordProtect,
@@ -285,6 +279,23 @@ fun SealDocumentScreen(
                 confirm = state.sealPasswordConfirm,
                 onPasswordChange = { p, c -> viewModel.setPassword(p, c) }
             )
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = { showOptionalDetails = !showOptionalDetails },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(if (showOptionalDetails) "Hide optional details" else "+ Optional details",
+                    color = VoAccentBlue, fontSize = 14.sp)
+            }
+            if (showOptionalDetails) {
+            Text("Commercial use", color = VoTextMuted, fontSize = 13.sp)
+            Spacer(Modifier.height(12.dp))
+            SealTypeSelector(selected = state.sealType, onSelect = viewModel::setSealType)
+            if (state.sealType == "commercial") {
+                Spacer(Modifier.height(16.dp))
+                Label("Organisation Name")
+                VoTextField(value = state.sealOrganisation, onValueChange = viewModel::setSealOrganisation, placeholder = "e.g., Standard Bank, FNB, Legal Firm…")
+            }
             }
             Spacer(Modifier.height(24.dp))
             val notificationPermission = rememberLauncherForActivityResult(
@@ -340,7 +351,14 @@ fun SealDocumentScreen(
             PdfPageReviewCard(state, viewModel)
             state.sealResult?.let { result ->
                 Spacer(Modifier.height(24.dp))
-                ResultsCard(result = result, documentName = state.sealPdfName, viewModel = viewModel, context = context, onVerifyClick = { openWebsiteVerify(context) })
+                ResultsCard(
+                    result = result,
+                    documentName = state.sealPdfName,
+                    outputs = state.sealOutputs,
+                    viewModel = viewModel,
+                    context = context,
+                    onVerifyClick = { openWebsiteVerify(context) }
+                )
             }
             if (state.sealResult == null && state.websiteSealedFile?.isFile == true) {
                 Spacer(Modifier.height(16.dp))
@@ -695,14 +713,44 @@ private fun SealTypeChip(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 }
 
 @Composable
-private fun IdentitySection(identity: SealIdentityInput, onIdentityChange: (SealIdentityInput) -> Unit) {
+private fun IdentitySection(
+    identity: SealIdentityInput,
+    includeInQr: Boolean,
+    onIdentityChange: (SealIdentityInput) -> Unit,
+    onIncludeInQr: (Boolean) -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { expanded = !expanded }) {
-            Icon(Icons.Filled.Add, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Add Sender Identity (optional — for affidavit pre-fill, chain of custody)", fontFamily = JetBrainsMono, fontSize = 11.sp, color = VoAccentBlue)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(VoSurfaceAlt.copy(alpha = 0.08f))
+            .border(1.dp, VoBorder, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable { expanded = !expanded }
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Add Sender Identity",
+                fontSize = 15.sp,
+                color = VoTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
         }
+        Text(
+            "Optional name, physical address and ID or passport number. Used for your records and affidavit pre-fill.",
+            fontSize = 13.sp,
+            color = VoTextMuted,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
         if (expanded) {
             Spacer(Modifier.height(12.dp))
             Column(
@@ -740,6 +788,33 @@ private fun IdentitySection(identity: SealIdentityInput, onIdentityChange: (Seal
                     placeholder = "e.g., john@email.com",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done)
                 )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Checkbox(
+                        checked = includeInQr,
+                        onCheckedChange = onIncludeInQr,
+                        colors = CheckboxDefaults.colors(checkedColor = VoGold, checkmarkColor = VoBackground, uncheckedColor = VoBorder)
+                    )
+                    Text(
+                        "Include identity + GPS in the public QR code",
+                        fontSize = 14.sp,
+                        color = VoTextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    if (includeInQr) {
+                        "Anyone holding the document can read the name, address, ID and GPS from the QR code."
+                    } else {
+                        "Off by default. Those details stay only in the Private Certificate."
+                    },
+                    fontSize = 13.sp,
+                    color = VoTextMuted,
+                    lineHeight = 18.sp
+                )
             }
         }
     }
@@ -755,7 +830,10 @@ private fun PasswordSection(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onToggle(!enabled); expanded = !enabled }) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onToggle(!enabled); expanded = !enabled }
+        ) {
             Checkbox(
                 checked = enabled,
                 onCheckedChange = { onToggle(it); expanded = it },
@@ -764,7 +842,7 @@ private fun PasswordSection(
             Spacer(Modifier.width(6.dp))
             Icon(Icons.Filled.Lock, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Password protect this document (delivery receipt mode)", fontSize = 14.sp, color = VoTextMuted)
+            Text("Password protect this document", fontSize = 15.sp, color = VoTextPrimary)
         }
         if (enabled) {
             Spacer(Modifier.height(12.dp))
@@ -929,7 +1007,14 @@ private fun PipelineStepRow(step: SealPipelineStep) {
 }
 
 @Composable
-private fun ResultsCard(result: SealResult, documentName: String, viewModel: VerumViewModel, context: Context, onVerifyClick: () -> Unit) {
+private fun ResultsCard(
+    result: SealResult,
+    documentName: String,
+    outputs: List<SavedSealOutput>,
+    viewModel: VerumViewModel,
+    context: Context,
+    onVerifyClick: () -> Unit
+) {
     var showDetails by remember(result.sealId) { mutableStateOf(false) }
     // Sealed-at display timestamp — the actual sealing time carried by the
     // seal metadata (SealMetadata.t), never the time this card composes.
@@ -951,9 +1036,26 @@ private fun ResultsCard(result: SealResult, documentName: String, viewModel: Ver
         Spacer(Modifier.height(14.dp))
         Text(documentName, color = VoTextPrimary, fontSize = 14.sp)
         Spacer(Modifier.height(12.dp))
-        DownloadButton(label = "Save / share sealed PDF", primary = true,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = { viewModel.shareWebsiteSealedFile(context) })
+        Text(
+            "Verum Omnis never accuses or issues verdicts. Check this seal at verumglobal.foundation/verify.html.",
+            color = VoTextMuted, fontSize = 13.sp, lineHeight = 18.sp
+        )
+        Spacer(Modifier.height(12.dp))
+        if (outputs.isEmpty()) {
+            DownloadButton(label = "Save / share sealed PDF", primary = true,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { viewModel.shareWebsiteSealedFile(context) })
+        } else {
+            outputs.forEachIndexed { index, output ->
+                if (index > 0) Spacer(Modifier.height(8.dp))
+                DownloadButton(
+                    label = "Share ${output.label}",
+                    primary = index == 0,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(output.file) }
+                )
+            }
+        }
         TextButton(onClick = { showDetails = !showDetails }) {
             Text(if (showDetails) "Hide seal details" else "Show seal details", color = VoAccentBlue)
         }
@@ -1030,7 +1132,7 @@ private fun PreviewSection() {
         Text("What Your Sealed Document Looks Like", fontFamily = Cormorant, fontSize = 18.sp, color = VoHeading)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Every page has the A4 watermark as a background layer at 20% opacity. Your document content stays at full size. A clean QR code with a subtle gray panel sits in the top-right corner. The seal footer with your SHA-512 fingerprint appears at the bottom of every page.",
+            "Every page carries the watermark, a header QR code for verumglobal.foundation/verify.html, and a footer with the SHA-512 and SHA-256 fingerprints. The bundle also includes the Seal Certificate, the Private Certificate, and, when the calendar accepts it, the Blockchain Anchor Certificate and .ots proof.",
             fontSize = 13.sp,
             color = VoTextMuted,
             lineHeight = 20.sp

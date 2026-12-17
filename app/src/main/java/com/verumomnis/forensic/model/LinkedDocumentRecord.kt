@@ -30,5 +30,13 @@ data class LinkedDocumentRecord(
     /** Earlier seal IDs detected in this file that do not cover it (e.g. a combined bundle). */
     val earlierSealIds: List<String> = emptyList(),
     /** Original component PDFs and their page positions inside a merged bundle. */
-    val bundleSources: List<BundleDocumentProvenance> = emptyList()
+    val bundleSources: List<BundleDocumentProvenance> = emptyList(),
+    /** Shareable seal certificate. Older links omit this and stay readable. */
+    val sealCertificatePath: String? = null,
+    /** Personal record. Identity and GPS live here unless the sender opted into the public QR. */
+    val privateCertificatePath: String? = null,
+    /** Written only when a calendar accepted the delivered-file digest. */
+    val anchorCertificatePath: String? = null,
+    val passwordProtected: Boolean = false,
+    val identityInPublicQr: Boolean = false
 )

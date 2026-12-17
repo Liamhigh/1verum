@@ -150,6 +150,8 @@ data class SealIdentityInput(
     val email: String = ""
 )
 
+data class SavedSealOutput(val label: String, val file: java.io.File)
+
 data class SealResult(
     val sealedPdf: ByteArray,
     val otsProof: ByteArray?,
@@ -277,12 +279,15 @@ data class UiState(
     /** Sealing mode mirroring the website: "seal-only" (default) or "forensic". */
     val sealMode: String = "seal-only",
     val sealIdentity: SealIdentityInput = SealIdentityInput(),
+    /** Off by default. Identity and GPS stay on the Private Certificate. */
+    val includeIdentityInQr: Boolean = false,
     val passwordProtect: Boolean = false,
     val sealPassword: String = "",
     val sealPasswordConfirm: String = "",
     val sealOrganisation: String = "",
     val sealPipeline: List<SealPipelineStep> = defaultSealPipeline(),
     val sealResult: SealResult? = null,
+    val sealOutputs: List<SavedSealOutput> = emptyList(),
     val sealError: String = "",
     val sealBusy: Boolean = false,
     /** Outputs are linked to this request, never to an unrelated earlier scan. */
@@ -318,10 +323,10 @@ data class UiState(
     companion object {
         fun defaultSealPipeline(): List<SealPipelineStep> = listOf(
             SealPipelineStep("GPS + Device", "GPS + Device", "Capturing location & device fingerprint"),
-            SealPipelineStep("SHA-256", "SHA-256", "Computing hash for OpenTimestamps"),
-            SealPipelineStep("OpenTimestamps", "OpenTimestamps", "Submitting to calendar servers"),
+            SealPipelineStep("SHA-256", "SHA-256", "Hash of the original upload"),
+            SealPipelineStep("OpenTimestamps", "OpenTimestamps", "SHA-256 of the delivered file"),
             SealPipelineStep("A4 Watermark", "A4 Watermark", "Full-page background at 20% opacity"),
-            SealPipelineStep("Clean QR Code", "Clean QR Code", "Encoding hash + identity + GPS + device"),
+            SealPipelineStep("Clean QR Code", "Clean QR Code", "Public verify link. Identity and GPS stay private unless you opt in"),
             SealPipelineStep("Seal Footer", "Seal Footer", "Hash + timestamp on every page"),
             SealPipelineStep("Finalize", "Finalize", "Preparing sealed PDF package"),
             SealPipelineStep("SHA-512", "SHA-512", "Verum Forensic Fingerprint (final verification)")
@@ -1507,6 +1512,99 @@ class VerumViewModel(
         }
     }
 
+    private data class StoredSealBundle(
+        val link: com.verumomnis.forensic.model.LinkedDocumentRecord,
+        val sealedFile: File,
+        val outputs: List<SavedSealOutput>
+    )
+
+    private fun storeSealOutputs(
+        link: com.verumomnis.forensic.model.LinkedDocumentRecord,
+        sourceName: String,
+        result: com.verumomnis.forensic.seal.DocumentSealer.SealedDocument,
+        ots: OpenTimestampsClient.OtsResult?,
+        identity: SealMetadataCodec.SealIdentity?,
+        gps: GpsRecord?,
+        device: String?,
+        includeInQr: Boolean,
+        passwordProtected: Boolean
+    ): StoredSealBundle {
+        runCatching { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(getApplication()) }
+        val directory = websiteSealDir()
+        val sealedFile = SealedOutputNames.createUniqueFile(
+            directory, SealedOutputNames.websiteSealedPdf(sourceName, passwordProtected)
+        )
+        sealedFile.writeBytes(result.sealedPdf)
+        val outputs = mutableListOf(SavedSealOutput("Sealed document", sealedFile))
+        val deliveredSha512 = com.verumomnis.forensic.seal.SealHasher.sha512Hex(result.sealedPdf)
+        val deliveredSha256 = com.verumomnis.forensic.seal.SealHasher.sha256Hex(result.sealedPdf)
+        var updated = link.copy(
+            sealedPdfPath = vault.documentPath(sealedFile),
+            sealId = result.sealId,
+            sealedSha512 = deliveredSha512,
+            sealedAt = Instant.ofEpochMilli(result.metadata.t).toString(),
+            passwordProtected = passwordProtected,
+            identityInPublicQr = includeInQr
+        )
+        val proof = (ots as? OpenTimestampsClient.OtsResult.Success)?.proof?.takeIf { it.isNotEmpty() }
+        if (proof != null) {
+            val proofFile = SealedOutputNames.createUniqueFile(
+                directory, SealedOutputNames.websiteTimestampProof(sourceName, result.sealId)
+            )
+            proofFile.writeBytes(proof)
+            updated = updated.copy(timestampProofPath = vault.documentPath(proofFile))
+            outputs += SavedSealOutput("OpenTimestamps proof", proofFile)
+        }
+        val certificates = runCatching {
+            com.verumomnis.forensic.seal.CertificateBundle.build(
+                com.verumomnis.forensic.seal.CertificateBundle.Input(
+                    sourceName = sourceName,
+                    sealId = result.sealId,
+                    originalSha512 = result.sha512,
+                    originalSha256 = result.sha256,
+                    deliveredSha512 = deliveredSha512,
+                    deliveredSha256 = deliveredSha256,
+                    sealedAtMs = result.metadata.t,
+                    sealType = result.metadata.type,
+                    org = result.metadata.org,
+                    verifyUrl = result.verifyUrl,
+                    pageCount = result.pageCount,
+                    passwordProtected = passwordProtected,
+                    identityPublishedInQr = includeInQr,
+                    identity = identity,
+                    gps = gps?.let { "${it.latitude}, ${it.longitude}" },
+                    device = device,
+                    otsAccepted = proof != null,
+                    otsDigest = if (proof != null) deliveredSha256 else null,
+                    priorChain = result.priorChain
+                )
+            )
+        }.getOrNull()
+        if (certificates != null) {
+            val sealCert = SealedOutputNames.createUniqueFile(directory, SealedOutputNames.sealCertificate(sourceName))
+            sealCert.writeBytes(certificates.sealCertificate)
+            val privateCert = SealedOutputNames.createUniqueFile(directory, SealedOutputNames.privateCertificate(sourceName))
+            privateCert.writeBytes(certificates.privateCertificate)
+            outputs += SavedSealOutput("Seal certificate", sealCert)
+            outputs += SavedSealOutput("Private certificate", privateCert)
+            val anchorPath = certificates.anchorCertificate?.let { bytes ->
+                val anchor = SealedOutputNames.createUniqueFile(
+                    directory, SealedOutputNames.anchorCertificate(sourceName, result.sealId)
+                )
+                anchor.writeBytes(bytes)
+                outputs += SavedSealOutput("Blockchain anchor certificate", anchor)
+                vault.documentPath(anchor)
+            }
+            updated = updated.copy(
+                sealCertificatePath = vault.documentPath(sealCert),
+                privateCertificatePath = vault.documentPath(privateCert),
+                anchorCertificatePath = anchorPath
+            )
+        }
+        vault.saveDocumentLink(updated)
+        return StoredSealBundle(updated, sealedFile, outputs)
+    }
+
     private fun websiteSealDir(): File =
         File(getApplication<Application>().filesDir, "vault/reports/sealed").apply { mkdirs() }
 
@@ -1635,37 +1733,50 @@ class VerumViewModel(
                 val sourceHash = vault.preservePdfSource(bytes)
                 var link = newDocumentLink(originalName, sourceHash, now, false)
                 val gps = _state.value.gps
+                val formIdentity = _state.value.sealIdentity
+                val includeInQr = _state.value.includeIdentityInQr
+                val sealIdentity = SealMetadataCodec.SealIdentity(
+                    n = formIdentity.fullName.takeIf { it.isNotBlank() },
+                    id = formIdentity.idNumber.takeIf { it.isNotBlank() },
+                    a = formIdentity.address.takeIf { it.isNotBlank() },
+                    e = formIdentity.email.takeIf { it.isNotBlank() }
+                )
+                val device = deviceString()
                 val result = DocumentSealer.sealWithBundledWatermark(
                     context = context,
                     originalPdfBytes = bytes,
                     options = DocumentSealer.SealOptions(
                         timestampMs = now.toEpochMilli(),
                         sealType = "private",
+                        identity = sealIdentity,
                         gpsLat = gps?.latitude?.toString(),
                         gpsLng = gps?.longitude?.toString(),
                         gpsAccuracyM = gps?.accuracy?.toInt(),
-                        device = deviceString(),
+                        device = device,
                         originalName = originalName,
-                        anchorToBlockchain = false
+                        anchorToBlockchain = false,
+                        includeIdentityAndGpsInQr = includeInQr
                     )
                 )
-                val outFile = SealedOutputNames.createUniqueFile(
-                    websiteSealDir(),
-                    SealedOutputNames.sealedDocument(originalName, result.sealId, now.toEpochMilli())
-                )
-                outFile.writeBytes(result.sealedPdf)
-                // Seal identity is recorded with the path in one write, so the
-                // report job always sees the exact sealed file it must cite.
+                val ots = runCatching { documentSealServices.anchorDelivered(result.sealedPdf) }.getOrElse {
+                    OpenTimestampsClient.OtsResult.Failure("Timestamp submission failed.", OtsStatus.FAILED)
+                }
+                val timestampSubmission = when (ots) {
+                    is OpenTimestampsClient.OtsResult.Success ->
+                        if (ots.proof.isEmpty()) OtsStatus.FAILED else ots.status
+                    is OpenTimestampsClient.OtsResult.Failure -> ots.status
+                }
                 link = link.copy(
-                    sealedPdfPath = vault.documentPath(outFile),
-                    sealId = result.sealId,
-                    sealedSha512 = com.verumomnis.forensic.seal.SealHasher.sha512Hex(result.sealedPdf),
-                    sealedAt = Instant.ofEpochMilli(result.metadata.t).toString()
+                    timestampSubmission = timestampSubmission,
+                    timestampVerification = (ots as? OpenTimestampsClient.OtsResult.Success)?.verification
                 )
-                vault.saveDocumentLink(link)
+                val stored = storeSealOutputs(
+                    link, originalName, result, ots, sealIdentity, gps, device, includeInQr, passwordProtected = false
+                )
                 _state.update {
                     it.copy(
-                        websiteSealedFile = outFile,
+                        websiteSealedFile = stored.sealedFile,
+                        sealOutputs = stored.outputs,
                         websiteSealStatus = "Sealed ${originalName} → ${result.sealId} (${result.pageCount} page(s)). Saved to vault/reports/sealed."
                     )
                 }
@@ -1851,6 +1962,10 @@ class VerumViewModel(
         _state.update { it.copy(sealIdentity = identity) }
     }
 
+    fun setIncludeIdentityInQr(enabled: Boolean) {
+        _state.update { it.copy(includeIdentityInQr = enabled) }
+    }
+
     fun setPasswordProtect(enabled: Boolean) {
         _state.update { it.copy(passwordProtect = enabled, sealPassword = "", sealPasswordConfirm = "") }
     }
@@ -1898,7 +2013,9 @@ class VerumViewModel(
                 passwordProtect = false,
                 sealPassword = "",
                 sealPasswordConfirm = "",
-                sealOrganisation = ""
+                sealOrganisation = "",
+                includeIdentityInQr = false,
+                sealOutputs = emptyList()
             )
         }
         stagedBundleFiles.forEach { it.delete() }
@@ -1945,7 +2062,7 @@ class VerumViewModel(
         if (forensic) clearCase()
         _state.update {
             it.copy(
-                sealBusy = true, sealError = "", sealResult = null,
+                sealBusy = true, sealError = "", sealResult = null, sealOutputs = emptyList(),
                 sealForensicRequested = forensic, sealForensicRunning = forensic,
                 sealForensicError = "", sealReportReference = "",
                 forensicWorkStage = if (forensic) "Queued" else "",
@@ -2049,10 +2166,43 @@ class VerumViewModel(
                 val sha256 = com.verumomnis.forensic.seal.SealHasher.sha256Hex(bytes)
                 updatePipelineStep("SHA-256", SealPipelineStepStatus.COMPLETE, sha256.take(16) + "…")
 
+                updatePipelineStep("A4 Watermark", SealPipelineStepStatus.PROCESSING)
+                val sealIdentity = SealMetadataCodec.SealIdentity(
+                    n = identity.fullName.takeIf { it.isNotBlank() },
+                    id = identity.idNumber.takeIf { it.isNotBlank() },
+                    a = identity.address.takeIf { it.isNotBlank() },
+                    e = identity.email.takeIf { it.isNotBlank() }
+                )
+                val device = deviceString()
+                val includeInQr = request.includeIdentityInQr
+                val result = documentSealServices.seal(
+                    bytes,
+                    DocumentSealer.SealOptions(
+                        timestampMs = now.toEpochMilli(),
+                        sealType = type,
+                        org = org,
+                        identity = sealIdentity,
+                        gpsLat = gps?.latitude?.toString(),
+                        gpsLng = gps?.longitude?.toString(),
+                        gpsAccuracyM = gps?.accuracy?.toInt(),
+                        device = device,
+                        originalName = name,
+                        anchorToBlockchain = false,
+                        password = password,
+                        includeIdentityAndGpsInQr = includeInQr
+                    )
+                )
+                updatePipelineStep("A4 Watermark", SealPipelineStepStatus.COMPLETE)
+                updatePipelineStep(
+                    "Clean QR Code",
+                    SealPipelineStepStatus.COMPLETE,
+                    if (includeInQr) "Identity and GPS included in the public QR"
+                    else "Identity and GPS kept on the Private Certificate"
+                )
+                updatePipelineStep("Seal Footer", SealPipelineStepStatus.COMPLETE, "SHA-512, SHA-256 and seal ID on every page")
+
                 updatePipelineStep("OpenTimestamps", SealPipelineStepStatus.PROCESSING)
-                // Anchor the document's SHA-512 fingerprint via the canonical OTS service.
-                val sha512ForAnchor = com.verumomnis.forensic.seal.SealHasher.sha512Hex(bytes)
-                val ots = runCatching { documentSealServices.anchor(sha512ForAnchor) }.getOrElse {
+                val ots = runCatching { documentSealServices.anchorDelivered(result.sealedPdf) }.getOrElse {
                     OpenTimestampsClient.OtsResult.Failure("Timestamp submission failed.", OtsStatus.FAILED)
                 }
                 val timestampSubmission = when (ots) {
@@ -2065,15 +2215,14 @@ class VerumViewModel(
                     timestampSubmission = timestampSubmission,
                     timestampVerification = timestampVerification
                 )
-                vault.saveDocumentLink(link)
                 updatePipelineStep(
                     "OpenTimestamps",
                     if (timestampSubmission == OtsStatus.PENDING || timestampSubmission == OtsStatus.CONFIRMED)
                         SealPipelineStepStatus.COMPLETE else SealPipelineStepStatus.ERROR,
                     when (ots) {
                         is OpenTimestampsClient.OtsResult.Success -> when (timestampSubmission) {
-                            OtsStatus.PENDING -> "proof saved · Bitcoin confirmation pending"
-                            OtsStatus.CONFIRMED -> "proof saved · check recorded verification"
+                            OtsStatus.PENDING -> "delivered-file proof saved · Bitcoin confirmation pending"
+                            OtsStatus.CONFIRMED -> "delivered-file proof saved · check recorded verification"
                             else -> "no usable timestamp proof"
                         }
                         is OpenTimestampsClient.OtsResult.Failure -> ots.error
@@ -2081,70 +2230,24 @@ class VerumViewModel(
                     }
                 )
 
-                updatePipelineStep("A4 Watermark", SealPipelineStepStatus.PROCESSING)
-                updatePipelineStep("A4 Watermark", SealPipelineStepStatus.COMPLETE)
-
-                updatePipelineStep("Clean QR Code", SealPipelineStepStatus.PROCESSING)
-                updatePipelineStep("Clean QR Code", SealPipelineStepStatus.COMPLETE)
-
-                updatePipelineStep("Seal Footer", SealPipelineStepStatus.PROCESSING)
-                updatePipelineStep("Seal Footer", SealPipelineStepStatus.COMPLETE)
-
                 updatePipelineStep("Finalize", SealPipelineStepStatus.PROCESSING)
-                val result = documentSealServices.seal(
-                    bytes,
-                    DocumentSealer.SealOptions(
-                        timestampMs = now.toEpochMilli(),
-                        sealType = type,
-                        org = org,
-                        identity = SealMetadataCodec.SealIdentity(
-                            n = identity.fullName.takeIf { it.isNotBlank() },
-                            id = identity.idNumber.takeIf { it.isNotBlank() },
-                            a = identity.address.takeIf { it.isNotBlank() },
-                            e = identity.email.takeIf { it.isNotBlank() }
-                        ),
-                        gpsLat = gps?.latitude?.toString(),
-                        gpsLng = gps?.longitude?.toString(),
-                        gpsAccuracyM = gps?.accuracy?.toInt(),
-                        device = deviceString(),
-                        originalName = name,
-                        anchorToBlockchain = false,
-                        password = password
-                    )
+                val stored = storeSealOutputs(
+                    link = link,
+                    sourceName = name,
+                    result = result,
+                    ots = ots,
+                    identity = sealIdentity,
+                    gps = gps,
+                    device = device,
+                    includeInQr = includeInQr,
+                    passwordProtected = password != null
                 )
-                updatePipelineStep("Finalize", SealPipelineStepStatus.COMPLETE)
+                updatePipelineStep("Finalize", SealPipelineStepStatus.COMPLETE, "Certificate bundle saved")
 
                 updatePipelineStep("SHA-512", SealPipelineStepStatus.PROCESSING)
                 updatePipelineStep("SHA-512", SealPipelineStepStatus.COMPLETE, result.sha512.take(16) + "…")
 
-                val outFile = SealedOutputNames.createUniqueFile(
-                    websiteSealDir(),
-                    SealedOutputNames.sealedDocument(name, result.sealId, now.toEpochMilli())
-                )
-                outFile.writeBytes(result.sealedPdf)
-                // Seal identity is recorded with the path in one write, so the
-                // report job always sees the exact sealed file it must cite.
-                link = link.copy(
-                    sealedPdfPath = vault.documentPath(outFile),
-                    sealId = result.sealId,
-                    sealedSha512 = com.verumomnis.forensic.seal.SealHasher.sha512Hex(result.sealedPdf),
-                    sealedAt = Instant.ofEpochMilli(result.metadata.t).toString()
-                )
-                vault.saveDocumentLink(link)
-                // The pipeline's own OTS result carries the pending proof
-                // (DocumentSealer ran with anchorToBlockchain = false, so
-                // result.ots is null by design — do not read it here).
                 val otsProofBytes = (ots as? OpenTimestampsClient.OtsResult.Success)?.proof?.takeIf { it.isNotEmpty() }
-                otsProofBytes?.let { proof ->
-                    val proofFile = SealedOutputNames.createUniqueFile(
-                        websiteSealDir(),
-                        SealedOutputNames.timestampProof(name, result.sealId, now.toEpochMilli())
-                    )
-                    proofFile.writeBytes(proof)
-                    link = link.copy(timestampProofPath = vault.documentPath(proofFile))
-                    vault.saveDocumentLink(link)
-                }
-
                 _state.update {
                     it.copy(
                         sealResult = SealResult(
@@ -2156,13 +2259,12 @@ class VerumViewModel(
                             verifyUrl = result.verifyUrl,
                             priorChain = result.priorChain,
                             pageCount = result.pageCount,
-                            // The true sealing time — SealMetadata.t as encoded
-                            // in the QR — not whenever a results card composes.
                             sealedAtMs = result.metadata.t,
                             timestampSubmission = timestampSubmission,
                             timestampVerification = timestampVerification
                         ),
-                        websiteSealedFile = outFile,
+                        sealOutputs = stored.outputs,
+                        websiteSealedFile = stored.sealedFile,
                         websiteSealStatus = "Sealed $name → ${result.sealId} (${result.pageCount} page(s)). Saved to vault/reports/sealed."
                     )
                 }

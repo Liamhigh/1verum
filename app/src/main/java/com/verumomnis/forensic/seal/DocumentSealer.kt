@@ -34,8 +34,9 @@ import java.util.TimeZone
  * Faithful port of buildSealedPDF() from seal-module/web/seal-document.html:
  *   - optional password cover page (delivery-receipt mode)
  *   - A4 watermark overlay at 20% opacity, including over opaque scanned pages
- *   - original pages embedded at 88% scale, per-page error recovery (v1.2)
- *   - clean QR (no border/box) top-right, 10% of page dimension, 2.5% margin
+ *   - original pages kept at full size; a header band and a footer band are added
+ *     around them (website v1.2.6 stopped scaling page content)
+ *   - clean QR in the header band, error correction H
  *   - seal footer bar on every page: type + chain, Seal ID + SHA-512 prefix + timestamp + page x/y
  *   - Subject metadata (default, matching the website):
  *       VO-SEAL2|<sealed-file-hash>|<sealId>|ORIG:<original-hash>[|CHAIN:...]
@@ -50,9 +51,6 @@ import java.util.TimeZone
  */
 object DocumentSealer {
 
-    private const val PAGE_SCALE = 0.88f
-    private const val QR_FRACTION = 0.10f
-    private const val MARGIN_FRACTION = 0.025f
     private const val WATERMARK_OPACITY = 0.2f
 
     private val DARK = floatArrayOf(0.02f, 0.05f, 0.08f)
@@ -70,6 +68,11 @@ object DocumentSealer {
         val gpsAccuracyM: Int? = null,
         val device: String? = null, // pre-formatted "Platform|Cores|Timezone"
         val password: String? = null, // min 8 chars — enables cover page + AES-256
+        /**
+         * When false (the website default), name, address, ID, GPS and device
+         * stay out of the public QR. They are still available for the Private Certificate.
+         */
+        val includeIdentityAndGpsInQr: Boolean = false,
         val originalName: String = "Sealed Document",
         val anchorToBlockchain: Boolean = true,
         /** "v2" (default, website-compatible VO-SEAL2) or "legacy" (VO-SEAL). */
@@ -130,20 +133,9 @@ object DocumentSealer {
             ?.let { SealChain.chainIdsFrom(it, sealId) }
             ?: emptyList()
 
-        // Metadata + QR payload (step 5).
-        val meta = SealMetadataCodec.collect(
-            SealMetadataCodec.SealMetadataInput(
-                timestampMs = options.timestampMs,
-                sealType = options.sealType,
-                org = options.org,
-                identity = options.identity,
-                lock = password != null,
-                gpsLat = options.gpsLat,
-                gpsLng = options.gpsLng,
-                gpsAccuracyM = options.gpsAccuracyM,
-                device = options.device
-            )
-        )
+        // Metadata + QR payload (step 5). Identity and GPS enter the public QR
+        // only when the sender opts in.
+        val meta = SealMetadataCodec.collect(publicQrInput(options, password != null))
         val verifyUrl = SealMetadataCodec.buildVerifyUrl(sha512, meta)
 
         // Step 3: OpenTimestamps (skippable for offline sealing). Anchors the
@@ -159,7 +151,9 @@ object DocumentSealer {
                 val qrImg = LosslessFactory.createFromImage(sealed, qrBitmap(verifyUrl, 400))
 
                 val ts = formatUtc(options.timestampMs)
-                val short = sha512.substring(0, 16)
+                val short512 = sha512.substring(0, 16)
+                val short256 = sha256.substring(0, 16)
+                val gpsLine = publicGpsLine(options)
 
                 val firstBox = if (orig.numberOfPages > 0) orig.getPage(0).mediaBox else PDRectangle.A4
                 var pw = firstBox.width
@@ -168,7 +162,10 @@ object DocumentSealer {
                 if (password != null) {
                     val cover = PDPage(PDRectangle(pw, ph))
                     sealed.addPage(cover)
-                    drawCoverPage(sealed, cover, wmImg, sealId, options.identity?.e)
+                    drawCoverPage(
+                        sealed, cover, wmImg, qrImg, sealId, options.identity?.e,
+                        sha512, sha256, gpsLine
+                    )
                 }
                 totalPages = orig.numberOfPages + if (password != null) 1 else 0
 
@@ -178,66 +175,85 @@ object DocumentSealer {
                     val box = srcPage.mediaBox
                     pw = box.width
                     ph = box.height
-                    val page = PDPage(PDRectangle(pw, ph))
+                    val qs = maxOf(minOf(pw, ph) * 0.051f, 26f)
+                    val headerH = qs + 10f
+                    val footerH = if (i == 0) 78f else 46f
+                    val page = PDPage(PDRectangle(pw, ph + headerH + footerH))
                     sealed.addPage(page)
 
                     PDPageContentStream(sealed, page).use { cs ->
                         try {
                             val form = layerUtility.importPageAsForm(orig, i)
                             cs.saveGraphicsState()
-                            cs.transform(Matrix.getTranslateInstance(pw * (1f - PAGE_SCALE) / 2f, ph * (1f - PAGE_SCALE) / 2f))
-                            cs.transform(Matrix.getScaleInstance(PAGE_SCALE, PAGE_SCALE))
+                            cs.transform(Matrix.getTranslateInstance(0f, footerH))
                             cs.drawForm(form)
                             cs.restoreGraphicsState()
                         } catch (e: Exception) {
-                            // v1.2 per-page recovery: error notice instead of aborting the seal.
                             pageErrors++
                             cs.setNonStrokingColor(0.15f, 0.05f, 0.05f)
-                            cs.addRect(pw * 0.1f, ph * 0.45f, pw * 0.8f, ph * 0.1f)
+                            cs.addRect(pw * 0.1f, footerH + ph * 0.45f, pw * 0.8f, ph * 0.1f)
                             cs.fill()
-                            drawText(cs, "! Page content could not be embedded", PDType1Font.HELVETICA_BOLD, 14f, 0.9f, 0.3f, 0.3f, pw * 0.15f, ph * 0.5f)
-                            drawText(cs, "This page contained complex elements that could not be copied.", PDType1Font.HELVETICA, 10f, 0.7f, 0.5f, 0.5f, pw * 0.15f, ph * 0.46f)
-                            drawText(cs, "The original file is preserved in the metadata. Seal ID: $sealId", PDType1Font.HELVETICA, 9f, 0.5f, 0.5f, 0.5f, pw * 0.15f, ph * 0.43f)
+                            drawText(cs, "! Page content could not be embedded", PDType1Font.HELVETICA_BOLD, 14f, 0.9f, 0.3f, 0.3f, pw * 0.15f, footerH + ph * 0.5f)
+                            drawText(cs, "This page contained complex elements that could not be copied.", PDType1Font.HELVETICA, 10f, 0.7f, 0.5f, 0.5f, pw * 0.15f, footerH + ph * 0.46f)
+                            drawText(cs, "The original file is preserved in the metadata. Seal ID: $sealId", PDType1Font.HELVETICA, 9f, 0.5f, 0.5f, 0.5f, pw * 0.15f, footerH + ph * 0.43f)
                         }
 
-                        // Draw AFTER the source: an image-only scan or an opaque white
-                        // page background would otherwise completely hide the watermark.
                         if (wmImg != null) {
                             val s = maxOf(pw / wmImg.width, ph / wmImg.height)
                             val gs = PDExtendedGraphicsState()
                             gs.nonStrokingAlphaConstant = WATERMARK_OPACITY
                             cs.saveGraphicsState()
                             cs.setGraphicsStateParameters(gs)
-                            cs.drawImage(wmImg, (pw - wmImg.width * s) / 2f, (ph - wmImg.height * s) / 2f, wmImg.width * s, wmImg.height * s)
+                            cs.drawImage(
+                                wmImg,
+                                (pw - wmImg.width * s) / 2f,
+                                footerH + (ph - wmImg.height * s) / 2f,
+                                wmImg.width * s,
+                                wmImg.height * s
+                            )
                             cs.restoreGraphicsState()
                         }
 
-                        // Clean QR: top-right, 10% of page dimension, 2.5% margin, no border/box.
-                        val qs = minOf(pw, ph) * QR_FRACTION
-                        val m = minOf(pw, ph) * MARGIN_FRACTION
-                        cs.drawImage(qrImg, pw - m - qs, ph - m - qs, qs, qs)
-
-                        // Seal footer.
-                        val fy = ph * 0.02f
-                        val fs = minOf(pw, ph) * 0.018f
-                        cs.saveGraphicsState()
-                        val footerGs = PDExtendedGraphicsState()
-                        footerGs.nonStrokingAlphaConstant = 0.85f
-                        cs.setGraphicsStateParameters(footerGs)
                         cs.setNonStrokingColor(DARK[0], DARK[1], DARK[2])
-                        cs.addRect(0f, 0f, pw, fy + fs * 3)
+                        cs.addRect(0f, footerH + ph, pw, headerH)
                         cs.fill()
-                        cs.restoreGraphicsState()
+                        val qrX = pw - 8f - qs
+                        val qrY = footerH + ph + (headerH - qs) / 2f
+                        cs.setNonStrokingColor(1f, 1f, 1f)
+                        cs.addRect(qrX - 2f, qrY - 2f, qs + 4f, qs + 4f)
+                        cs.fill()
+                        cs.drawImage(qrImg, qrX, qrY, qs, qs)
+                        drawText(
+                            cs,
+                            "VERUM OMNIS SEALED ORIGINAL - verify at verumglobal.foundation/verify.html",
+                            PDType1Font.HELVETICA,
+                            7f,
+                            GOLD[0], GOLD[1], GOLD[2],
+                            12f,
+                            footerH + ph + headerH / 2f - 2f
+                        )
 
+                        cs.setNonStrokingColor(DARK[0], DARK[1], DARK[2])
+                        cs.addRect(0f, 0f, pw, footerH)
+                        cs.fill()
                         val stLabel = if (options.sealType == "commercial" && options.org != null) {
                             "COMMERCIAL SEAL -- ${options.org.uppercase(Locale.US)}"
                         } else {
                             "PRIVATE SEAL -- FREE TIER"
                         }
                         val chainLabel = if (priorChain.isNotEmpty()) "  |  Chain: ${priorChain.size} prev" else ""
-                        drawText(cs, stLabel + chainLabel, PDType1Font.HELVETICA_BOLD, fs * 0.8f, GOLD[0], GOLD[1], GOLD[2], pw * 0.03f, fy + fs * 1.8f)
-                        drawText(cs, "Seal: $sealId  |  SHA-512: $short...  |  $ts  |  ${i + 1}/${orig.numberOfPages}", PDType1Font.HELVETICA, fs * 0.75f, SLATE[0], SLATE[1], SLATE[2], pw * 0.03f, fy + fs * 0.5f)
-                        drawText(cs, "verumglobal.foundation  |  OpenTimestamps  |  Patent Pending", PDType1Font.HELVETICA, fs * 0.75f, MUTED[0], MUTED[1], MUTED[2], pw * 0.55f, fy + fs * 0.5f)
+                        drawText(cs, stLabel + chainLabel, PDType1Font.HELVETICA_BOLD, 7f, GOLD[0], GOLD[1], GOLD[2], 12f, footerH - 14f)
+                        drawText(
+                            cs,
+                            "Seal: $sealId  |  SHA-512: $short512...  |  SHA-256: $short256...  |  $ts  |  ${i + 1}/${orig.numberOfPages}",
+                            PDType1Font.HELVETICA, 6.5f, SLATE[0], SLATE[1], SLATE[2], 12f, footerH - 26f
+                        )
+                        drawText(cs, "verumglobal.foundation  |  OpenTimestamps  |  Patent Pending", PDType1Font.HELVETICA, 6.5f, MUTED[0], MUTED[1], MUTED[2], 12f, footerH - 38f)
+                        if (i == 0) {
+                            drawText(cs, "SHA-512 $sha512", PDType1Font.HELVETICA, 5.5f, SLATE[0], SLATE[1], SLATE[2], 12f, 28f)
+                            drawText(cs, "SHA-256 $sha256", PDType1Font.HELVETICA, 5.5f, SLATE[0], SLATE[1], SLATE[2], 12f, 18f)
+                            drawText(cs, gpsLine, PDType1Font.HELVETICA, 6f, GOLD[0], GOLD[1], GOLD[2], 12f, 8f)
+                        }
                     }
                 }
 
@@ -316,12 +332,41 @@ object DocumentSealer {
         )
     }
 
+    /** Public QR metadata. Identity, GPS and device are omitted unless the sender opts in. */
+    internal fun publicQrInput(options: SealOptions, locked: Boolean): SealMetadataCodec.SealMetadataInput {
+        val publish = options.includeIdentityAndGpsInQr
+        return SealMetadataCodec.SealMetadataInput(
+            timestampMs = options.timestampMs,
+            sealType = options.sealType,
+            org = options.org,
+            identity = if (publish) options.identity else null,
+            lock = locked,
+            gpsLat = if (publish) options.gpsLat else null,
+            gpsLng = if (publish) options.gpsLng else null,
+            gpsAccuracyM = if (publish) options.gpsAccuracyM else null,
+            device = if (publish) options.device else null
+        )
+    }
+
+    internal fun publicGpsLine(options: SealOptions): String {
+        val recorded = options.gpsLat != null && options.gpsLng != null
+        return when {
+            options.includeIdentityAndGpsInQr && recorded -> "GPS: ${options.gpsLat}, ${options.gpsLng}"
+            recorded -> "GPS: recorded on the Private Certificate"
+            else -> "GPS: not recorded"
+        }
+    }
+
     private fun drawCoverPage(
         doc: PDDocument,
         page: PDPage,
         wmImg: PDImageXObject?,
+        qrImg: PDImageXObject,
         sealId: String,
-        senderEmail: String?
+        senderEmail: String?,
+        sha512: String,
+        sha256: String,
+        gpsLine: String
     ) {
         val pw = page.mediaBox.width
         val ph = page.mediaBox.height
@@ -374,7 +419,17 @@ object DocumentSealer {
                 lineY -= 18f
                 drawText(cs, senderEmail, PDType1Font.HELVETICA, 12f, 0.95f, 0.95f, 0.95f, cx - 140f, lineY)
             }
-            drawText(cs, "Seal: $sealId  |  verumglobal.foundation", PDType1Font.HELVETICA, 9f, MUTED[0], MUTED[1], MUTED[2], cx - 100f, ph * 0.03f)
+            val panel = 92f
+            cs.setNonStrokingColor(1f, 1f, 1f)
+            cs.addRect(pw - 16f - panel, ph - 16f - panel, panel, panel)
+            cs.fill()
+            cs.drawImage(qrImg, pw - 14f - panel, ph - 14f - panel, panel - 4f, panel - 4f)
+            drawText(cs, "SHA-512", PDType1Font.HELVETICA_BOLD, 8f, GOLD[0], GOLD[1], GOLD[2], 28f, 78f)
+            drawText(cs, sha512, PDType1Font.HELVETICA, 6.5f, SLATE[0], SLATE[1], SLATE[2], 28f, 66f)
+            drawText(cs, "SHA-256", PDType1Font.HELVETICA_BOLD, 8f, GOLD[0], GOLD[1], GOLD[2], 28f, 50f)
+            drawText(cs, sha256, PDType1Font.HELVETICA, 7f, SLATE[0], SLATE[1], SLATE[2], 28f, 38f)
+            drawText(cs, gpsLine, PDType1Font.HELVETICA, 8f, GOLD[0], GOLD[1], GOLD[2], 28f, 22f)
+            drawText(cs, "Seal: $sealId  |  verumglobal.foundation/verify.html", PDType1Font.HELVETICA, 8f, MUTED[0], MUTED[1], MUTED[2], 28f, 10f)
         }
     }
 

@@ -100,6 +100,7 @@ class FontScaleAccessibilityUiTest {
                 onDocuments = {}
             )
         }
+        compose.onNodeWithText("How cryptographic sealing works").fetchSemanticsNode()
         compose.onNodeWithText("CHECK DOCUMENT", ignoreCase = true).fetchSemanticsNode()
         compose.onNodeWithText("SEAL DOCUMENT", ignoreCase = true).fetchSemanticsNode()
         compose.onNodeWithText("VERIFIED").fetchSemanticsNode()

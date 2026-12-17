@@ -48,7 +48,8 @@ import com.verumomnis.forensic.ui.theme.VoTextPrimary
 fun SettingsScreen(
     state: UiState,
     viewModel: VerumViewModel,
-    onNavigateConstitution: () -> Unit = {}
+    onNavigateConstitution: () -> Unit = {},
+    onNavigateSealingGuide: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings = remember { SettingsRepository(context) }
@@ -216,6 +217,15 @@ fun SettingsScreen(
                     "▶ View Constitution",
                     color = VoAccentBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable { onNavigateConstitution() }
+                )
+                Text(
+                    "Read how a seal, its certificates and verification work.",
+                    color = VoTextMuted, fontSize = 11.sp, lineHeight = 14.sp
+                )
+                Text(
+                    "▶ How cryptographic sealing works",
+                    color = VoAccentBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { onNavigateSealingGuide() }
                 )
             }
         }

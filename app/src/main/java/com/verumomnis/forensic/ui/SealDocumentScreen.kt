@@ -123,7 +123,8 @@ fun SealDocumentScreen(
     viewModel: VerumViewModel,
     onBack: () -> Unit,
     onNavigateReport: () -> Unit = {},
-    onNavigateDocuments: () -> Unit = {}
+    onNavigateDocuments: () -> Unit = {},
+    onOpenSealingGuide: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -184,11 +185,12 @@ fun SealDocumentScreen(
     ) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 NavLink("Seal Document", selected = true, onClick = {})
                 NavLink("Verify on Website", selected = false, onClick = { openWebsiteVerify(context) })
+                NavLink("How sealing works", selected = false, onClick = onOpenSealingGuide)
             }
             Spacer(Modifier.height(8.dp))
             HeaderSection()

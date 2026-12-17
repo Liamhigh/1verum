@@ -72,6 +72,7 @@ fun LandingScreen(
     onViewAll: () -> Unit,
     onOpenRecent: (RecentActivity) -> Unit,
     onConstitution: () -> Unit,
+    onSealingGuide: () -> Unit = {},
     onDocuments: () -> Unit
 ) {
     Column(
@@ -84,7 +85,7 @@ fun LandingScreen(
             .windowInsetsPadding(WindowInsets.systemBars)
             .verticalScroll(rememberScrollState())
     ) {
-        Hero()
+        Hero(onSealingGuide = onSealingGuide)
         Spacer(Modifier.height(20.dp))
         CtaRow(onVerify = onVerify, onSeal = onSeal)
         Spacer(Modifier.height(22.dp))
@@ -94,7 +95,11 @@ fun LandingScreen(
         Spacer(Modifier.height(22.dp))
         RecentActivitySection(recent, onViewAll = onViewAll, onOpen = onOpenRecent)
         Spacer(Modifier.height(20.dp))
-        FooterLinks(onConstitution = onConstitution, onDocuments = onDocuments)
+        FooterLinks(
+            onConstitution = onConstitution,
+            onSealingGuide = onSealingGuide,
+            onDocuments = onDocuments
+        )
         Text(
             "Verum Omnis never accuses or issues verdicts.",
             color = VoTextBody,
@@ -119,7 +124,7 @@ data class RecentActivity(
 }
 
 @Composable
-private fun Hero() {
+private fun Hero(onSealingGuide: () -> Unit) {
     // The mock-up's radial gold wash behind the banner. Compose has no radial
     // gradient brush for a box this shape, so a soft vertical fade reproduces
     // the same effect at the top of the screen.
@@ -157,6 +162,18 @@ private fun Hero() {
                 lineHeight = 24.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(0.85f)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "How cryptographic sealing works",
+                color = VoAccentBlue,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onSealingGuide)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             )
         }
     }
@@ -371,12 +388,24 @@ private fun RecentActivitySection(
 }
 
 @Composable
-private fun FooterLinks(onConstitution: () -> Unit, onDocuments: () -> Unit) {
+private fun FooterLinks(
+    onConstitution: () -> Unit,
+    onSealingGuide: () -> Unit,
+    onDocuments: () -> Unit
+) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Text(
+            "SEALING GUIDE",
+            fontFamily = JetBrainsMono,
+            fontSize = 10.5.sp,
+            letterSpacing = 0.8.sp,
+            color = VoAccentBlue,
+            modifier = Modifier.clickable { onSealingGuide() }
+        )
         Text(
             "CONSTITUTION",
             fontFamily = JetBrainsMono,

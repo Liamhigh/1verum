@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -81,7 +82,7 @@ import com.verumomnis.forensic.ui.theme.VoTextPrimary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-private enum class Screen { STORY, LANDING, SCAN_HOME, CHAT, REPORT, EMAIL, TAX, VAULT, SEAL_DOCUMENT, VERIFY_DOCUMENT, SCAN_SEAL, SCAN_SEAL_RESULT, CONSTITUTION, TIMELINE, ACTOR_PROFILE, CONTRADICTION_DETAIL, REPORT_COMPARISON, SETTINGS }
+private enum class Screen { STORY, LANDING, SCAN_HOME, CHAT, REPORT, EMAIL, TAX, VAULT, SEAL_DOCUMENT, VERIFY_DOCUMENT, SCAN_SEAL, SCAN_SEAL_RESULT, CONSTITUTION, SEALING_GUIDE, TIMELINE, ACTOR_PROFILE, CONTRADICTION_DETAIL, REPORT_COMPARISON, SETTINGS }
 
 /**
  * Verification is centralised on the website (Constitution §7: the
@@ -251,6 +252,7 @@ fun VerumApp(
                     onViewAll = { navigate(Screen.VAULT) },
                     onOpenRecent = { navigate(Screen.VAULT) },
                     onConstitution = { navigate(Screen.CONSTITUTION) },
+                    onSealingGuide = { navigate(Screen.SEALING_GUIDE) },
                     onDocuments = { navigate(Screen.VAULT) }
                 )
             } else {
@@ -276,6 +278,7 @@ fun VerumApp(
                                 Screen.SCAN_SEAL -> "Scan Seal QR"
                                 Screen.SCAN_SEAL_RESULT -> "Seal Verification"
                                 Screen.CONSTITUTION -> "Constitution"
+                                Screen.SEALING_GUIDE -> "Sealing guide"
                                 Screen.TIMELINE -> "Event Timeline"
                                 Screen.ACTOR_PROFILE -> "Actor Profiles"
                                 Screen.CONTRADICTION_DETAIL -> "Contradictions"
@@ -342,7 +345,8 @@ fun VerumApp(
                                 viewModel = viewModel,
                                 onBack = { goBack() },
                                 onNavigateReport = { navigate(Screen.REPORT) },
-                                onNavigateDocuments = { /* no-op — documents screen not implemented */ }
+                                onNavigateDocuments = { /* no-op — documents screen not implemented */ },
+                                onOpenSealingGuide = { navigate(Screen.SEALING_GUIDE) }
                             )
                             Screen.SCAN_SEAL -> ScanSealScreen(
                                 state = state,
@@ -359,6 +363,7 @@ fun VerumApp(
                                 }
                             )
                             Screen.CONSTITUTION -> ConstitutionScreen()
+                            Screen.SEALING_GUIDE -> CryptographicSealingScreen()
                             Screen.TIMELINE -> TimelineVisualizationScreen(state = state)
                             Screen.ACTOR_PROFILE -> ActorProfileScreen(state = state)
                             Screen.CONTRADICTION_DETAIL -> ContradictionDetailScreen(state = state)
@@ -366,7 +371,8 @@ fun VerumApp(
                             Screen.SETTINGS -> SettingsScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onNavigateConstitution = { navigate(Screen.CONSTITUTION) }
+                                onNavigateConstitution = { navigate(Screen.CONSTITUTION) },
+                                onNavigateSealingGuide = { navigate(Screen.SEALING_GUIDE) }
                             )
                         }
                     }
@@ -399,7 +405,8 @@ fun VerumApp(
                         onContradictionDetail = { showMenu = false; navigate(Screen.CONTRADICTION_DETAIL) },
                         onReportComparison = { showMenu = false; navigate(Screen.REPORT_COMPARISON) },
                         onSettings = { showMenu = false; navigate(Screen.SETTINGS) },
-                        onReadConstitution = { showMenu = false; navigate(Screen.CONSTITUTION) }
+                        onReadConstitution = { showMenu = false; navigate(Screen.CONSTITUTION) },
+                        onSealingGuide = { showMenu = false; navigate(Screen.SEALING_GUIDE) }
                     )
                 }
             }
@@ -457,7 +464,8 @@ private fun ActionsSheet(
     onContradictionDetail: () -> Unit,
     onReportComparison: () -> Unit,
     onSettings: () -> Unit,
-    onReadConstitution: () -> Unit
+    onReadConstitution: () -> Unit,
+    onSealingGuide: () -> Unit
 ) {
     var moreTools by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -471,6 +479,7 @@ private fun ActionsSheet(
         ActionRow(Icons.Filled.Description, "View sealed report", "Open your current forensic report", onReport)
         ActionRow(Icons.Filled.Lock, "Open vault", "Your saved documents and reports", onVault)
         ActionRow(Icons.Filled.Settings, "Settings", "Privacy, security and app configuration", onSettings)
+        ActionRow(Icons.AutoMirrored.Filled.MenuBook, "How sealing works", "Fingerprints, certificates, QR details and verification", onSealingGuide)
         ActionRow(Icons.Filled.Add, if (moreTools) "Fewer tools" else "More tools", "Other case and legal tools", { moreTools = !moreTools })
         if (moreTools) {
         ActionRow(Icons.Filled.PhotoCamera, "Add photo / video", "GPS + timestamp anchored, sealed", onAddMedia)

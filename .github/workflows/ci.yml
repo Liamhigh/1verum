@@ -31,11 +31,15 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
+      # v3 installed the obsolete `tools` package by default. Google no longer
+      # serves it, so `sdkmanager tools` exits 1 ("Failed to find package
+      # 'tools'") before Gradle starts. v4 does not request `tools`. The
+      # package list is what this project compiles against: compileSdk 34,
+      # AGP 8.5's build-tools, the pinned NDK, and CMake 3.22.1.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install NDK 27.2.12479018
-        run: echo "y" | sdkmanager "ndk;27.2.12479018"
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Make gradlew executable
         run: chmod +x gradlew

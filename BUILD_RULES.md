@@ -368,4 +368,4 @@ B9 (Guardian Brain) validates constitutional compliance at runtime. The Constitu
 | 14 | Documentation | KDoc coverage check |
 | 15 | Security | Security scan |
 
-**Break any of these rules, and the code does not ship.**
+**Break any of these rules, and the body code does not ship.**

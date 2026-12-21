@@ -268,7 +268,7 @@
 ## T8 — Performance Tests
 
 | # | Test | Input | Expected | Status |
-|---|------|--------|----------|--------|
+|---|------|-------|----------|--------|
 | 8.1 | APK size | Build release APK | <60MB (without models) | PENDING |
 | 8.2 | Cold start time | Launch from killed state | <3s on flagship, <5s on mid | PENDING |
 | 8.3 | Memory usage — scan | During active scan | <80% of available RAM | PENDING |

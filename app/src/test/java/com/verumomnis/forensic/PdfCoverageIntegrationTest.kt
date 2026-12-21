@@ -155,6 +155,7 @@ class PdfCoverageIntegrationTest {
         val ingested = MediaIngestor(app, extractor(), vault).ingestDocument(uri, now) as IngestResult.DocumentSuccess
         assertEquals(Sha512.hash(bytes), ingested.sha512)
         assertEquals(6, ingested.extractionCoverage!!.totalPages)
+        assertArrayEquals(bytes, vault.readEvidence("original_${ingested.sha512}"))
         val original = File.createTempFile("synthetic-original-", ".pdf", app.cacheDir)
         try {
             vault.materializeEvidence(ingested.fileName, original)

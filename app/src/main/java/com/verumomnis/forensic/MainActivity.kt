@@ -16,8 +16,6 @@ import androidx.core.util.Consumer
 import androidx.lifecycle.ViewModelProvider
 import com.verumomnis.forensic.core.DeadManSwitch
 import com.verumomnis.forensic.engine.contradiction.ContradictionDetectors
-import com.verumomnis.forensic.llm.Gemma3RuntimeProvider
-import com.verumomnis.forensic.llm.LlamaCppGemma3Runtime
 import com.verumomnis.forensic.model.GpsRecord
 import com.verumomnis.forensic.pdf.SealedPdfExporter
 import com.verumomnis.forensic.ui.VerumApp
@@ -54,11 +52,8 @@ class MainActivity : ComponentActivity() {
         }
         RuleUpdateWorker.schedule(applicationContext)
 
-        // Hybrid pipeline: install the llama.cpp-backed Gemma 3 runtime when a
-        // GGUF model is provisioned under files/models/. Without it the
-        // provider stays on the unavailable default and every consumer falls
-        // back to the deterministic pipeline.
-        LlamaCppGemma3Runtime.discover(filesDir)?.let { Gemma3RuntimeProvider.runtime = it }
+        // The shared model is installed by VerumViewModel after its storage check;
+        // do not open a second native copy here.
         // The story intro is shown on first run only.
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val storySeen = prefs.getBoolean(KEY_STORY_SEEN, false)

@@ -48,5 +48,8 @@ data class ForensicReport(
     val judicialCrossReferenceSection: String = "",
     /** Source-file and seal provenance (also rendered inside the sealed [body]). */
     val sourceProvenance: List<String> = emptyList(),
-    val contractEvidence: List<ContractEvidenceObservation> = emptyList()
+    val contractEvidence: List<ContractEvidenceObservation> = emptyList(),
+    /** Fifth Edition AI result; released text is included in [body], withheld findings are not. */
+    val constitutionalAi: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null,
+    val constitutionalAiStatus: String = "NOT_RUN"
 )

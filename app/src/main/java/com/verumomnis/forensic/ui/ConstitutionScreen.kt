@@ -347,7 +347,7 @@ private fun ZoomablePage(bitmap: Bitmap, page: Int) {
 }
 
 /** Bounds pan so the zoomed page can never be dragged fully off-screen. */
-private fun constrainPan(offset: Offset, scale: Float, size: IntSize): IntSize {
+private fun constrainPan(offset: Offset, scale: Float, size: IntSize): Offset {
     val maxX = size.width * (scale - 1f) / 2f
     val maxY = size.height * (scale - 1f) / 2f + size.height * 0.1f
     return Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))

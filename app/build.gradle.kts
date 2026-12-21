@@ -63,9 +63,8 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"
-                // Static libc++: voinference is the only native library we ship, so there is
-                // nothing to share a runtime with. This also drops libc++_shared.so from the
-                // APK entirely — one fewer library needing 16 KB alignment (see CMakeLists).
+                // Static libc++ (voinference is the only native library we ship). arm64-v8a only
+                // for now — covers essentially all Android 10+ (minSdk 29) devices in real use.
                 arguments += "-DANDROID_STL=c++_static"
             }
         }
@@ -117,11 +116,11 @@ android {
 
             // Build the native inference library optimised even in debug.
             //
-            // AGP passes CMAKE_BUILD_TYPE=Debug for this variant, which compiles
+            // AGP passes CMAKE_BUILD_TYPE=Debug to this variant, which compiles
             // llama.cpp/ggml at -O0: no vectorisation, no inlining, scalar matmul.
             // Measured on an SM-A366B, a Gemma-3 1B chat reply took ~4.8 minutes
-            // (~2 tok/s) — the app read as frozen. Inference is arithmetic in a
-            // tight loop, so the optimiser is not a nicety here, it is the feature.
+            // (~2 tok/s) — the app read as frozen. Inference is arithmetic, so
+            // the optimiser is not a nicety here, it is the feature.
             //
             // RelWithDebInfo rather than Release: -O2 with symbols retained, so
             // native crashes still produce a usable stack trace. Kotlin/Java debug
@@ -166,8 +165,8 @@ android {
         }
     }
 
-    // The in-app Constitution reads the generated copy of the repo's
-    // CONSTITUTION.md — see syncConstitution below.
+    // Both Constitution formats are generated into one asset directory. The
+    // obsolete bundled PDF is removed so only the verified v8.0 file is packaged.
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/constitution"))
 }
 
@@ -192,19 +191,30 @@ tasks.configureEach {
 }
 
 /**
- * Copies the repo's CONSTITUTION.md into the APK's assets on every build, so the
- * governing document has exactly one source of truth.
- *
- * The app previously showed only `assets/constitution.pdf`, a separately sealed
- * artifact that drifted from the repo: the markdown sat at v5.2.7 while the
- * bundled PDF was v6.0. Generating the asset means the text a user reads in the
- * app is the text in the repository, always.
+ * Copies the repo's v8.0 CONSTITUTION.md into the APK and installs the exact
+ * sealed PDF published at verumglobal.foundation. The pinned SHA-512 makes a
+ * changed, truncated, or substituted download a hard build failure.
  */
 val syncConstitution by tasks.registering(Copy::class) {
-    description = "Copies CONSTITUTION.md into assets so the app and repo cannot drift."
+    description = "Installs matching Constitution v8.0 text and sealed PDF assets."
     from(rootProject.file("CONSTITUTION.md"))
     into(layout.buildDirectory.dir("generated/constitution"))
     rename { "constitution.md" }
+
+    doLast {
+        val expectedSha512 =
+            "3360e3844641ec889b9718dfc645831a16a58802388a68086ca106ae45a598170ef9a74e64301385cf22061236beaebb22637d2c82f0a18c0fd16728df341b4b"
+        val pdfBytes = java.net.URL("https://verumglobal.foundation/constitution-v8.pdf").readBytes()
+        val actualSha512 = java.security.MessageDigest.getInstance("SHA-512")
+            .digest(pdfBytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        check(actualSha512 == expectedSha512) {
+            "Constitution v8.0 PDF SHA-512 mismatch: expected $expectedSha512, got $actualSha512"
+        }
+        layout.buildDirectory.dir("generated/constitution").get().asFile
+            .resolve("constitution.pdf")
+            .writeBytes(pdfBytes)
+    }
 }
 
 tasks.named("preBuild") { dependsOn(syncConstitution) }
@@ -222,6 +232,7 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.serialization)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.biometric)
@@ -253,9 +264,9 @@ dependencies {
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.ui.test.junit4)
+    androidTestImplementation(libs.androidx.work.testing)
+    testImplementation(platform(libs.androidx.compose.bom))
 
-    debugImplementation(libs.androidx.ui.tooling)
+    debugImplementation(libs.androidx.ui.tooling.preview)
     debugImplementation(libs.androidx.ui.test.manifest)
 }

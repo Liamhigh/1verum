@@ -207,7 +207,14 @@ val syncConstitution by tasks.registering(Copy::class) {
     rename { "constitution.md" }
 }
 
-tasks.named("preBuild") { dependsOn(syncConstitution) }
+val syncConstitutionV8 by tasks.registering(Copy::class) {
+    description = "Copies the byte-pinned Fifth Edition Constitution into AI extraction assets."
+    from(rootProject.file("CONSTITUTION-v8.md"))
+    into(layout.buildDirectory.dir("generated/constitution"))
+    rename { "constitution-v8.md" }
+}
+
+tasks.named("preBuild") { dependsOn(syncConstitution, syncConstitutionV8) }
 
 dependencies {
     implementation(libs.androidx.core.ktx)

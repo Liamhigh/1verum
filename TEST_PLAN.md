@@ -171,7 +171,7 @@
 
 | # | Test | Action | Expected | Status |
 |---|------|--------|----------|--------|
-| 6.1.1 | Upload screen reachable | Tap "Upload Evidence" | Upload screen displayed | PENDING |
+| 6.1.1 | Upload screen reachable | Tap "Upload" | Upload screen displayed | PENDING |
 | 6.1.2 | Scan screen reachable | Upload files → tap "Scan" | Scan progress screen displayed | PENDING |
 | 6.1.3 | Report viewer reachable | Scan completes → tap "View Report" | Report viewer displayed | PENDING |
 | 6.1.4 | Chat screen reachable | Report viewer → tap "Chat" | Chat screen displayed | PENDING |
@@ -240,6 +240,9 @@
 | 6.6.13 | No preview-text bypass | Missing, altered, or vault-less originals produce zero model calls | PASS |
 | 6.6.14 | Empty original handling | Empty plain-text original returns a disclosed unavailable status without throwing or invoking AI | PASS |
 | 6.6.15 | Constitution and corpus validation | Constitution hash mismatch and duplicate sealed IDs return explicit statuses with zero model calls | PASS |
+| 6.6.16 | Standalone material findings | A WhatsApp-style statement needs no side B or contradiction; exact account/page anchors, one-context antithesis, guided narrative, and source-bound human review survive | PASS |
+| 6.6.17 | Standalone failure controls | Missing accounts and out-of-window standalone quotations reject before antithesis; strict JSON accepts omitted side B without accepting prose | PASS |
+| 6.6.18 | Paired-pass downgrade control | A comparison response omitting side B rejects at Gate A and never reaches one-context antithesis | PASS |
 
 ---
 

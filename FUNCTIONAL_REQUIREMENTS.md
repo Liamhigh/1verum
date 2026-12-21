@@ -159,10 +159,12 @@ The report MUST contain these sections in this order:
 - Original bytes MUST be content-addressed, preserved, re-read, and authenticated before model invocation; preservation failure MUST block AI. Vault-less service scans and preview-text reconstruction MUST NOT invoke constitutional AI.
 - PDF coverage MUST match an independently vault-persisted original-hash record and page-text hashes. Complete one-based pages are mandatory. Blank ingestion-time evidence IDs MUST NOT defeat an otherwise exact source/coverage binding.
 - Extraction MUST cover each window and every unordered pair of distinct windows so cross-chunk, cross-page, and cross-document contradictions are visible to AI.
-- Both statements MUST have identified people and uniquely relocated, distinct source occurrences lying wholly inside the model-supplied window(s). Each anchor MUST fit the 1,500-character antithesis budget.
+- A material finding MUST NOT require a contradiction. Single-source findings MUST record statements, communications, contract provisions, chronology, amounts, roles, or other documentary facts with one exact anchor. Paired contradictions MUST retain two identified actors and uniquely relocated, distinct source occurrences. Every supplied speaker, author, or exported account MUST be identified, and every anchor MUST lie wholly inside the model-supplied window(s) and fit the 1,500-character antithesis budget.
+- A paired comparison response that omits side B MUST be rejected; it MUST NOT be downgraded to a standalone finding or routed to one-context antithesis.
+- Email/chat extraction MUST preserve the sender or exported account and available timestamp/message detail. Contract/affidavit extraction MUST preserve the party/deponent and clause/paragraph detail when visible.
 - Exact source matching MUST take priority; normalization is fallback only and ambiguity rejects. Deduplication MUST use source locations, not quote text alone.
 - AI MUST NOT supply structural-tamper proof or promote its own candidates.
-- Antithesis MUST receive both authenticated source contexts. Transport/parse failure MUST NOT count as valid `INSUFFICIENT` or an accepted consensus.
+- Standalone antithesis MUST receive exactly one authenticated source context; paired antithesis MUST receive both. Transport/parse failure MUST NOT count as valid `INSUFFICIENT` or an accepted consensus.
 - Identifiable human review MUST retain verdicts and nonblank reasons. The app MUST provide append-only review/legal attestation bound to the ordered semantic candidate and source hashes, use monotonic revisions for corrective decisions, and MUST NOT synthesize reviewer fields.
 - Released findings MUST have human-verified local legal citation, section, jurisdiction, authoritative HTTPS source, verifier, and strict timestamp.
 - `[D]/[I]/[E]` MUST remain visible. Sealed presence MUST NOT be described as proof that an allegation is true.

@@ -12,7 +12,7 @@ The deterministic Nine-Brain screening engine remains separate. The Fifth Editio
 ## 1. Division of responsibility
 
 - **Humans** collect and seal documents, review candidates, and verify legal references.
-- **AI** reads the Constitution and sealed source text, proposes contradictions, and attacks candidates.
+- **AI** reads the Constitution and sealed source text, proposes standalone material findings and paired contradictions, and attacks candidates.
 - **Deterministic controls** authenticate originals and pages, relocate quotations, account for every candidate, and decide whether release is authorized.
 - **An independent structural inspector** alone may establish structural tamper.
 - **Courts** decide fraud, liability, intent, and verdicts on people.
@@ -34,24 +34,27 @@ Unavailable bytes, altered text, incomplete pages, mismatched coverage provenanc
 
 ## 3. Extraction and Gate A
 
-The model receives the full Constitution before any sealed source. Extraction reads every bounded window on its own and then every unordered pair of distinct windows. The paired pass supplies both authenticated documents/pages, allowing contradictions to cross chunk, page, and document boundaries without a hidden pair cap. It returns strict JSON candidates containing:
+The model receives the full Constitution before any sealed source. Extraction reads every bounded window on its own and then every unordered pair of distinct windows. The paired pass supplies both authenticated documents/pages, allowing contradictions to cross chunk, page, and document boundaries without a hidden pair cap.
 
-- candidate ID and title;
+A finding does not require a contradiction. A single-source finding may record a material statement, communication, contract provision, dated event, amount, role, or other documentary fact. Emails and chats retain the sender or exported account and available timestamp/message detail; contracts and affidavits retain the party/deponent and clause/paragraph detail. A paired contradiction still requires two distinct source occurrences and identified actors.
+
+Strict JSON candidates contain:
+
+- candidate ID, title, and material finding proposition;
 - `[D]`, `[I]`, or `[E]` classification;
-- two identified speakers/authors;
-- two exact source anchors with document ID, page, and quotation;
-- the documentary conflict;
+- one exact source anchor for a standalone finding, or two for a paired contradiction;
+- identified speaker, author, or exported account for every supplied side;
 - optional tampering allegation and unverified legal leads.
 
 Gate A relocates each quote in the declared sealed page. Exact source matching has priority. Offset-mapped normalization is only a fallback when exact matching finds nothing. Zero matches and repeated or ambiguous matches fail. The engine never takes the first ambiguous match.
 
-A resolved anchor preserves original text, start/end offsets, match method, and quote SHA-512. Each anchor must lie wholly inside one of the exact windows supplied to the model; relocation elsewhere in the corpus cannot manufacture visibility. Anchors are capped at 1,500 characters so they cannot bypass the bounded antithesis context. The two sides must resolve to different source occurrences. Deduplication uses canonical document/page/offset locations plus quote hashes, so identical wording on different pages or files remains independently auditable. Prose, malformed JSON, unknown fields, and AI-supplied `structuralProof` are rejected by the adapter.
+A resolved anchor preserves original text, start/end offsets, match method, and quote SHA-512. Each anchor must lie wholly inside one of the exact windows supplied to the model; relocation elsewhere in the corpus cannot manufacture visibility. Anchors are capped at 1,500 characters so they cannot bypass the bounded antithesis context. A paired contradiction's two sides must resolve to different source occurrences. A paired comparison response that omits side B is rejected rather than downgraded to a standalone finding. Deduplication uses canonical document/page/offset locations plus quote hashes, so identical wording on different pages or files remains independently auditable. Prose, malformed JSON, unknown fields, and AI-supplied `structuralProof` are rejected by the adapter.
 
 ## 4. Gate B, antithesis, and human review
 
 An alleged integrity issue remains `INTEGRITY_SIGNAL` unless an independent `StructuralInspector` examines the original bytes and returns identified, timestamped, reasoned, hashed proof. Only then may the status be `TAMPER_ESTABLISHED`.
 
-Each Gate A survivor receives an antithesis pass with bounded authenticated context around both resolved anchors, including document/page provenance for both sides. A transport, native, empty-response, or strict-JSON failure is not a valid model `INSUFFICIENT`: it cannot participate in an accepted consensus and blocks release. A successful response hash and reasons enter the decision trail.
+Each Gate A survivor receives an antithesis pass with bounded authenticated context around every resolved anchor. A standalone finding receives exactly one authenticated context and is attacked for missing context, misattribution, alternative meaning, or extraction error. A paired contradiction receives both contexts and is attacked for reconciliation, exception, missing context, or misreading. A transport, native, empty-response, or strict-JSON failure is not a valid model `INSUFFICIENT`: it cannot participate in an accepted consensus and blocks release. A successful response hash and reasons enter the decision trail.
 
 The report screen exposes a real human review form. An identifiable reviewer must supply a strict ISO timestamp, verdict, nonblank reasons, and verified local legal references. `ConstitutionalReviewStore` retains append-only attestations keyed to the ordered semantic candidate (both actor/anchor sides, classification, title, and contradiction), original-file hashes, and page-text hashes. Changed propositions, actors, side order, evidence, or extraction cannot silently reuse an earlier review. Monotonic revisions select the latest corrective decision even if its wall-clock timestamp is earlier. Applying saved reviews reruns the AI checks without synthesizing reviewer or legal fields.
 
@@ -84,12 +87,11 @@ The engine checks completeness and release eligibility; it does not pretend that
 
 Released findings appear under **“Documented Findings — presence in sealed bundle verified.”** Each entry walks the reader through:
 
-1. the people anchored to the comparison;
-2. statement A, its document, sealed page, seal, and quote hash;
-3. statement B, its document, sealed page, seal, and quote hash;
-4. the incompatibility, with `[D]/[I]/[E]` visible;
-5. reviewed local laws, statutes, or Acts;
-6. thesis, antithesis, reviewer, reasons, and synthesis.
+1. the person, people, or exported accounts anchored to the finding;
+2. every statement, its document, sealed page, seal, and quote hash;
+3. either the standalone material proposition or the paired incompatibility, with `[D]/[I]/[E]` visible;
+4. reviewed local laws, statutes, or Acts;
+5. thesis, antithesis, reviewer, reasons, and synthesis.
 
 Disclosed signals are labelled separately. Rejected, not-found, and unread items retain an ID, title, stage, cited pages/quotes where available, and reason. Extraction gaps and malformed responses are not reduced to a silent count.
 

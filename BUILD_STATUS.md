@@ -7,9 +7,10 @@
 **Repository:** `github.com/Liamhigh/1verum`
 
 **Recent Changes:**
+- **Standalone material findings — IMPLEMENTED** — single-source statements from emails, WhatsApp/chats, contracts, affidavits and other sealed records no longer require a contradiction; speaker/account, exact quote, page, `[D]/[I]/[E]`, one-context antithesis, guided narrative and source-bound human review are preserved; paired-pass responses cannot omit side B to downgrade themselves into standalone findings
 - **Fifth Edition hybrid extraction — IMPLEMENTED** — Constitution-first sealed-window/pair extraction, two-sided antithesis, semantic append-only human review, seven release checks, guided documentary findings, and rejection/gap ledger
 - **Original provenance — IMPLEMENTED** — content-addressed ingestion/migration, hash-before-store, independently persisted PDF page bindings, explicit AI withholding for missing/altered originals, and unique manifests including blank case names
-- **Verification — PASS** — 536 JVM tests completed: 530 passed, 6 skipped, 0 failures, 0 errors; debug APK rebuilt with packaged arm64-v8a `libvoinference.so`
+- **Verification — PASS** — 543 JVM tests completed: 537 passed, 6 skipped, 0 failures, 0 errors; debug APK rebuilt with packaged arm64-v8a `libvoinference.so`
 - **Device validation — PENDING** — representative Android speed, memory, thermal, battery, OCR, and strict-JSON model measurements are not claimed
 - PR #3 (GHRP) — **MERGED** — G3 Hybrid Report Pipeline with deterministic fallback
 - PR #4 (DSS-1.2) — **MERGED** — VO-DSS-1.2 Document Sealing & Verification Standard for Android
@@ -141,9 +142,9 @@
 |---------|---------|-----|-------|-------|-------|
 | SHA-512 Evidence Hashing | ✅ | ✅ | ⚠️ | ✅ | Hash generation works across all evidence types |
 | OpenTimestamps Anchoring | ⚠️ | ⬜ | ❌ | ⚠️ | Hash submission present; confirmation tracking pending |
-| Bitcoin Blockchain Verification | ⚠️ | ⬜ | ❌ | ⚠️ | Pending confirmation handling |
+| Bitcoin Blockchain Verification | ⚠️ | ⬜ | ❌ | ✅ | Pending confirmation handling |
 | Seal Format (per-page footer) | ✅ | ✅ | ⚠️ | ✅ | Standardized footer rendered on every page; VO-DSS-1.2 chain-of-custody metadata added |
-| QR Code Verification Scanner | ❌ | ❌ | ❌ | ✅ | Generation done; scanner not implemented |
+| QR Code Verification Scanner | ❌ | ⬜ | ❌ | ✅ | Generation done; scanner not implemented |
 | Evidence Vault Encryption | ✅ | ✅ | ⚠️ | ✅ | AES-256-GCM with hardware-backed keystore |
 | Seal Invalidation Detection | ⚠️ | ⬜ | ❌ | ✅ | `EvidenceSealer.verify()` recomputes hash; UI workflow pending |
 
@@ -185,8 +186,8 @@
 | Speaker Diarization | ⚠️ | ⬜ | ❌ | ✅ | Diarised transcript segments supported; native speaker ID deferred |
 | Synthetic Audio Detection | ❌ | ❌ | ❌ | ❌ | Voice cloning / deepfake audio — not implemented |
 | Deepfake Video Detection | ❌ | ❌ | ❌ | ❌ | AI-manipulated video identification — not implemented |
-| Device Forensics (ADB) | ❌ | ⬜ | ❌ | ❌ | Android Debug Bridge integration — not implemented |
-| SEON SDK Integration | ❌ | ⬜ | ❌ | ❌ | Device fingerprinting, emulator detection — not implemented |
+| Device Forensics (ADB) | ❌ | ❌ | ❌ | ❌ | Android Debug Bridge integration — not implemented |
+| SEON SDK Integration | ❌ | ❌ | ❌ | ❌ | Device fingerprinting, emulator detection — not implemented |
 
 ## Security & Anti-Weaponization
 
@@ -195,7 +196,7 @@
 | Article X Keyword Detection | ⚠️ | ❌ | ❌ | ✅ | `Safeguards.violatesAntiWarDoctrine()` present; dedicated `GuardianBrain` in progress |
 | Weaponization Hard Stop | ⚠️ | ❌ | ❌ | ✅ | Logic exists; full-screen block UI pending |
 | Silence Ledger | ⚠️ | ❌ | ❌ | ✅ | Append-only coercion log in progress |
-| Coercion Attempt Detection | ⚠️ | ❌ | ❌ | ✅ | Pattern detection in progress |
+| Coercion Attempt Detection | ⚠️ | ⬜ | ❌ | ✅ | Pattern detection in progress |
 | B9 Constitutional Guardian | ⚠️ | ❌ | ❌ | ✅ | Runtime constitutional checks via `Safeguards`; full validator pending |
 | ConstitutionalValidator (CI/runtime) | ❌ | ❌ | ❌ | ❌ | Static analysis for constitutional compliance — not implemented |
 

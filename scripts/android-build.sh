@@ -88,6 +88,7 @@ if [[ "$needs_release_signing" == 1 ]]; then
     exit 2
   fi
   if [[ ! -s "$signing_file" ]]; then
+    rm -f "$signing_file"
     echo "The decoded Android signing keystore is empty." >&2
     exit 2
   fi
@@ -123,6 +124,7 @@ if configured in aliases:
     print(configured)
 elif len(aliases) == 1:
     print("Selecting the keystore's only signing key instead of the mismatched alias.", file=sys.stderr)
+    print(aliases[0])
 else:
     sys.exit("The signing alias does not match a unique private key. Check ANDROID_KEY_ALIAS.")
 PY

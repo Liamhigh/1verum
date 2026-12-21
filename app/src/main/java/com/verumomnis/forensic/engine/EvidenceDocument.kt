@@ -16,5 +16,7 @@ data class EvidenceDocument(
     /** Optional document metadata for B2 tamper detection. */
     val creatorTool: String? = null,
     val documentKind: String? = null,
-    val extractionCoverage: com.verumomnis.forensic.model.PdfExtractionCoverage? = null
+    val extractionCoverage: com.verumomnis.forensic.model.PdfExtractionCoverage? = null,
+    /** Original uploaded bytes retained for sealed-source AI extraction and independent inspection. */
+    val originalBytes: ByteArray? = null
 )

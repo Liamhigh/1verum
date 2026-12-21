@@ -347,13 +347,13 @@ private fun ZoomablePage(bitmap: Bitmap, page: Int) {
 }
 
 /** Bounds pan so the zoomed page can never be dragged fully off-screen. */
-private fun constrainPan(offset: Offset, scale: Float, size: IntSize): Offset {
+private fun constrainPan(offset: Offset, scale: Float, size: IntSize): IntSize {
     val maxX = size.width * (scale - 1f) / 2f
     val maxY = size.height * (scale - 1f) / 2f + size.height * 0.1f
     return Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
 }
 
-/** Bottom bar: "‹ PREVIOUS" | "PAGE N / 13" | "NEXT ›" — 48dp, horizontal. */
+/** Bottom bar: "‹ PREVIOUS" | "PAGE N / TOTAL" | "NEXT ›" — 48dp, horizontal. */
 @Composable
 private fun PageBar(page: Int, pageCount: Int, onPrev: () -> Unit, onNext: () -> Unit) {
     Row(
@@ -402,7 +402,7 @@ private fun PageBar(page: Int, pageCount: Int, onPrev: () -> Unit, onNext: () ->
 private suspend fun renderConstitutionPage(context: Context, pageIndex: Int): Pair<Bitmap?, Int> =
     withContext(Dispatchers.IO) {
         runCatching {
-            val file = File(context.cacheDir, "constitution_reader.pdf")
+            val file = File(context.cacheDir, "constitution_reader_v8.pdf")
             if (!file.exists()) {
                 context.assets.open("constitution.pdf").use { input ->
                     FileOutputStream(file).use { output -> input.copyTo(output) }

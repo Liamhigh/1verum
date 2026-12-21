@@ -2632,11 +2632,11 @@ class VerumViewModel(
     }
 
     fun runScan(now: Instant = Instant.now(), caseName: String = "Matter") {
+        activeCaseName = caseName
         if (documents.isEmpty() && audios.isEmpty() && medias.isEmpty()) {
             _state.update { it.copy(scanLog = "No evidence to scan. Upload documents first.") }
             return
         }
-        activeCaseName = caseName
         _state.update { it.copy(scanning = true, scanLog = "Nine-Brain forensic analysis in progress…") }
         val result = ForensicService.scan(
             documents, audios, medias, now,
@@ -2709,6 +2709,7 @@ class VerumViewModel(
             }
         }
     }
+
     fun applyConstitutionalReviews() {
         if (documents.isEmpty() && audios.isEmpty() && medias.isEmpty()) {
             _state.update {

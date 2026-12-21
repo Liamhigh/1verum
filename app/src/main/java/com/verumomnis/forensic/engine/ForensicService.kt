@@ -3,6 +3,15 @@ package com.verumomnis.forensic.engine
 import com.verumomnis.forensic.crypto.EvidenceSealer
 import com.verumomnis.forensic.crypto.EvidenceSealer.VerificationResult
 import com.verumomnis.forensic.crypto.Sha512
+import com.verumomnis.forensic.engine.ai.ConstitutionSnapshot
+import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult
+import com.verumomnis.forensic.engine.ai.ConstitutionalReviewStore
+import com.verumomnis.forensic.engine.ai.HumanReviewer
+import com.verumomnis.forensic.engine.ai.MissingHumanReviewer
+import com.verumomnis.forensic.engine.ai.NoStructuralInspector
+import com.verumomnis.forensic.engine.ai.StructuralInspector
+import com.verumomnis.forensic.engine.contradiction.G3CandidateRegistry
+import com.verumomnis.forensic.llm.Gemma3RuntimeProvider
 import com.verumomnis.forensic.model.ForensicFindings
 import com.verumomnis.forensic.model.GpsRecord
 import com.verumomnis.forensic.model.MediaKind
@@ -21,7 +30,10 @@ import java.time.Instant
 data class ScanResult(
     val findings: ForensicFindings,
     val seal: SealRecord,
-    val g3Registry: com.verumomnis.forensic.engine.contradiction.G3CandidateRegistry? = null
+    val g3Registry: com.verumomnis.forensic.engine.contradiction.G3CandidateRegistry? = null,
+    val constitutionalAiResult: ConstitutionalExtractionResult? = null,
+    val constitutionalAiStatus: String = "NOT_RUN",
+    val constitutionalAiJsonPath: String? = null
 )
 
 /**
@@ -49,7 +61,8 @@ object ForensicService {
         sha512 = Sha512.hash(bytes),
         gps = gps,
         revenue = revenue,
-        expenses = expenses
+        expenses = expenses,
+        originalBytes = bytes.copyOf()
     )
 
     fun ingestAudio(
@@ -109,7 +122,10 @@ object ForensicService {
         now: Instant,
         vault: EvidenceVault? = null,
         caseName: String = "",
-        selectedVenueCode: String? = null
+        selectedVenueCode: String? = null,
+        constitution: ConstitutionSnapshot? = null,
+        reviewer: HumanReviewer = MissingHumanReviewer(),
+        structuralInspector: StructuralInspector = NoStructuralInspector()
     ): ScanResult {
         val findings = NineBrainEngine.analyze(documents, audio, media, now, selectedVenueCode).copy(
             extractionCoverage = documents.mapNotNull { doc ->
@@ -139,18 +155,66 @@ object ForensicService {
             documentReference = reference,
             nowInstant = now
         )
-        // G3 second pass: Gemma 3 reviews the sealed evidence for contradictions
-        // the deterministic engine missed. No-op when no runtime is installed.
-        val g3Review = G3ReviewPass.review(documents, councilFindings, now)
+        // Preserve and authenticate original bytes under their content hash before AI.
+        // Positional IDs and filenames are legacy locations, never content identities.
+        val preservationFailures = mutableListOf<String>()
         vault?.let { v ->
-            // Persist the raw evidence corpus so evidence/raw and the integrity
-            // manifest hold real artefacts for every scan (previously nothing was
-            // ever written, leaving the vault empty).
             documents.forEach { doc ->
-                runCatching {
-                    v.storeEvidence("${doc.evidenceId}_${doc.fileName}", doc.text.toByteArray(Charsets.UTF_8))
+                try {
+                    preserveOriginal(v, doc)
+                } catch (error: Exception) {
+                    preservationFailures += "${doc.evidenceId}: ${error.message ?: error.javaClass.simpleName}"
                 }
             }
+        }
+        val coverageRecords = vault?.listPdfExtractions().orEmpty()
+        val effectiveReviewer = if (vault != null && reviewer is MissingHumanReviewer) {
+            ConstitutionalReviewStore.VaultHumanReviewer(
+                vault = vault,
+                sourceDocumentSha512 = documents.associate { it.evidenceId to it.sha512 },
+                pageTextSha512 = documents.flatMap { doc ->
+                    val pages = doc.extractionCoverage?.pages?.map { page ->
+                        page.page to page.extractedText.orEmpty()
+                    } ?: listOf(1 to doc.text)
+                    pages.map { (page, text) -> "${doc.evidenceId}:$page" to Sha512.hash(text) }
+                }.toMap()
+            )
+        } else reviewer
+        val g3Review = if (preservationFailures.isNotEmpty()) {
+            G3ReviewPass.ReviewOutcome(
+                registry = G3CandidateRegistry(Gemma3RuntimeProvider.runtime.modelName),
+                status = "ORIGINAL_PRESERVATION_FAILED:${preservationFailures.joinToString("|")}"
+            )
+        } else G3ReviewPass.review(
+            documents = documents,
+            findings = councilFindings,
+            now = now,
+            constitution = constitution,
+            reviewer = effectiveReviewer,
+            structuralInspector = structuralInspector,
+            originalBytes = { doc ->
+                if (vault == null) {
+                    // Constitutional service scans require vault-preserved originals;
+                    // an in-memory array or preview string is not that preservation proof.
+                    null
+                } else {
+                    val name = originalNames(doc).firstOrNull(vault::hasEvidence)
+                    // Missing locations may be tried; read/decryption/integrity failures
+                    // propagate to G3ReviewPass and are disclosed as AI withholding.
+                    if (name == null) null else vault.readEvidence(name)
+                }
+            },
+            coverageBinding = { doc ->
+                coverageRecords.firstOrNull { record ->
+                    record.sha512 == doc.sha512 && record.coverage == doc.extractionCoverage
+                }
+            },
+            // Service scans never promote preview text into original evidence. Only
+            // direct non-vault G3 unit callers may opt into hash-checked reconstruction.
+            allowTextByteFallback = false
+        )
+        var constitutionalAiJsonPath: String? = null
+        vault?.let { v ->
             // Persist the seal record over the evidence corpus for later verification.
             runCatching { v.storeSeal("seal_${seal.shortcode}.json", sealJson.encodeToString(seal)) }
             if (caseName.isNotBlank()) {
@@ -175,9 +239,61 @@ object ForensicService {
                     v.storeFinding("g3_audit_${FindingsJsonEmitter.findingsFileName(caseName, now).removeSuffix(".json")}.json", auditJson)
                 }
             }
+            g3Review.constitutionalResult?.let { aiResult ->
+                val manifestName = FindingsJsonEmitter.findingsFileName(caseName.ifBlank { "uncased" }, now)
+                constitutionalAiJsonPath = v.storeFindingUnique(
+                    "constitutional_ai_$manifestName", sealJson.encodeToString(aiResult)
+                ).absolutePath
+            }
         }
-        return ScanResult(councilFindings, seal, g3Review.registry)
+        return ScanResult(
+            findings = councilFindings,
+            seal = seal,
+            g3Registry = g3Review.registry,
+            constitutionalAiResult = g3Review.constitutionalResult,
+            constitutionalAiStatus = g3Review.status,
+            constitutionalAiJsonPath = constitutionalAiJsonPath
+        )
     }
+
+    private fun preserveOriginal(vault: EvidenceVault, document: EvidenceDocument) {
+        val supplied = document.originalBytes
+        // Never let a mismatched caller-supplied array occupy its claimed hash slot.
+        if (supplied != null) {
+            check(Sha512.hash(supplied) == document.sha512) {
+                "Uploaded original bytes do not match the declared SHA-512; nothing was stored."
+            }
+        }
+        val contentName = contentAddressedOriginalName(document)
+        if (supplied != null && !vault.hasEvidence(contentName)) {
+            vault.storeEvidence(contentName, supplied)
+        } else if (supplied == null && !vault.hasEvidence(contentName)) {
+            val legacyName = originalNames(document).drop(1).firstOrNull(vault::hasEvidence)
+                ?: throw IllegalStateException("Authenticated original bytes are unavailable in the vault.")
+            val legacy = vault.readEvidence(legacyName)
+            check(Sha512.hash(legacy) == document.sha512) {
+                "Legacy original $legacyName does not match the sealed SHA-512."
+            }
+            vault.storeEvidence(contentName, legacy)
+        }
+        val persisted = vault.readEvidence(contentName)
+        check(Sha512.hash(persisted) == document.sha512) {
+            "Persisted original does not match the sealed SHA-512."
+        }
+        if (supplied != null) {
+            check(persisted.contentEquals(supplied)) { "Persisted original differs from the uploaded source." }
+        }
+    }
+
+    private fun contentAddressedOriginalName(document: EvidenceDocument): String =
+        "original_${document.sha512}"
+
+    private fun originalNames(document: EvidenceDocument): List<String> = listOf(
+        contentAddressedOriginalName(document),
+        "${document.evidenceId}_${document.fileName}",
+        document.fileName,
+        "pdf_source_${document.sha512}.pdf"
+    ).distinct()
 
     private fun jsonString(s: String): String = buildString {
         append('"')

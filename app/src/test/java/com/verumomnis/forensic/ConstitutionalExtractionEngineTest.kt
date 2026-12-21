@@ -1,0 +1,455 @@
+package com.verumomnis.forensic
+
+import com.verumomnis.forensic.crypto.Sha512
+import com.verumomnis.forensic.engine.ai.*
+import com.verumomnis.forensic.llm.Gemma3Runtime
+import org.junit.Assert.*
+import org.junit.Test
+import java.math.BigInteger
+import java.time.Instant
+
+class ConstitutionalExtractionEngineTest {
+    private val now = "2026-12-21T00:00:00Z"
+    private val quoteA = "Alice: Payment was made in full."
+    private val quoteB = "Bob: No payment was made."
+    private val source = "$quoteA\n$quoteB"
+    private val constitutionText = "Test Constitution: evidence before narrative."
+    private val constitution = ConstitutionSnapshot("test", constitutionText, Sha512.hash(constitutionText))
+
+    private fun document(text: String = source): SealedDocumentInput {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        return SealedDocumentInput(
+            id = "DOC1", title = "sealed.txt", sealId = "TEST-SEAL",
+            originalSha512 = Sha512.hash(bytes),
+            pages = listOf(SealedPageText(1, text, Sha512.hash(text))),
+            originalBytes = bytes
+        )
+    }
+
+    private fun multiPageDocument(id: String, pages: List<String>): SealedDocumentInput {
+        val bytes = pages.joinToString("\n---PAGE---\n").toByteArray(Charsets.UTF_8)
+        return SealedDocumentInput(
+            id = id, title = "$id.txt", sealId = "SEAL-$id",
+            originalSha512 = Sha512.hash(bytes),
+            pages = pages.mapIndexed { index, text ->
+                SealedPageText(index + 1, text, Sha512.hash(text))
+            },
+            originalBytes = bytes
+        )
+    }
+
+    private fun candidate(
+        id: String = "C1",
+        textA: String = quoteA,
+        textB: String = quoteB,
+        actorA: String = "Alice",
+        actorB: String = "Bob",
+        tampering: AllegedTampering? = null
+    ) = RawCandidate(
+        id = id, title = "Payment contradiction", classification = "D",
+        sideA = RawSide(actorA, Anchor("DOC1", 1, textA)),
+        sideB = RawSide(actorB, Anchor("DOC1", 1, textB)),
+        contradiction = "The two speakers make opposing payment statements.",
+        allegedTampering = tampering
+    )
+
+    private class FakeModel(
+        private val raw: List<RawCandidate>,
+        private val attack: AntithesisResult = AntithesisResult("PASS", listOf("No reconciliation found."), "a".repeat(128)),
+        private val comparisonRaw: List<RawCandidate> = emptyList()
+    ) : ConstitutionalAiModel {
+        override val modelId = "test-model"
+        val requests = mutableListOf<ExtractionRequest>()
+        val attackRequests = mutableListOf<ExtractionRequest>()
+        override fun extract(request: ExtractionRequest): ModelExtractionBatch {
+            requests += request
+            val candidates = if (request.comparisonWindow == null) raw else comparisonRaw
+            return ModelExtractionBatch(candidates, "e".repeat(128))
+        }
+        override fun attack(candidate: Candidate, request: ExtractionRequest): AntithesisResult {
+            attackRequests += request
+            return attack
+        }
+    }
+
+    private val law = VerifiedLegalReference(
+        citation = "Test Act 1 of 2026",
+        section = "section 2",
+        jurisdiction = "ZA",
+        authoritativeUrl = "https://example.gov.za/test-act",
+        verifiedBy = "Reviewer",
+        verifiedAt = now
+    )
+
+    private fun review(
+        verdict: String = "PASS",
+        reasons: List<String> = listOf("Both quotations and the attribution checked against the source."),
+        laws: List<VerifiedLegalReference> = listOf(law)
+    ) = ReviewResult(verdict, reasons, "Reviewer", now, laws)
+
+    private class FakeReviewer(private val result: ReviewResult) : HumanReviewer {
+        override fun review(candidate: Candidate): ReviewResult = result
+    }
+
+    private fun run(
+        raw: List<RawCandidate> = listOf(candidate()),
+        document: SealedDocumentInput = this.document(),
+        attack: AntithesisResult = AntithesisResult("PASS", listOf("No reconciliation found."), "a".repeat(128)),
+        review: ReviewResult = this.review(),
+        inspector: StructuralInspector = NoStructuralInspector()
+    ) = ConstitutionalExtractionEngine.runExtraction(
+        constitution, listOf(document), FakeModel(raw, attack), FakeReviewer(review), inspector
+    )
+
+    @Test
+    fun acceptedFinding_hasGuidedNarrativeSeparateHashesAndSevenChecks() {
+        val result = run()
+        assertTrue(result.release.authorized)
+        assertEquals(ConstitutionalExtractionEngine.STATUS_VERIFIED, result.status)
+        assertEquals(7, result.release.checks.size)
+        assertFalse(result.release.checks.any { it.name == "BREATHALYZER_LANGUAGE" })
+        assertNotEquals(result.release.reportPrefixSha512, result.release.completeReportSha512)
+        assertEquals(2, result.manifest.modelResponseSha512.size)
+        with(result.releasedReport) {
+            assertContains(this, "DOCUMENTED FINDINGS — PRESENCE IN SEALED BUNDLE VERIFIED")
+            assertContains(this, "[D] 1. Payment contradiction")
+            assertContains(this, "Alice and Bob")
+            assertContains(this, "sealed page 1")
+            assertContains(this, "Test Act 1 of 2026, section 2")
+            assertContains(this, "Step 5 — Decision trail")
+        }
+    }
+
+    @Test
+    fun crossPageContradiction_isReadByComparisonPass() {
+        val doc = multiPageDocument("DOC1", listOf(quoteA, quoteB))
+        val raw = candidate().copy(sideB = RawSide("Bob", Anchor("DOC1", 2, quoteB)))
+        val model = FakeModel(emptyList(), comparisonRaw = listOf(raw))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution, listOf(doc), model, FakeReviewer(review())
+        )
+        assertTrue(result.release.authorized)
+        assertEquals(2, result.manifest.findings.single().candidate.sideB.page)
+        assertEquals(3, model.requests.size) // two single-page reads plus their comparison
+        assertEquals(1, model.requests.count { it.comparisonWindow != null })
+    }
+
+    @Test
+    fun crossDocumentContradiction_andAntithesisReceiveBothSealedContexts() {
+        val first = multiPageDocument("DOC1", listOf("left-only-context\n$quoteA"))
+        val second = multiPageDocument("DOC2", listOf("right-only-context\n$quoteB"))
+        val raw = candidate().copy(sideB = RawSide("Bob", Anchor("DOC2", 1, quoteB)))
+        val model = FakeModel(emptyList(), comparisonRaw = listOf(raw))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution, listOf(first, second), model, FakeReviewer(review())
+        )
+        assertTrue(result.release.authorized)
+        assertEquals("DOC2", result.manifest.findings.single().candidate.sideB.documentId)
+        val attack = model.attackRequests.single()
+        assertContains(attack.window.text, "left-only-context")
+        assertContains(attack.comparisonWindow!!.text, "right-only-context")
+        assertEquals("DOC2", attack.comparisonDocument!!.id)
+    }
+
+    @Test
+    fun failedAntithesis_neverBecomesAcceptedOrAuthorized() {
+        val result = run(
+            attack = AntithesisResult(
+                "PASS", listOf("Transport claimed success"), "a".repeat(128), "MODEL_CALL_FAILED"
+            )
+        )
+        assertFalse(result.release.authorized)
+        assertTrue(result.manifest.findings.single().disclosedSignal)
+        assertEquals("DISCLOSED_SIGNAL", result.manifest.findings.single().verification.consensus)
+        assertTrue(result.withholdingReasons.any { it.startsWith("TRIPLE_VERIFICATION_COMPLETE") })
+    }
+
+    @Test
+    fun sameResolvedOccurrenceOnBothSides_isRejected() {
+        val result = run(raw = listOf(candidate(textB = quoteA, actorB = "Alice")))
+        assertTrue(result.manifest.findings.isEmpty())
+        assertContains(result.manifest.rejections.single().reason, "distinct sealed source occurrences")
+    }
+
+    @Test
+    fun identicalWordingAtDifferentPages_isNotDeduplicated() {
+        val doc = multiPageDocument("DOC1", listOf(source, source))
+        val pageTwo = candidate(id = "C2").copy(
+            sideA = RawSide("Alice", Anchor("DOC1", 2, quoteA)),
+            sideB = RawSide("Bob", Anchor("DOC1", 2, quoteB))
+        )
+        val model = FakeModel(listOf(candidate(), pageTwo))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution, listOf(doc), model, FakeReviewer(review())
+        )
+        assertEquals(setOf(1, 2), result.manifest.findings.map { it.candidate.sideA.page }.toSet())
+        assertEquals(2, result.manifest.findings.size)
+        assertEquals(2, result.manifest.rejections.count {
+            it.stage == "GATE_A" && it.reason.contains("outside the sealed window")
+        })
+        assertEquals(0, result.manifest.rejections.count { it.stage == "DEDUPLICATION" })
+    }
+
+    @Test
+    fun candidateUsingTextOutsideBothSuppliedWindows_isRejectedEvenThoughItExistsInCorpus() {
+        val doc = multiPageDocument("DOC1", listOf(quoteA, quoteB))
+        val raw = candidate().copy(sideB = RawSide("Bob", Anchor("DOC1", 2, quoteB)))
+        // The single-page model response may not smuggle in page two through relocation.
+        val model = FakeModel(listOf(raw))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution, listOf(doc), model, FakeReviewer(review())
+        )
+        assertTrue(result.manifest.findings.isEmpty())
+        assertEquals(2, result.manifest.rejections.size)
+        assertTrue(result.manifest.rejections.all {
+            it.stage == "GATE_A" && it.reason.contains("outside the sealed window")
+        })
+    }
+
+    @Test
+    fun overLimitAnchor_isRejectedBeforeAntithesis() {
+        val longQuote = "Alice: " + "x".repeat(1501)
+        val raw = candidate(textA = longQuote)
+        val model = FakeModel(listOf(raw))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution, listOf(document("$longQuote\n$quoteB")), model, FakeReviewer(review())
+        )
+        assertTrue(result.manifest.findings.isEmpty())
+        assertContains(result.manifest.rejections.single().reason, "antithesis budget")
+        assertTrue(model.attackRequests.isEmpty())
+    }
+
+    @Test
+    fun antithesisPromptSources_stayWithinBoundedAuthenticatedContexts() {
+        val longQuote = "Alice: " + "x".repeat(1400)
+        val padding = "surrounding context ".repeat(20)
+        val text = "$padding$longQuote\n$quoteB$padding"
+        val raw = candidate(textA = longQuote)
+        val model = FakeModel(listOf(raw))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution, listOf(document(text)), model, FakeReviewer(review())
+        )
+        assertTrue(result.release.authorized)
+        val attack = model.attackRequests.single()
+        assertTrue(attack.window.text.length <= 1500)
+        assertTrue(attack.comparisonWindow!!.text.length <= 1500)
+        assertContains(attack.window.text, longQuote)
+        assertContains(attack.comparisonWindow!!.text, quoteB)
+    }
+
+    @Test
+    fun exactMatchWinsBeforeNormalizedFallback() {
+        val alteredA = "Alice: Payment was made in full."
+        val repeatedNormalized = "Alice: payment   was made in full."
+        val text = "$alteredA\n$repeatedNormalized\n$quoteB"
+        val result = run(document = document(text))
+        assertEquals(1, result.manifest.findings.size)
+        assertEquals("EXACT", result.manifest.findings.single().candidate.sideA.matchMethod)
+    }
+
+    @Test
+    fun normalizedQuote_recoversPristineSpanAndOffsets() {
+        val curly = "Alice: “Payment was   made in full.”"
+        val normalized = "payment was made in full."
+        val text = "$curly\n$quoteB"
+        val raw = candidate(textA = normalized)
+        val result = run(raw = listOf(raw), document = document(text))
+        val anchor = result.manifest.findings.single().candidate.sideA
+        assertEquals("Payment was   made in full.", anchor.sourceText)
+        assertEquals(text.indexOf("Payment"), anchor.startOffset)
+        assertEquals(text.indexOf("Payment") + "Payment was   made in full.".length, anchor.endOffset)
+        assertEquals(Sha512.hash(anchor.sourceText), anchor.quoteSha512)
+    }
+
+    @Test
+    fun repeatedExactQuote_isRejectedAsAmbiguous() {
+        val text = "$quoteA\n$quoteA\n$quoteB"
+        val result = run(document = document(text))
+        assertTrue(result.manifest.findings.isEmpty())
+        assertEquals("GATE_A", result.manifest.rejections.single().stage)
+        assertEquals(2, result.manifest.rejections.single().citedQuotes.size)
+    }
+
+    @Test
+    fun blankReviewerReasons_withholdsFindingAndDoesNotLanguageFilter() {
+        val result = run(review = review(reasons = listOf(" ")))
+        assertFalse(result.release.authorized)
+        assertTrue(result.releasedReport.isEmpty())
+        assertTrue(result.withholdingReasons.any { it.startsWith("REVIEW_RECORD_AND_DECISION_TRAIL") })
+        assertFalse(result.release.checks.any { it.name == "BREATHALYZER_LANGUAGE" })
+    }
+
+    @Test
+    fun directWordsAreNotVocabularyPoliced() {
+        val result = run(review = review(reasons = listOf("The words fraud and crime in this reason are retained for court review.")))
+        assertTrue(result.release.authorized)
+        assertContains(result.releasedReport, "fraud and crime")
+    }
+
+    @Test
+    fun missingVerifiedLaw_withholdsFinding() {
+        val result = run(review = review(laws = emptyList()))
+        assertFalse(result.release.authorized)
+        assertTrue(result.withholdingReasons.any { it.startsWith("VERIFIED_LEGAL_REFERENCES") })
+    }
+
+    @Test
+    fun anyFailRejectsCandidate() {
+        val result = run(review = review(verdict = "FAIL", reasons = listOf("The surrounding paragraph reconciles the statements.")))
+        assertTrue(result.manifest.findings.isEmpty())
+        assertEquals("INDEPENDENT_REVIEW", result.manifest.rejections.single().stage)
+        assertContains(result.manifest.rejections.single().reason, "reconciles")
+    }
+
+    @Test
+    fun twoPassAndOneInsufficient_isAccepted() {
+        val result = run(
+            attack = AntithesisResult("INSUFFICIENT", listOf("Context outside the window is unavailable."), "a".repeat(128))
+        )
+        assertTrue(result.release.authorized)
+        assertEquals("ACCEPTED", result.manifest.findings.single().verification.consensus)
+    }
+
+    @Test
+    fun twoInsufficientLanes_downgradeToSignalNotVerifiedFinding() {
+        val result = run(
+            attack = AntithesisResult("INSUFFICIENT", listOf("Attack inconclusive."), "a".repeat(128)),
+            review = review(verdict = "INSUFFICIENT")
+        )
+        assertTrue(result.release.authorized)
+        assertTrue(result.manifest.findings.single().disclosedSignal)
+        assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, result.status)
+        assertContains(result.releasedReport, "DISCLOSED SIGNALS")
+    }
+
+    @Test
+    fun missingSpeaker_isRejected() {
+        val result = run(raw = listOf(candidate(actorA = "unknown")))
+        assertTrue(result.manifest.findings.isEmpty())
+        assertContains(result.manifest.rejections.single().reason, "identified speaker")
+    }
+
+    @Test
+    fun alteredOriginalBytes_stopBeforeModelCall() {
+        val doc = document()
+        val altered = doc.copy(originalBytes = byteArrayOf(1, 2, 3))
+        val error = assertThrows(IllegalArgumentException::class.java) { run(document = altered) }
+        assertContains(error.message!!, "original bytes")
+    }
+
+    @Test
+    fun alteredPageHash_stopsExtraction() {
+        val doc = document()
+        val altered = doc.copy(pages = listOf(doc.pages.single().copy(textSha512 = "0".repeat(128))))
+        val error = assertThrows(IllegalArgumentException::class.java) { run(document = altered) }
+        assertContains(error.message!!, "page text hash mismatch")
+    }
+
+    @Test
+    fun aiTamperClaim_isOnlySignalWithoutIndependentInspector() {
+        val raw = candidate(tampering = AllegedTampering("metadata", "Metadata changed"))
+        val result = run(raw = listOf(raw))
+        assertEquals("INTEGRITY_SIGNAL", result.manifest.findings.single().candidate.tamperStatus)
+        assertNull(result.manifest.findings.single().candidate.structuralProof)
+    }
+
+    @Test
+    fun independentStructuralInspector_canEstablishTamper() {
+        val proof = StructuralProof("Inspector", now, "Original-byte structure inspection", listOf("Independent proof"), "b".repeat(128))
+        val inspector = object : StructuralInspector {
+            override fun inspect(document: SealedDocumentInspection, claim: AllegedTampering): StructuralProof = proof
+        }
+        val raw = candidate(tampering = AllegedTampering("metadata", "Metadata changed"))
+        val result = run(raw = listOf(raw), inspector = inspector)
+        assertEquals("TAMPER_ESTABLISHED", result.manifest.findings.single().candidate.tamperStatus)
+        assertEquals(proof, result.manifest.findings.single().candidate.structuralProof)
+    }
+
+    @Test
+    fun financialThreshold_usesExactMinorUnitArithmeticAndBothConditions() {
+        assertFalse(ConstitutionalExtractionEngine.financialDifferenceExceedsThreshold(BigInteger.valueOf(100_000), BigInteger.ZERO))
+        assertTrue(ConstitutionalExtractionEngine.financialDifferenceExceedsThreshold(BigInteger.valueOf(100_001), BigInteger.ZERO))
+        assertFalse(ConstitutionalExtractionEngine.financialDifferenceExceedsThreshold(
+            BigInteger.valueOf(1_000_000_000), BigInteger.valueOf(999_899_999)
+        ))
+        val huge = BigInteger("999999999999999999999999999999")
+        assertTrue(ConstitutionalExtractionEngine.financialDifferenceExceedsThreshold(huge, BigInteger.ZERO))
+    }
+
+    @Test
+    fun strictJsonAdapter_readsConstitutionBeforeSourceAndRejectsProse() {
+        val prompts = mutableListOf<String>()
+        val runtime = object : Gemma3Runtime {
+            override val modelName = "adapter-test"
+            override fun isAvailable() = true
+            override fun generate(prompt: String, maxTokens: Int): String {
+                prompts += prompt
+                return "prose before JSON"
+            }
+        }
+        val adapter = GemmaConstitutionalAiModel(runtime)
+        val doc = document()
+        val request = ExtractionRequest(
+            constitution, ConstitutionalExtractionEngine.EXTRACTION_INSTRUCTION, doc,
+            SourceWindow(doc.id, 1, 0, doc.pages[0].text.length, doc.pages[0].text)
+        )
+        val batch = adapter.extract(request)
+        assertTrue(batch.candidates.isEmpty())
+        assertContains(batch.failure!!, "STRICT_JSON_REJECTION")
+        assertEquals(Sha512.hash("prose before JSON"), batch.rawResponseSha512)
+        assertTrue(prompts.single().indexOf(constitutionText) < prompts.single().indexOf("BEGIN SEALED SOURCE"))
+    }
+
+    @Test
+    fun strictJsonAdapter_rejectsAiSuppliedStructuralProof() {
+        val response = """{"candidates":[{"id":"C1","title":"x","classification":"D","sideA":{"actor":"Alice","anchor":{"documentId":"DOC1","page":1,"quote":"$quoteA"}},"sideB":{"actor":"Bob","anchor":{"documentId":"DOC1","page":1,"quote":"$quoteB"}},"contradiction":"x","allegedTampering":{"anomalyType":"x","description":"x","structuralProof":{"proof":"self"}},"legalProposals":[]}]}"""
+        val runtime = object : Gemma3Runtime {
+            override val modelName = "adapter-test"
+            override fun isAvailable() = true
+            override fun generate(prompt: String, maxTokens: Int) = response
+        }
+        val adapter = GemmaConstitutionalAiModel(runtime)
+        val doc = document()
+        val batch = adapter.extract(ExtractionRequest(
+            constitution, ConstitutionalExtractionEngine.EXTRACTION_INSTRUCTION, doc,
+            SourceWindow(doc.id, 1, 0, doc.pages[0].text.length, doc.pages[0].text)
+        ))
+        assertTrue(batch.candidates.isEmpty())
+        assertContains(batch.failure!!, "STRICT_JSON_REJECTION")
+    }
+
+    @Test
+    fun strictAntithesisAdapter_printsBothAuthenticatedSourceContexts() {
+        val prompts = mutableListOf<String>()
+        val runtime = object : Gemma3Runtime {
+            override val modelName = "adapter-test"
+            override fun isAvailable() = true
+            override fun generate(prompt: String, maxTokens: Int): String {
+                prompts += prompt
+                return """{"verdict":"PASS","reasons":["Both contexts checked"]}"""
+            }
+        }
+        val adapter = GemmaConstitutionalAiModel(runtime)
+        val first = multiPageDocument("DOC1", listOf("left surrounding context\n$quoteA"))
+        val second = multiPageDocument("DOC2", listOf("right surrounding context\n$quoteB"))
+        val candidate = run().manifest.findings.single().candidate
+        adapter.attack(candidate, ExtractionRequest(
+            constitution = constitution,
+            instruction = ConstitutionalExtractionEngine.EXTRACTION_INSTRUCTION,
+            document = first,
+            window = SourceWindow("DOC1", 1, 0, first.pages[0].text.length, first.pages[0].text),
+            comparisonDocument = second,
+            comparisonWindow = SourceWindow("DOC2", 1, 0, second.pages[0].text.length, second.pages[0].text)
+        ))
+        val prompt = prompts.single()
+        assertContains(prompt, "BEGIN SEALED SOURCE A")
+        assertContains(prompt, "BEGIN SEALED SOURCE B")
+        assertContains(prompt, "left surrounding context")
+        assertContains(prompt, "right surrounding context")
+        assertContains(prompt, second.originalSha512)
+    }
+
+    private fun assertContains(actual: String, expected: String) {
+        assertTrue("Expected to find <$expected> in <$actual>", actual.contains(expected))
+    }
+}

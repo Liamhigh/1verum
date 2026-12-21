@@ -2,11 +2,15 @@
 
 **Document Purpose:** A living tracker of every feature's implementation status. The coding assistant works through this systematically until every row is COMPLETE.
 
-**Last Updated:** 2026-07-16  
-**Version:** v5.3.1c-dss12-research  
+**Last Updated:** 2026-12-21
+**Workstream:** Fifth Edition hybrid rebuild (`fifth-edition-hybrid-rebuild`)
 **Repository:** `github.com/Liamhigh/1verum`
 
 **Recent Changes:**
+- **Fifth Edition hybrid extraction — IMPLEMENTED** — Constitution-first sealed-window/pair extraction, two-sided antithesis, semantic append-only human review, seven release checks, guided documentary findings, and rejection/gap ledger
+- **Original provenance — IMPLEMENTED** — content-addressed ingestion/migration, hash-before-store, independently persisted PDF page bindings, explicit AI withholding for missing/altered originals, and unique manifests including blank case names
+- **Verification — PASS** — 536 JVM tests completed: 530 passed, 6 skipped, 0 failures, 0 errors; debug APK rebuilt with packaged arm64-v8a `libvoinference.so`
+- **Device validation — PENDING** — representative Android speed, memory, thermal, battery, OCR, and strict-JSON model measurements are not claimed
 - PR #3 (GHRP) — **MERGED** — G3 Hybrid Report Pipeline with deterministic fallback
 - PR #4 (DSS-1.2) — **MERGED** — VO-DSS-1.2 Document Sealing & Verification Standard for Android
 - **Deep Research Engine (DRE) — BUILT** — OJRS + Web Search integration
@@ -51,7 +55,7 @@
 | **B8 — Audio/Media Brain** | ⚠️ | ⚠️ | ❌ | ✅ | Metadata/tamper/transcript analysis; native Whisper/FFmpeg deferred |
 | **B9 — Guardian/Red Team** | ⚠️ | ❌ | ❌ | ✅ | `Safeguards` weaponization check; full `GuardianBrain` + Silence Ledger in progress |
 | Nine-Brain Orchestrator (voting/quorum) | ✅ | ✅ | ⚠️ | ✅ | `BrainCouncil` enforces B1 + ≥2 brain quorum; B9 never votes |
-| Triple Verification (Thesis/Antithesis/Synthesis) | ⚠️ | ⬜ | ❌ | ✅ | Model fields present; narrative generation wired to report |
+| Triple Verification (Thesis/Antithesis/Synthesis) | ✅ | ✅ | ✅ | ✅ | Two-sided antithesis, identifiable human review, deterministic synthesis, and seven release checks |
 | ForensicService.scan() — Main entry point | ✅ | ✅ | ⚠️ | ✅ | End-to-end ingest → analyze → seal pipeline |
 | **G3 Hybrid Report Pipeline (GHRP)** | ✅ | ✅ | ✅ | ✅ | **MERGED (PR #3)** — Deterministic fallback; FindingsJsonEmitter; G3 candidate registry |
 | **VO-DSS-1.2 Seal/Verify (Android)** | ✅ | ✅ | ✅ | ✅ | **MERGED (PR #4)** — PDFBox-based; AES-256 encryption; chain-of-custody; interoperable with web |
@@ -61,15 +65,13 @@
 
 | Feature | Backend | UI | Tests | Build | Notes |
 |---------|---------|-----|-------|-------|-------|
-| llama.cpp JNI Bridge | ❌ | ⬜ | ❌ | ❌ | Native C++ integration for model loading — blocked by NDK |
-| Gemma 3 4B — Report Writer | ✅ | ✅ | ⚠️ | ✅ | `FindingsJsonEmitter` + G3 candidate tier wired; DRE research prompt integrated; native model deferred |
-| PHI-3 Mini 3.8B — Chat (Entry/Mid) | ❌ | ⬜ | ❌ | ❌ | Native model deferred |
-| Command R 4B — Chat (Mid) | ❌ | ⬜ | ❌ | ❌ | Native model deferred |
-| Gemma 4 12B — Chat (Flagship) | ❌ | ⬜ | ❌ | ❌ | Native model deferred |
-| Device Tier Detection (<4GB / 4-8GB / 8GB+) | ⚠️ | ⬜ | ❌ | ✅ | `DeviceTier` present; model selection not yet wired |
-| Model Integrity Verification (SHA-256 + sig) | ❌ | ⬜ | ❌ | ❌ | Pending native model download system |
-| Dynamic Model Unloading (background) | ❌ | ⬜ | ❌ | ❌ | Pending native LLM integration |
-| Chat Interface (PHR3/G4) | ✅ | ✅ | ❌ | ✅ | Jetpack Compose chat UI exists; now includes research keywords |
+| llama.cpp b11960 JNI Bridge | ✅ | ⬜ | ✅ | ✅ | Pinned commit/archive; 16K context, 512-token prompt chunks, per-completion KV reset; debug APK contains arm64-v8a `libvoinference.so` |
+| LFM3 1.7B QAD Q4_0 — Shared Model | ✅ | ✅ | ✅ | ✅ | One loaded instance for Fifth Edition extraction, antithesis, narration, and chat; license acceptance required |
+| MiniCPM5 2B Q4_K_M — Apache-2.0 Alternative | ✅ | ✅ | ✅ | ✅ | Same shared runtime; publisher size and SHA-256 pinned |
+| Device Tier Detection (<4GB / 4GB+) | ✅ | ✅ | ✅ | ✅ | Deterministic-only below 4GB; no flagship model swap |
+| Model Integrity Verification (SHA-256 + exact size) | ✅ | ⬜ | ✅ | ✅ | Publisher artifacts verified; missing/mismatched model is an explicit unavailable state |
+| Dynamic Model Unloading (background) | ❌ | ⬜ | ❌ | ❌ | Not claimed; lifecycle remains with `VerumViewModel` |
+| Chat Interface (shared LFM3/MiniCPM5) | ✅ | ✅ | ✅ | ✅ | Sealed-result chat uses the same loaded model as extraction and narration |
 | System Prompt Enforcement (10-word max) | ❌ | ⬜ | ❌ | ✅ | Constitutional prompt length validation pending |
 
 ## Report Generation
@@ -183,8 +185,8 @@
 | Speaker Diarization | ⚠️ | ⬜ | ❌ | ✅ | Diarised transcript segments supported; native speaker ID deferred |
 | Synthetic Audio Detection | ❌ | ❌ | ❌ | ❌ | Voice cloning / deepfake audio — not implemented |
 | Deepfake Video Detection | ❌ | ❌ | ❌ | ❌ | AI-manipulated video identification — not implemented |
-| Device Forensics (ADB) | ❌ | ⬜ | ❌ | ❌ | Android Debug Bridge integration — not implemented |
-| SEON SDK Integration | ❌ | ⬜ | ❌ | ❌ | Device fingerprinting, emulator detection — not implemented |
+| Device Forensics (ADB) | ❌ | ❌ | ❌ | ❌ | Android Debug Bridge integration — not implemented |
+| SEON SDK Integration | ❌ | ❌ | ❌ | ❌ | Device fingerprinting, emulator detection — not implemented |
 
 ## Security & Anti-Weaponization
 

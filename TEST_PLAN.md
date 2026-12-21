@@ -221,21 +221,41 @@
 | 6.5.4 | Color contrast | Check all text | Minimum 4.5:1 ratio | PENDING |
 | 6.5.5 | Font scaling | Set font to largest | All text readable, no clipping | PENDING |
 
+### T6.6 — Fifth Edition constitutional regression (JVM)
+
+| # | Test | Expected | Status |
+|---|------|----------|--------|
+| 6.6.1 | Two-page and two-document extraction | Pair pass sees both sides; anchored finding survives | PASS |
+| 6.6.2 | Two-sided antithesis | Both authenticated contexts and source hashes reach the adapter | PASS |
+| 6.6.3 | Failed antithesis | No accepted consensus; release check fails | PASS |
+| 6.6.4 | Same occurrence / repeated wording | Same A/B occurrence rejects; different locations do not deduplicate | PASS |
+| 6.6.5 | PDF provenance | Missing, mismatched, or altered persisted page binding never reaches AI | PASS |
+| 6.6.6 | Original preservation | Reused ID/filename retains both content-addressed originals; encryption failure blocks AI | PASS |
+| 6.6.7 | Same-second and uncased manifests | Unique AI manifest paths, including blank case names, and all prior records retained | PASS |
+| 6.6.8 | Human review persistence | Exact source binding loads; changed extraction does not; later review appends | PASS |
+| 6.6.9 | Semantic review identity and corrective order | Changed proposition/actors/classification/side order inherits no PASS; later FAIL wins by revision despite earlier timestamp | PASS |
+| 6.6.10 | Model-visible anchor scope | Text elsewhere in the corpus cannot enter through relocation; over-limit anchors reject before antithesis | PASS |
+| 6.6.11 | Ingestion/scan PDF identity | Blank ingestion ID with exact original hash, coverage, and page hashes reaches AI | PASS |
+| 6.6.12 | Original migration and poisoning controls | Plain-filename legacy original migrates; declared-hash mismatch stores nothing | PASS |
+| 6.6.13 | No preview-text bypass | Missing, altered, or vault-less originals produce zero model calls | PASS |
+| 6.6.14 | Empty original handling | Empty plain-text original returns a disclosed unavailable status without throwing or invoking AI | PASS |
+| 6.6.15 | Constitution and corpus validation | Constitution hash mismatch and duplicate sealed IDs return explicit statuses with zero model calls | PASS |
+
 ---
 
 ## T7 — Instrumented Tests (On-Device)
 
 | # | Test | Device | Expected | Status |
 |---|------|--------|----------|--------|
-| 7.1 | Model loading — flagship | 8GB+ RAM | Gemma 4 + Gemma 3 load <6s | PENDING |
-| 7.2 | Model loading — mid | 4-8GB RAM | PHR3 + G3 load <8s | PENDING |
-| 7.3 | Model loading — entry | <4GB RAM | PHR3(Q3) + G3(Q3) load <12s | PENDING |
+| 7.1 | Model loading — flagship | 8GB+ RAM | One LFM3 instance; record load time and memory | PENDING |
+| 7.2 | Model loading — mid | 4-8GB RAM | One LFM3 instance; record load time and memory | PENDING |
+| 7.3 | Deterministic-only — entry | <4GB RAM | No model offered or loaded; status explicit | PENDING |
 | 7.4 | Hardware keystore | Device with StrongBox | Key stored in StrongBox | PENDING |
 | 7.5 | Software keystore fallback | Device without StrongBox | Key stored in TEE | PENDING |
 | 7.6 | Encryption performance | Encrypt 100MB file | Completes <10s | PENDING |
-| 7.7 | LLM inference — report | Gemma 3, 528-page evidence | Report generated <60s | PENDING |
-| 7.8 | LLM inference — chat | PHR3, simple question | Response <5s | PENDING |
-| 7.9 | LLM inference — chat flagship | G4, complex question | Response <10s | PENDING |
+| 7.7 | LLM inference — extraction | LFM3, long Constitution + sealed window | 512-token chunks decode; record time, memory, thermals | PENDING |
+| 7.8 | LLM inference — chat | LFM3, simple sealed-result question | Anchored response; record latency and sustained tok/s | PENDING |
+| 7.9 | Permissive alternative | MiniCPM5, same fixture | Same shared-instance behavior; record comparable measurements | PENDING |
 | 7.10 | Background scan | Start scan → background | Scan continues, notification shows | PENDING |
 | 7.11 | Scan after app restart | Start scan → kill app → reopen | Scan resumes from checkpoint | PENDING |
 | 7.12 | Camera capture | Capture photo in-app | Photo hashed, stored in vault | PENDING |

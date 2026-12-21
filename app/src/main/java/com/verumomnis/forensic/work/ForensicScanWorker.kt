@@ -93,7 +93,10 @@ class ForensicScanWorker(context: Context, params: WorkerParameters) : Coroutine
         val scanResult = ForensicService.scan(
             documents,
             now = now,
-            selectedVenueCode = inputData.getString(INPUT_JURISDICTION)
+            vault = vault,
+            caseName = caseName,
+            selectedVenueCode = inputData.getString(INPUT_JURISDICTION),
+            constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext)
         )
 
         setProgress(progress("Report", "Generating sealed forensic report", 75))
@@ -102,7 +105,9 @@ class ForensicScanWorker(context: Context, params: WorkerParameters) : Coroutine
         val report = ReportGenerator.generate(
             scanResult.findings, caseName, now,
             findingsJsonPath = findingsJsonPath,
-            narrativeWriter = com.verumomnis.forensic.engine.Gemma3ReportWriter
+            narrativeWriter = com.verumomnis.forensic.engine.Gemma3ReportWriter,
+            constitutionalAi = scanResult.constitutionalAiResult,
+            constitutionalAiStatus = scanResult.constitutionalAiStatus
         )
 
         setProgress(progress("Vault", "Sealing findings and report", 95))

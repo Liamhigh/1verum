@@ -31,7 +31,9 @@ object ReportGenerator {
         narrativeWriter: ReportWriter = DeterministicReportWriter,
         judicialFindings: List<Contradiction> = emptyList(),
         /** Source-file and seal provenance lines; rendered into the sealed body. */
-        sourceProvenance: List<String> = emptyList()
+        sourceProvenance: List<String> = emptyList(),
+        constitutionalAi: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null,
+        constitutionalAiStatus: String = "NOT_RUN"
     ): ForensicReport {
         val retryIds = findings.extractionCoverage.mapNotNull { it.coverage.retryAttempt?.id }
         val reference = "VO-${caseName.uppercase().take(6).replace(" ", "")}-${now.toString().take(10).replace("-", "")}-FOR" +
@@ -49,7 +51,8 @@ object ReportGenerator {
         val aiNarrativeUsed = narrativeWriter !is DeterministicReportWriter
         val body = renderBody(
             reference, title, classification, findings, acceptedContradictions, offenceMatrix, now,
-            deviceId, publicKeyFingerprint, aiNarrativeUsed, sourceProvenance
+            deviceId, publicKeyFingerprint, aiNarrativeUsed, sourceProvenance,
+            constitutionalAi, constitutionalAiStatus
         )
         val gemmaNarrative = narrativeWriter.writeNarrative(findings, caseName, findingsJsonPath)
         val judicialCrossReferenceSection = renderJudicialCrossReferenceSection(judicialFindings)
@@ -83,7 +86,9 @@ object ReportGenerator {
             judicialFindings = judicialFindings,
             judicialCrossReferenceSection = judicialCrossReferenceSection,
             sourceProvenance = sourceProvenance,
-            contractEvidence = findings.contractEvidence
+            contractEvidence = findings.contractEvidence,
+            constitutionalAi = constitutionalAi,
+            constitutionalAiStatus = constitutionalAiStatus
         )
     }
 
@@ -165,7 +170,9 @@ object ReportGenerator {
         publicKeyFingerprint: String,
         /** True only when a real on-device model produced the narrative appendix. */
         aiNarrativeUsed: Boolean,
-        sourceProvenance: List<String> = emptyList()
+        sourceProvenance: List<String> = emptyList(),
+        constitutionalAi: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null,
+        constitutionalAiStatus: String = "NOT_RUN"
     ): String = buildString {
         appendLine("VERUM OMNIS — ${Constitution.TAGLINE}")
         appendLine(title)
@@ -410,8 +417,23 @@ object ReportGenerator {
                 appendLine()
             }
         }
-        appendLine("12. DECLARATION")
-        appendLine("   These are automated screening results, not proven facts, legal findings, or legal advice. Human review of the cited source material is required. The council records corroboration among engine components; it is not independent verification by a court or investigator.")
+        appendLine("12. FIFTH EDITION CONSTITUTIONAL AI EXTRACTION")
+        appendLine("   Status: $constitutionalAiStatus")
+        if (constitutionalAi?.releasedReport?.isNotBlank() == true) {
+            appendLine(constitutionalAi.releasedReport)
+        } else {
+            appendLine("   No AI finding is released in this report.")
+            val reasons = constitutionalAi?.withholdingReasons.orEmpty()
+            if (reasons.isEmpty()) appendLine("   Reason: $constitutionalAiStatus")
+            else reasons.forEach { appendLine("   Withholding reason: $it") }
+            constitutionalAi?.manifest?.let { manifest ->
+                appendLine("   Accounting: ${manifest.rawCandidateCount} raw candidates; ${manifest.findings.size} review outcomes; ${manifest.rejections.size} ledger entries.")
+                manifest.coverageWarnings.forEach { appendLine("   Coverage warning: $it") }
+            }
+        }
+        appendLine()
+        appendLine("13. DECLARATION")
+        appendLine("   The deterministic sections above are automated screening results, not proven facts, legal findings, or legal advice. Their council records corroboration among engine components, not independent verification by a court or investigator. Any Fifth Edition AI finding released above carries its own identifiable human-review and legal-reference decision trail. Verdicts on people remain with the courts.")
         // States what actually ran, never what was hoped for. This previously read
         // "Triple-verified (Gemma 3 · communicator · Nine-Brain)" on every report,
         // including reports produced with no model loaded at all — the AI verdicts
@@ -429,7 +451,7 @@ object ReportGenerator {
         appendLine("   Ordinal confidence only. Same evidence yields the same result (determinism).")
         if (deviceId.isNotBlank() || publicKeyFingerprint.isNotBlank()) {
             appendLine()
-            appendLine("13. OPERATOR / DEVICE IDENTITY")
+            appendLine("14. OPERATOR / DEVICE IDENTITY")
             if (deviceId.isNotBlank()) appendLine("   Device ID: ${deviceId.take(16)}…")
             if (publicKeyFingerprint.isNotBlank()) appendLine("   Public key fingerprint: ${publicKeyFingerprint.take(24)}…")
             appendLine("   Cryptographic identity proof is bound to the seal record covering this report.")

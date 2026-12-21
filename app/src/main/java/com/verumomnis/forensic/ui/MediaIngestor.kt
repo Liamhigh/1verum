@@ -71,7 +71,7 @@ class MediaIngestor(
             return IngestResult.Error.MalwareDetected()
         }
 
-        val kind = if (mime.startsWith("video") ) MediaKind.VIDEO else MediaKind.IMAGE
+        val kind = if (mime.startsWith("video")) MediaKind.VIDEO else MediaKind.IMAGE
 
         // Preserve the ORIGINAL unaltered in the vault (chain of custody), including
         // a content identity that survives reused filenames and positional IDs.

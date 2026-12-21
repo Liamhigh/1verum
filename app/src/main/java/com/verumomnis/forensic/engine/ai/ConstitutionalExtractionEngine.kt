@@ -11,8 +11,10 @@ import java.time.format.DateTimeParseException
  */
 object ConstitutionalExtractionEngine {
     const val EXTRACTION_INSTRUCTION =
-        "Extract contradictions. Anchor every claim to its speaker and exact sealed page. " +
-            "State what the documents say; leave verdicts on people to courts."
+        "Extract every material source-anchored finding, including single statements, communications, " +
+            "contract provisions, chronology and contradictions. A finding does not require a conflict. " +
+            "Anchor every claim to its speaker or account and exact sealed page. State what the documents say; " +
+            "leave verdicts on people to courts."
     const val STATUS_PENDING = "ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING"
     const val STATUS_VERIFIED = "CONSTITUTIONALLY VERIFIED"
     private const val MAX_WINDOW_CHARS = 3000
@@ -122,7 +124,7 @@ object ConstitutionalExtractionEngine {
                 }
                 var candidate = gate.candidate!!
                 candidate = gateB(candidate, docs, structuralInspector)
-                val pairIdentity = listOf(anchorLocation(candidate.sideA), anchorLocation(candidate.sideB))
+                val pairIdentity = anchorsOf(candidate).map(::anchorLocation)
                     .sorted().joinToString("|")
                 if (!seenPairs.add(pairIdentity)) {
                     rejections += raw.rejection("DEDUPLICATION", "Duplicate canonical anchor pair.")
@@ -135,16 +137,19 @@ object ConstitutionalExtractionEngine {
         val findings = mutableListOf<Finding>()
         survivors.forEach { candidate ->
             val docA = docs.getValue(candidate.sideA.documentId)
-            val docB = docs.getValue(candidate.sideB.documentId)
             val pageA = docA.pages.first { it.page == candidate.sideA.page }
-            val pageB = docB.pages.first { it.page == candidate.sideB.page }
+            val sideB = candidate.sideB
+            val docB = sideB?.let { docs.getValue(it.documentId) }
+            val pageB = sideB?.let { anchor -> docB!!.pages.first { it.page == anchor.page } }
             val request = ExtractionRequest(
                 constitution = constitution,
                 instruction = EXTRACTION_INSTRUCTION,
                 document = docA,
                 window = contextWindow(docA, pageA, candidate.sideA),
                 comparisonDocument = docB,
-                comparisonWindow = contextWindow(docB, pageB, candidate.sideB)
+                comparisonWindow = if (sideB != null && docB != null && pageB != null) {
+                    contextWindow(docB, pageB, sideB)
+                } else null
             )
             val antithesis = runCatching { model.attack(candidate, request) }.getOrElse {
                 AntithesisResult(
@@ -170,8 +175,8 @@ object ConstitutionalExtractionEngine {
                     stage = failedStage,
                     reason = (safeAntithesis.reasons + review?.reasons.orEmpty())
                         .joinToString(" ").ifBlank { "A verification lane rejected the candidate." },
-                    citedPages = listOf(candidate.sideA.page, candidate.sideB.page),
-                    citedQuotes = listOf(candidate.sideA.sourceText, candidate.sideB.sourceText)
+                    citedPages = anchorsOf(candidate).map { it.page },
+                    citedQuotes = anchorsOf(candidate).map { it.sourceText }
                 )
             } else {
                 findings += Finding(
@@ -269,29 +274,41 @@ object ConstitutionalExtractionEngine {
         request: ExtractionRequest
     ): GateAResult {
         if (raw.id.isBlank() || raw.title.isBlank() || raw.contradiction.isBlank()) {
-            return GateAResult(null, raw.rejection("GATE_A", "Missing candidate id, title, or contradiction."))
+            return GateAResult(null, raw.rejection("GATE_A", "Missing candidate id, title, or finding proposition."))
         }
         if (raw.classification !in setOf("D", "I", "E")) {
             return GateAResult(null, raw.rejection("GATE_A", "Classification must be D, I, or E."))
         }
-        if (!identified(raw.sideA.actor) || !identified(raw.sideB.actor)) {
-            return GateAResult(null, raw.rejection("GATE_A", "Both statements require an identified speaker or author."))
+        if (request.comparisonWindow != null && raw.sideB == null) {
+            return GateAResult(null, raw.rejection(
+                "GATE_A", "A paired comparison requires two supplied statements; a standalone finding is not permitted."
+            ))
+        }
+        if (!identified(raw.sideA.actor) || (raw.sideB != null && !identified(raw.sideB.actor))) {
+            return GateAResult(null, raw.rejection(
+                "GATE_A", "Every supplied statement requires an identified speaker, author, or account."
+            ))
         }
         val a = relocate(raw.sideA.anchor, docs) ?: return GateAResult(
             null, raw.rejection("GATE_A", "First quotation was missing, ambiguous, or outside the sealed page.")
         )
-        val b = relocate(raw.sideB.anchor, docs) ?: return GateAResult(
+        val rawB = raw.sideB
+        val b = if (rawB == null) null else relocate(rawB.anchor, docs) ?: return GateAResult(
             null, raw.rejection("GATE_A", "Second quotation was missing, ambiguous, or outside the sealed page.")
         )
-        if (!insideSuppliedWindow(a, request) || !insideSuppliedWindow(b, request)) return GateAResult(
-            null, raw.rejection("GATE_A", "A quotation falls outside the sealed window(s) supplied to the model.")
-        )
-        if (a.sourceText.length > MAX_ANCHOR_CHARS || b.sourceText.length > MAX_ANCHOR_CHARS) {
+        if (!insideSuppliedWindow(a, request) || (b != null && !insideSuppliedWindow(b, request))) {
+            return GateAResult(
+                null, raw.rejection("GATE_A", "A quotation falls outside the sealed window(s) supplied to the model.")
+            )
+        }
+        if (a.sourceText.length > MAX_ANCHOR_CHARS ||
+            (b != null && b.sourceText.length > MAX_ANCHOR_CHARS)
+        ) {
             return GateAResult(
                 null, raw.rejection("GATE_A", "A quotation exceeds the $MAX_ANCHOR_CHARS-character antithesis budget.")
             )
         }
-        if (anchorLocation(a) == anchorLocation(b)) return GateAResult(
+        if (b != null && anchorLocation(a) == anchorLocation(b)) return GateAResult(
             null, raw.rejection("GATE_A", "A contradiction requires two distinct sealed source occurrences.")
         )
         return GateAResult(Candidate(
@@ -299,7 +316,7 @@ object ConstitutionalExtractionEngine {
             title = raw.title,
             classification = raw.classification,
             actorA = raw.sideA.actor.trim(),
-            actorB = raw.sideB.actor.trim(),
+            actorB = rawB?.actor?.trim(),
             sideA = a,
             sideB = b,
             contradiction = raw.contradiction,
@@ -528,18 +545,27 @@ object ConstitutionalExtractionEngine {
     ): String = buildString {
         val c = finding.candidate
         val docA = docs.getValue(c.sideA.documentId)
-        val docB = docs.getValue(c.sideB.documentId)
+        val sideB = c.sideB
         appendLine("[${c.classification}] $number. ${c.title}")
-        appendLine("People anchored to this comparison: ${c.actorA} and ${c.actorB}.")
+        if (sideB == null) {
+            appendLine("Person or account anchored to this standalone finding: ${c.actorA}.")
+        } else {
+            appendLine("People or accounts anchored to this comparison: ${c.actorA} and ${c.actorB}.")
+        }
         appendLine("Step 1 — Read ${c.actorA}'s statement in ${docA.title}, sealed page ${c.sideA.page}, seal ${docA.sealId}:")
         appendLine("\"${c.sideA.sourceText}\"")
         appendLine("Quote SHA-512: ${c.sideA.quoteSha512}")
-        appendLine("Step 2 — Read ${c.actorB}'s statement in ${docB.title}, sealed page ${c.sideB.page}, seal ${docB.sealId}:")
-        appendLine("\"${c.sideB.sourceText}\"")
-        appendLine("Quote SHA-512: ${c.sideB.quoteSha512}")
-        appendLine("Step 3 — Compare the propositions: ${c.contradiction}")
+        if (sideB != null) {
+            val docB = docs.getValue(sideB.documentId)
+            appendLine("Step 2 — Read ${c.actorB}'s statement in ${docB.title}, sealed page ${sideB.page}, seal ${docB.sealId}:")
+            appendLine("\"${sideB.sourceText}\"")
+            appendLine("Quote SHA-512: ${sideB.quoteSha512}")
+            appendLine("Step 3 — Compare the propositions: ${c.contradiction}")
+        } else {
+            appendLine("Step 2 — Record the material finding without requiring a contradiction: ${c.contradiction}")
+        }
         if (c.tamperStatus != "NOT_CLAIMED") appendLine("Structural status: ${c.tamperStatus}")
-        appendLine("Step 4 — Apply the reviewed local legal reference(s):")
+        appendLine("Step ${if (sideB == null) 3 else 4} — Apply the reviewed local legal reference(s):")
         finding.review?.legalReferences.orEmpty().forEach { law ->
             appendLine("- ${law.citation}, ${law.section} — ${law.jurisdiction}")
             appendLine("  Authoritative source: ${law.authoritativeUrl}")
@@ -548,8 +574,8 @@ object ConstitutionalExtractionEngine {
         if (finding.review?.legalReferences.isNullOrEmpty()) {
             appendLine("- No complete verified legal reference was supplied; release must fail.")
         }
-        appendLine("Step 5 — Decision trail:")
-        appendLine("Thesis: ${finding.verification.thesis} (both anchors relocated in sealed text).")
+        appendLine("Step ${if (sideB == null) 4 else 5} — Decision trail:")
+        appendLine("Thesis: ${finding.verification.thesis} (every supplied anchor relocated in sealed text).")
         appendLine("Antithesis: ${finding.verification.antithesis} — ${finding.antithesis.reasons.joinToString(" ")}")
         appendLine("Independent review: ${finding.review?.verdict ?: "INVALID_OR_MISSING"} — ${finding.review?.reasons?.joinToString(" ").orEmpty()}")
         appendLine("Reviewer: ${finding.review?.reviewer.orEmpty()} | Reviewed at: ${finding.review?.reviewedAt.orEmpty()}")
@@ -564,15 +590,12 @@ object ConstitutionalExtractionEngine {
     ): List<ReleaseCheck> {
         val docs = documents.associateBy { it.id }
         val anchorResults = manifest.findings.flatMap { finding ->
-            val c = finding.candidate
-            listOf(
-                c.sideA to relocate(Anchor(c.sideA.documentId, c.sideA.page, c.sideA.sourceText), docs),
-                c.sideB to relocate(Anchor(c.sideB.documentId, c.sideB.page, c.sideB.sourceText), docs)
-            )
+            anchorsOf(finding.candidate).map { anchor ->
+                anchor to relocate(Anchor(anchor.documentId, anchor.page, anchor.sourceText), docs)
+            }
         }
         val sealedMembership = manifest.findings.all { finding ->
-            val c = finding.candidate
-            setOf(c.sideA.documentId, c.sideB.documentId).all { docId ->
+            anchorsOf(finding.candidate).map { it.documentId }.toSet().all { docId ->
                 docs[docId]?.originalSha512 == manifest.sourceDocumentSha512[docId]
             }
         } && anchorResults.all { (expected, relocated) ->
@@ -581,7 +604,7 @@ object ConstitutionalExtractionEngine {
         val noOutsideDocuments = manifest.sourceDocumentSha512.all { (id, hash) ->
             docs[id]?.originalSha512 == hash && Sha512.hash(docs.getValue(id).originalBytes) == hash
         } && manifest.findings.all { finding ->
-            listOf(finding.candidate.sideA, finding.candidate.sideB).all { anchor ->
+            anchorsOf(finding.candidate).all { anchor ->
                 manifest.pageTextSha512["${anchor.documentId}:${anchor.page}"] ==
                     docs[anchor.documentId]?.pages?.firstOrNull { it.page == anchor.page }?.textSha512
             }
@@ -635,6 +658,9 @@ object ConstitutionalExtractionEngine {
         )
     }
 
+    private fun anchorsOf(candidate: Candidate): List<ResolvedAnchor> =
+        listOfNotNull(candidate.sideA, candidate.sideB)
+
     private fun corpusHash(documents: List<SealedDocumentInput>): String =
         Sha512.hash(documents.map { it.id }.sorted().joinToString("|") { id ->
             "$id:${documents.first { it.id == id }.originalSha512}"
@@ -654,8 +680,8 @@ object ConstitutionalExtractionEngine {
         title = title.ifBlank { "Untitled candidate" },
         stage = stage,
         reason = reason,
-        citedPages = listOf(sideA.anchor.page, sideB.anchor.page),
-        citedQuotes = listOf(sideA.anchor.quote, sideB.anchor.quote)
+        citedPages = listOfNotNull(sideA.anchor.page, sideB?.anchor?.page),
+        citedQuotes = listOfNotNull(sideA.anchor.quote, sideB?.anchor?.quote)
     )
 
     /** Exact minor-unit arithmetic: >1,000 major units AND >1% of the average. */

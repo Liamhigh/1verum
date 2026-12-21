@@ -45,8 +45,8 @@ fun ConstitutionalReviewCard(state: UiState, viewModel: VerumViewModel) {
 
     VoCard(title = "FIFTH EDITION HUMAN REVIEW", icon = Icons.Filled.Description) {
         Text(
-            "The AI report stays withheld until every surviving candidate has an identifiable human " +
-                "review and a complete verified legal reference. Read both sealed contexts before attesting.",
+            "The AI report stays withheld until every surviving finding has an identifiable human " +
+                "review and a complete verified legal reference. Read every supplied sealed context before attesting.",
             color = VoTextMuted,
             fontSize = 11.sp,
             lineHeight = 17.sp
@@ -102,8 +102,10 @@ private fun HumanReviewForm(
             fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text("A — ${candidate.actorA}, ${candidate.sideA.documentId} page ${candidate.sideA.page}:\n\"${candidate.sideA.sourceText}\"",
             color = VoTextPrimary, fontSize = 11.sp, lineHeight = 17.sp)
-        Text("B — ${candidate.actorB}, ${candidate.sideB.documentId} page ${candidate.sideB.page}:\n\"${candidate.sideB.sourceText}\"",
-            color = VoTextPrimary, fontSize = 11.sp, lineHeight = 17.sp)
+        candidate.sideB?.let { sideB ->
+            Text("B — ${candidate.actorB}, ${sideB.documentId} page ${sideB.page}:\n\"${sideB.sourceText}\"",
+                color = VoTextPrimary, fontSize = 11.sp, lineHeight = 17.sp)
+        }
         Text("Review verdict — required", color = VoTextMuted, fontSize = 10.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("PASS", "FAIL", "INSUFFICIENT").forEach { option ->

@@ -46,7 +46,9 @@ data class RawCandidate(
     /** D = documentary, I = inference, E = extraction/integrity observation. */
     val classification: String,
     val sideA: RawSide,
-    val sideB: RawSide,
+    /** Null for a material single-source finding; present for a paired contradiction. */
+    val sideB: RawSide? = null,
+    /** A standalone finding's material proposition, or the conflict for a paired candidate. */
     val contradiction: String,
     val allegedTampering: AllegedTampering? = null,
     val legalProposals: List<LegalProposal> = emptyList()
@@ -184,9 +186,11 @@ data class Candidate(
     val title: String,
     val classification: String,
     val actorA: String,
-    val actorB: String,
+    /** Null for a material single-source finding; present for a paired contradiction. */
+    val actorB: String? = null,
     val sideA: ResolvedAnchor,
-    val sideB: ResolvedAnchor,
+    val sideB: ResolvedAnchor? = null,
+    /** A standalone finding's material proposition, or the conflict for a paired candidate. */
     val contradiction: String,
     val allegedTampering: AllegedTampering? = null,
     val tamperStatus: String = "NOT_CLAIMED",

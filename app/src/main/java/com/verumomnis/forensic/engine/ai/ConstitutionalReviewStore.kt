@@ -35,7 +35,7 @@ object ConstitutionalReviewStore {
         candidate: Candidate,
         sourceDocumentSha512: Map<String, String>,
         pageTextSha512: Map<String, String>
-    ): String = listOf(candidate.sideA, candidate.sideB).map { anchor ->
+    ): String = listOfNotNull(candidate.sideA, candidate.sideB).map { anchor ->
         val documentHash = requireNotNull(sourceDocumentSha512[anchor.documentId])
         val pageKey = "${anchor.documentId}:${anchor.page}"
         val pageHash = requireNotNull(pageTextSha512[pageKey])

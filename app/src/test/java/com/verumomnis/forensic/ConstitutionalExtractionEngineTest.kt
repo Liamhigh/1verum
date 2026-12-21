@@ -53,6 +53,19 @@ class ConstitutionalExtractionEngineTest {
         allegedTampering = tampering
     )
 
+    private fun standaloneCandidate(
+        id: String = "S1",
+        text: String = "[12/12/2026, 10:15:30] Liam: I will pay R50,000 tomorrow.",
+        actor: String = "Liam"
+    ) = RawCandidate(
+        id = id,
+        title = "Payment commitment in WhatsApp message",
+        classification = "D",
+        sideA = RawSide(actor, Anchor("DOC1", 1, text)),
+        sideB = null,
+        contradiction = "The account identified as Liam made a dated commitment to pay R50,000."
+    )
+
     private class FakeModel(
         private val raw: List<RawCandidate>,
         private val attack: AntithesisResult = AntithesisResult("PASS", listOf("No reconciliation found."), "a".repeat(128)),
@@ -121,6 +134,74 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
+    fun standaloneStatement_isAcceptedWithoutContradictionAndUsesOneContext() {
+        val raw = standaloneCandidate()
+        val model = FakeModel(listOf(raw))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution,
+            listOf(document(raw.sideA.anchor.quote)),
+            model,
+            FakeReviewer(review())
+        )
+
+        assertTrue(result.release.authorized)
+        val finding = result.manifest.findings.single().candidate
+        assertNull(finding.sideB)
+        assertNull(finding.actorB)
+        assertEquals("Liam", finding.actorA)
+        assertEquals(1, model.attackRequests.size)
+        assertNull(model.attackRequests.single().comparisonWindow)
+        with(result.releasedReport) {
+            assertContains(this, "standalone finding")
+            assertContains(this, "Payment commitment in WhatsApp message")
+            assertContains(this, raw.sideA.anchor.quote)
+            assertContains(this, "Record the material finding without requiring a contradiction")
+            assertFalse(this.contains("Compare the propositions"))
+        }
+    }
+
+    @Test
+    fun standaloneStatement_outsideSuppliedWindow_isRejected() {
+        val text = standaloneCandidate().sideA.anchor.quote
+        val doc = multiPageDocument("DOC1", listOf("unrelated first page", text))
+        val raw = standaloneCandidate()
+        val model = FakeModel(listOf(raw))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution, listOf(doc), model, FakeReviewer(review())
+        )
+
+        assertTrue(result.manifest.findings.isEmpty())
+        assertEquals(2, result.manifest.rejections.size)
+        assertTrue(result.manifest.rejections.all { it.reason.contains("outside the sealed page") })
+        assertTrue(model.attackRequests.isEmpty())
+    }
+
+    @Test
+    fun standaloneStatement_stillRequiresIdentifiedAccount() {
+        val raw = standaloneCandidate(actor = "unknown")
+        val result = run(raw = listOf(raw), document = document(raw.sideA.anchor.quote))
+
+        assertTrue(result.manifest.findings.isEmpty())
+        assertContains(result.manifest.rejections.single().reason, "identified speaker, author, or account")
+    }
+
+    @Test
+    fun comparisonPass_cannotDowngradeStandaloneCandidateByOmittingSideB() {
+        val raw = standaloneCandidate()
+        val doc = multiPageDocument("DOC1", listOf(raw.sideA.anchor.quote, "A second sealed page"))
+        val model = FakeModel(emptyList(), comparisonRaw = listOf(raw))
+        val result = ConstitutionalExtractionEngine.runExtraction(
+            constitution, listOf(doc), model, FakeReviewer(review())
+        )
+
+        assertTrue(result.manifest.findings.isEmpty())
+        val rejection = result.manifest.rejections.single()
+        assertEquals("GATE_A", rejection.stage)
+        assertContains(rejection.reason, "paired comparison requires two supplied statements")
+        assertTrue(model.attackRequests.isEmpty())
+    }
+
+    @Test
     fun crossPageContradiction_isReadByComparisonPass() {
         val doc = multiPageDocument("DOC1", listOf(quoteA, quoteB))
         val raw = candidate().copy(sideB = RawSide("Bob", Anchor("DOC1", 2, quoteB)))
@@ -129,7 +210,7 @@ class ConstitutionalExtractionEngineTest {
             constitution, listOf(doc), model, FakeReviewer(review())
         )
         assertTrue(result.release.authorized)
-        assertEquals(2, result.manifest.findings.single().candidate.sideB.page)
+        assertEquals(2, result.manifest.findings.single().candidate.sideB!!.page)
         assertEquals(3, model.requests.size) // two single-page reads plus their comparison
         assertEquals(1, model.requests.count { it.comparisonWindow != null })
     }
@@ -144,7 +225,7 @@ class ConstitutionalExtractionEngineTest {
             constitution, listOf(first, second), model, FakeReviewer(review())
         )
         assertTrue(result.release.authorized)
-        assertEquals("DOC2", result.manifest.findings.single().candidate.sideB.documentId)
+        assertEquals("DOC2", result.manifest.findings.single().candidate.sideB!!.documentId)
         val attack = model.attackRequests.single()
         assertContains(attack.window.text, "left-only-context")
         assertContains(attack.comparisonWindow!!.text, "right-only-context")
@@ -416,6 +497,59 @@ class ConstitutionalExtractionEngineTest {
         ))
         assertTrue(batch.candidates.isEmpty())
         assertContains(batch.failure!!, "STRICT_JSON_REJECTION")
+    }
+
+    @Test
+    fun strictJsonAdapter_acceptsStandaloneFindingWithoutSideB() {
+        val quote = standaloneCandidate().sideA.anchor.quote
+        val response = """{"candidates":[{"id":"S1","title":"Payment commitment","classification":"D","sideA":{"actor":"Liam","anchor":{"documentId":"DOC1","page":1,"quote":"$quote"}},"contradiction":"A dated payment commitment was made.","allegedTampering":null,"legalProposals":[]}]}"""
+        val runtime = object : Gemma3Runtime {
+            override val modelName = "adapter-test"
+            override fun isAvailable() = true
+            override fun generate(prompt: String, maxTokens: Int) = response
+        }
+        val adapter = GemmaConstitutionalAiModel(runtime)
+        val doc = document(quote)
+        val batch = adapter.extract(ExtractionRequest(
+            constitution, ConstitutionalExtractionEngine.EXTRACTION_INSTRUCTION, doc,
+            SourceWindow(doc.id, 1, 0, doc.pages[0].text.length, doc.pages[0].text)
+        ))
+
+        assertNull(batch.failure)
+        assertEquals(1, batch.candidates.size)
+        assertNull(batch.candidates.single().sideB)
+        assertEquals("A dated payment commitment was made.", batch.candidates.single().contradiction)
+    }
+
+    @Test
+    fun standaloneAntithesisAdapter_printsExactlyOneAuthenticatedSourceContext() {
+        val prompts = mutableListOf<String>()
+        val runtime = object : Gemma3Runtime {
+            override val modelName = "adapter-test"
+            override fun isAvailable() = true
+            override fun generate(prompt: String, maxTokens: Int): String {
+                prompts += prompt
+                return """{"verdict":"PASS","reasons":["The single message context was checked"]}"""
+            }
+        }
+        val adapter = GemmaConstitutionalAiModel(runtime)
+        val raw = standaloneCandidate()
+        val candidate = run(raw = listOf(raw), document = document(raw.sideA.anchor.quote))
+            .manifest.findings.single().candidate
+        val doc = document(raw.sideA.anchor.quote)
+        val result = adapter.attack(candidate, ExtractionRequest(
+            constitution = constitution,
+            instruction = ConstitutionalExtractionEngine.EXTRACTION_INSTRUCTION,
+            document = doc,
+            window = SourceWindow("DOC1", 1, 0, doc.pages[0].text.length, doc.pages[0].text)
+        ))
+
+        assertNull(result.failure)
+        val prompt = prompts.single()
+        assertContains(prompt, "Attack this standalone source finding")
+        assertContains(prompt, "BEGIN SEALED SOURCE A")
+        assertFalse(prompt.contains("BEGIN SEALED SOURCE B"))
+        assertContains(prompt, raw.sideA.anchor.quote)
     }
 
     @Test

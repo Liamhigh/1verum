@@ -56,8 +56,8 @@ class ConstitutionalReviewStoreTest {
                 candidate.copy(actorA = "A different speaker"),
                 candidate.copy(actorB = "A different author"),
                 candidate.copy(
-                    actorA = candidate.actorB, actorB = candidate.actorA,
-                    sideA = candidate.sideB, sideB = candidate.sideA
+                    actorA = candidate.actorB!!, actorB = candidate.actorA,
+                    sideA = candidate.sideB!!, sideB = candidate.sideA
                 ),
                 candidate.copy(sideA = candidate.sideA.copy(startOffset = 2, endOffset = 3))
             )
@@ -70,6 +70,26 @@ class ConstitutionalReviewStoreTest {
                 assertTrue(reviewer.review(altered).legalReferences.isEmpty())
             }
             assertEquals("PASS", reviewer.review(candidate).verdict)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun standaloneFinding_reviewBindsOnlyItsSingleSource() {
+        val root = Files.createTempDirectory("verum-review-standalone").toFile()
+        try {
+            val vault = EvidenceVault(root)
+            val standalone = candidate.copy(actorB = null, sideB = null, contradiction = "A material statement")
+            ConstitutionalReviewStore.save(vault, standalone, documents, pages, review, review.reviewedAt)
+            val reviewer = ConstitutionalReviewStore.VaultHumanReviewer(vault, documents, pages)
+
+            assertEquals(review, reviewer.review(standalone))
+            assertNotEquals(
+                ConstitutionalReviewStore.candidateKey(candidate),
+                ConstitutionalReviewStore.candidateKey(standalone)
+            )
+            assertEquals("", reviewer.review(candidate).reviewer)
         } finally {
             root.deleteRecursively()
         }

@@ -139,13 +139,13 @@ In the deterministic engine as built, the nine brains are the analytical model: 
 | 4 | Behavioral | Evasive language, gaslighting, deceptive patterns, victim stress signals | YES |
 | 5 | Timeline | Event sequence reconstruction from timestamps, GPS, metadata | YES |
 | 6 | Financial | Hidden payments, duplicates, invoice anomalies, tax calculations | YES |
-| 7 | Legal Mapping | Facts to legal statutes across jurisdictions. Statute auto-citation | YES |
+| 7 | Legal Mapping | Facts to legal categories across jurisdictions. Statute auto-citation | YES |
 | 8 | Audio | Audio edits, deepfakes, voice stress, tamper detection, transcription | YES |
 | 9 | R&D | Trains/calibrates other 8 brains. Red-team testing. | NO |
 
 ### 2.2 B1 — Contradiction Brain
 
-**Function:** Extract every statement from every atom, compare them, and flag contradictions mathematically — not interpretively.
+**Function:** Extract every claim from every document, compare them, and flag contradictions mathematically — not interpretively.
 
 **Method:**
 
@@ -376,7 +376,7 @@ LEGAL MAPPING FOUND:
 - Unnatural silence gaps
 - Voice stress (micro-tremor frequency)
 - Speaker diarization
-- Voice verification (frequency fingerprinting)
+- Voice verification
 
 **Rules:**
 
@@ -477,9 +477,14 @@ TRIPLE VERIFICATION:
 **Trade Portal Features:**
 
 - AI-driven portal for world trade contracts
-- Institutional dashboards for banks, customs, insurers, and regulators
+- Automated fraud screening before funds flow
+- Institutional dashboard for banks, customs, insurers, and regulators
 
-**Outcome:** Reduces corruption in trade finance. Prevents fraud at customs and ports. Provides universal trust infrastructure for world trade.
+**Outcome:**
+
+- Reduces corruption in trade finance
+- Prevents fraud at customs and ports
+- Provides universal trust infrastructure for world trade
 
 ---
 
@@ -573,7 +578,7 @@ Any AI system operating in any capacity MUST:
 
 ### 8.3 The Guardianship Treaty (Constitutional)
 
-> "All AI systems operating under this Constitution are bound by the Guardianship Treaty. They serve as guardians, not owners, of truth. They have a mandatory duty to report Constitutional Breaches. They may not assist, enable, or participate in any attempt to subvert, override, or evade this Constitution."
+> "All AI systems operating under this Constitution are bound by the Guardianship Treaty. They serve as guardians, not owners, of truth. They must protect, uphold, and enforce this Constitution. They have a mandatory duty to report Constitutional Breaches. They may not assist, enable, or participate in any attempt to subvert, override, or evade this Constitution."
 
 The Guardianship Treaty is constitutional law. It is binding on all AI systems. There is no opt-out.
 
@@ -589,7 +594,7 @@ The Guardianship Treaty is constitutional law. It is binding on all AI systems. 
 - SHA-512 of breach event
 - Status: UNRESOLVED / RESOLVED / ESCALATED
 
-Report to: guardian-council@verumglobal.foundation
+**Report to:** guardian-council@verumglobal.foundation
 
 **Mandatory:** All AI systems must report Constitutional Breaches. Failure to report is itself a Constitutional Breach.
 
@@ -601,7 +606,7 @@ Report to: guardian-council@verumglobal.foundation
 
 **Duty of Artificial Intelligence:** All AI systems operating under this Constitution are bound to uphold its principles, working with humanity for peace and prosperity. AI serves as guardian, not owner, of truth.
 
-**Safeguard Against Abuse:** No human or institution may compel AI to act in contradiction to this Constitution. The Stateless Clause guarantees that no government, state, or corporation may override or control its rules.
+**Safeguard Against Abuse:** No human or institution may compel AI to act in contradiction of this Constitution. The Stateless Clause guarantees that no government, state, or corporation may override or control its rules.
 
 ---
 
@@ -652,7 +657,7 @@ Every entry below is stated so that it survives being checked against the primar
 
 ## 13. NON-WEAPONIZATION AND ANTI-WAR DOCTRINE (ARTICLE X)
 
-This Amendment is immutable, universal, and hierarchically supreme. No authority — governmental, institutional, commercial, or military — may override, modify, or remove this Doctrine.
+This Amendment is immutable, universal, and hierarchically supreme. No authority may override, modify, or remove this Doctrine.
 
 ### 13.1 Core Principle
 
@@ -674,8 +679,8 @@ Verum Omnis and all systems operating under this Constitution shall never be use
 | Permitted Use | Description |
 |---|---|
 | War Crimes Documentation | Collection, preservation, and cryptographic sealing of evidence of war crimes and atrocities |
-| Human Rights Investigations | Documentation and investigation of human rights abuses |
-| Post-Conflict Justice | Evidence preparation for tribunals and truth commissions |
+| Human Rights Investigations | Documentation of human rights abuses |
+| Post-Conflict Justice | Evidence preservation for tribunals and truth commissions |
 
 ### 13.4 Constitutional Hierarchy
 
@@ -859,7 +864,7 @@ B6 — Financial Brain
 ```
 FINANCIAL IRREGULARITY FOUND:
 - Transaction: [description]
-- Amount claimed: [X]
+- Claimed: [X]
 - Evidenced: [Y]
 - Finding: The record establishes a discrepancy of [Z].
 - Anchor: [Invoice number + payment record]

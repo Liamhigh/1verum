@@ -214,20 +214,27 @@ class ForensicReportWorker @JvmOverloads constructor(
                 text = extraction.text,
                 sha512 = sha512,
                 gps = gps,
-                extractionCoverage = extraction.coverage
+                extractionCoverage = extraction.coverage,
+                originalBytes = linkForReport.sourcePath?.let { path ->
+                    runCatching { vault.readDocumentBytes(path) }.getOrNull()
+                }
             )
             val scan = ForensicService.scan(
                 documents = listOf(document),
                 now = now,
                 vault = vault,
                 caseName = sourceName.removeSuffix(".pdf"),
-                selectedVenueCode = venueCode
+                selectedVenueCode = venueCode,
+                constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext)
             )
             val signedScanSeal = identity.signSeal(scan.seal)?.let { scan.seal.copy(identityProof = it) }
                 ?: scan.seal
             val snapshotFile = File(vault.findings, "report_work_$id.json")
             snapshotFile.writeText(Json.encodeToString(
-                ReportWorkSnapshot(scan.findings, signedScanSeal, scan.g3Registry?.allRecords().orEmpty())
+                ReportWorkSnapshot(
+                    scan.findings, signedScanSeal, scan.g3Registry?.allRecords().orEmpty(),
+                    scan.constitutionalAiResult, scan.constitutionalAiStatus, scan.constitutionalAiJsonPath
+                )
             ))
             savedScanPath = snapshotFile.absolutePath
 
@@ -247,7 +254,9 @@ class ForensicReportWorker @JvmOverloads constructor(
                     hasResearch = false,
                     gemma3RuntimeAvailable = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()
                 ),
-                sourceProvenance = provenance
+                sourceProvenance = provenance,
+                constitutionalAi = scan.constitutionalAiResult,
+                constitutionalAiStatus = scan.constitutionalAiStatus
             )
             val signedReport = identity.signSeal(unsigned.seal)?.let { proof ->
                 unsigned.copy(seal = unsigned.seal.copy(identityProof = proof))

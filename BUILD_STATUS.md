@@ -142,9 +142,9 @@
 |---------|---------|-----|-------|-------|-------|
 | SHA-512 Evidence Hashing | ✅ | ✅ | ⚠️ | ✅ | Hash generation works across all evidence types |
 | OpenTimestamps Anchoring | ⚠️ | ⬜ | ❌ | ⚠️ | Hash submission present; confirmation tracking pending |
-| Bitcoin Blockchain Verification | ⚠️ | ⬜ | ❌ | ✅ | Pending confirmation handling |
+| Bitcoin Blockchain Verification | ⚠️ | ⬜ | ❌ | ⚠️ | Pending confirmation handling |
 | Seal Format (per-page footer) | ✅ | ✅ | ⚠️ | ✅ | Standardized footer rendered on every page; VO-DSS-1.2 chain-of-custody metadata added |
-| QR Code Verification Scanner | ❌ | ⬜ | ❌ | ✅ | Generation done; scanner not implemented |
+| QR Code Verification Scanner | ❌ | ❌ | ❌ | ✅ | Generation done; scanner not implemented |
 | Evidence Vault Encryption | ✅ | ✅ | ⚠️ | ✅ | AES-256-GCM with hardware-backed keystore |
 | Seal Invalidation Detection | ⚠️ | ⬜ | ❌ | ✅ | `EvidenceSealer.verify()` recomputes hash; UI workflow pending |
 
@@ -186,8 +186,8 @@
 | Speaker Diarization | ⚠️ | ⬜ | ❌ | ✅ | Diarised transcript segments supported; native speaker ID deferred |
 | Synthetic Audio Detection | ❌ | ❌ | ❌ | ❌ | Voice cloning / deepfake audio — not implemented |
 | Deepfake Video Detection | ❌ | ❌ | ❌ | ❌ | AI-manipulated video identification — not implemented |
-| Device Forensics (ADB) | ❌ | ❌ | ❌ | ❌ | Android Debug Bridge integration — not implemented |
-| SEON SDK Integration | ❌ | ❌ | ❌ | ❌ | Device fingerprinting, emulator detection — not implemented |
+| Device Forensics (ADB) | ❌ | ⬜ | ❌ | ❌ | Android Debug Bridge integration — not implemented |
+| SEON SDK Integration | ❌ | ⬜ | ❌ | ❌ | Device fingerprinting, emulator detection — not implemented |
 
 ## Security & Anti-Weaponization
 
@@ -196,7 +196,7 @@
 | Article X Keyword Detection | ⚠️ | ❌ | ❌ | ✅ | `Safeguards.violatesAntiWarDoctrine()` present; dedicated `GuardianBrain` in progress |
 | Weaponization Hard Stop | ⚠️ | ❌ | ❌ | ✅ | Logic exists; full-screen block UI pending |
 | Silence Ledger | ⚠️ | ❌ | ❌ | ✅ | Append-only coercion log in progress |
-| Coercion Attempt Detection | ⚠️ | ⬜ | ❌ | ✅ | Pattern detection in progress |
+| Coercion Attempt Detection | ⚠️ | ❌ | ❌ | ✅ | Pattern detection in progress |
 | B9 Constitutional Guardian | ⚠️ | ❌ | ❌ | ✅ | Runtime constitutional checks via `Safeguards`; full validator pending |
 | ConstitutionalValidator (CI/runtime) | ❌ | ❌ | ❌ | ❌ | Static analysis for constitutional compliance — not implemented |
 

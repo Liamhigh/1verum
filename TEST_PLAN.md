@@ -171,7 +171,7 @@
 
 | # | Test | Action | Expected | Status |
 |---|------|--------|----------|--------|
-| 6.1.1 | Upload screen reachable | Tap "Upload" | Upload screen displayed | PENDING |
+| 6.1.1 | Upload screen reachable | Tap "Upload Evidence" | Upload screen displayed | PENDING |
 | 6.1.2 | Scan screen reachable | Upload files → tap "Scan" | Scan progress screen displayed | PENDING |
 | 6.1.3 | Report viewer reachable | Scan completes → tap "View Report" | Report viewer displayed | PENDING |
 | 6.1.4 | Chat screen reachable | Report viewer → tap "Chat" | Chat screen displayed | PENDING |
@@ -268,7 +268,7 @@
 ## T8 — Performance Tests
 
 | # | Test | Input | Expected | Status |
-|---|------|-------|----------|--------|
+|---|------|--------|----------|--------|
 | 8.1 | APK size | Build release APK | <60MB (without models) | PENDING |
 | 8.2 | Cold start time | Launch from killed state | <3s on flagship, <5s on mid | PENDING |
 | 8.3 | Memory usage — scan | During active scan | <80% of available RAM | PENDING |

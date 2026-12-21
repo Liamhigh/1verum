@@ -1,3 +1,5 @@
+import java.net.URL
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.Properties
 
@@ -205,8 +207,8 @@ val syncConstitution by tasks.registering(Copy::class) {
     doLast {
         val expectedSha512 =
             "3360e3844641ec889b9718dfc645831a16a58802388a68086ca106ae45a598170ef9a74e64301385cf22061236beaebb22637d2c82f0a18c0fd16728df341b4b"
-        val pdfBytes = java.net.URL("https://verumglobal.foundation/constitution-v8.pdf").readBytes()
-        val actualSha512 = java.security.MessageDigest.getInstance("SHA-512")
+        val pdfBytes = URL("https://verumglobal.foundation/constitution-v8.pdf").readBytes()
+        val actualSha512 = MessageDigest.getInstance("SHA-512")
             .digest(pdfBytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         check(actualSha512 == expectedSha512) {

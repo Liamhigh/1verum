@@ -63,8 +63,9 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"
-                // Static libc++ (voinference is the only native library we ship). arm64-v8a only
-                // for now — covers essentially all Android 10+ (minSdk 29) devices in real use.
+                // Static libc++: voinference is the only native library we ship, so there is
+                // nothing to share a runtime with. This also drops libc++_shared.so from the
+                // APK entirely — one fewer library needing 16 KB alignment (see CMakeLists).
                 arguments += "-DANDROID_STL=c++_static"
             }
         }
@@ -116,11 +117,11 @@ android {
 
             // Build the native inference library optimised even in debug.
             //
-            // AGP passes CMAKE_BUILD_TYPE=Debug to this variant, which compiles
+            // AGP passes CMAKE_BUILD_TYPE=Debug for this variant, which compiles
             // llama.cpp/ggml at -O0: no vectorisation, no inlining, scalar matmul.
             // Measured on an SM-A366B, a Gemma-3 1B chat reply took ~4.8 minutes
-            // (~2 tok/s) — the app read as frozen. Inference is arithmetic, so
-            // the optimiser is not a nicety here, it is the feature.
+            // (~2 tok/s) — the app read as frozen. Inference is arithmetic in a
+            // tight loop, so the optimiser is not a nicety here, it is the feature.
             //
             // RelWithDebInfo rather than Release: -O2 with symbols retained, so
             // native crashes still produce a usable stack trace. Kotlin/Java debug
@@ -232,7 +233,6 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.coroutines.serialization)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.biometric)
@@ -264,9 +264,9 @@ dependencies {
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.work.testing)
-    testImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.ui.test.junit4)
 
-    debugImplementation(libs.androidx.ui.tooling.preview)
+    debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
 }

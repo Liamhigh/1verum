@@ -47,7 +47,7 @@ class SealTimestampUiTest {
         }
         compose.onNodeWithText("Bitcoin confirmation recorded").assertExists()
         compose.onNodeWithText("Download .OTS Proof").assertIsEnabled()
-        compose.onRoot().captureRoboImage("build/screenshots/seal-timestamp-confirmed.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/seal-timestamp-confirmed.png")
         compose.runOnIdle {
             current.value = source.copy(timestampSubmission = OtsStatus.FAILED)
         }

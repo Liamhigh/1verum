@@ -140,6 +140,7 @@ The report MUST contain these sections in this order:
 9. Pattern Analysis (racketeering indicators if applicable)
 10. Evidence Manifest (all artifacts with hashes)
 11. Seal Verification Page (full SHA-512, blockchain anchor info)
+12. Fifth Edition Constitutional AI Extraction (released guided findings only when all seven checks pass; otherwise status, withholding reasons, warnings, and accounting only)
 
 ### FR4.3 — Report Viewer
 - User MUST be able to view generated reports in-app.
@@ -153,15 +154,34 @@ The report MUST contain these sections in this order:
 - Shared PDF MUST maintain full seal integrity.
 - Recipient can verify seal using any Verum Omnis app or web verifier.
 
+### FR4.5 — Fifth Edition Constitutional AI Findings
+- The AI MUST read the exact pinned Constitution before any sealed source text.
+- Original bytes MUST be content-addressed, preserved, re-read, and authenticated before model invocation; preservation failure MUST block AI. Vault-less service scans and preview-text reconstruction MUST NOT invoke constitutional AI.
+- PDF coverage MUST match an independently vault-persisted original-hash record and page-text hashes. Complete one-based pages are mandatory. Blank ingestion-time evidence IDs MUST NOT defeat an otherwise exact source/coverage binding.
+- Extraction MUST cover each window and every unordered pair of distinct windows so cross-chunk, cross-page, and cross-document contradictions are visible to AI.
+- Both statements MUST have identified people and uniquely relocated, distinct source occurrences lying wholly inside the model-supplied window(s). Each anchor MUST fit the 1,500-character antithesis budget.
+- Exact source matching MUST take priority; normalization is fallback only and ambiguity rejects. Deduplication MUST use source locations, not quote text alone.
+- AI MUST NOT supply structural-tamper proof or promote its own candidates.
+- Antithesis MUST receive both authenticated source contexts. Transport/parse failure MUST NOT count as valid `INSUFFICIENT` or an accepted consensus.
+- Identifiable human review MUST retain verdicts and nonblank reasons. The app MUST provide append-only review/legal attestation bound to the ordered semantic candidate and source hashes, use monotonic revisions for corrective decisions, and MUST NOT synthesize reviewer fields.
+- Released findings MUST have human-verified local legal citation, section, jurisdiction, authoritative HTTPS source, verifier, and strict timestamp.
+- `[D]/[I]/[E]` MUST remain visible. Sealed presence MUST NOT be described as proof that an allegation is true.
+- Vocabulary/language-policing rules MUST NOT be added.
+- Disclosed signals, rejected/not-found items, malformed output, and extraction gaps MUST remain separately auditable.
+- Any failed release check MUST withhold the AI findings body.
+
 ---
 
 ## FR5 — AI Chat Interface
 
 ### FR5.1 — Model Selection
-- Entry-tier (<4GB RAM): PHR3 (PHI-3 or Command R)
-- Mid-tier (4-8GB RAM): PHR3 (full quality)
-- Flagship (8GB+): G4 (Gemma 4)
-- User MUST be informed which model is active (shown in chat header).
+- Below 4GB physical RAM: no downloadable LLM; deterministic-only mode MUST be explicit.
+- 4GB and above: one shared LFM3 instance for extraction, report narration, and chat.
+- MiniCPM5 MUST be available as the explicitly selectable Apache-2.0 alternative.
+- A second flagship chat model MUST NOT be loaded.
+- Model URL, byte size, and SHA-256 MUST match the pinned artifact before loading.
+- Unavailable models and cloud fallback MUST NEVER be hidden or silent.
+- User MUST be informed which model or deterministic-only mode is active (shown in chat header).
 
 ### FR5.2 — Chat Behavior
 - The chat MUST only read the sealed ScanResult object.

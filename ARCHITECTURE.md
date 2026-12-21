@@ -38,7 +38,7 @@ These principles are non-negotiable. Every design decision must satisfy all of t
 1. **Offline-first**: Core forensic processing happens without network access. Network is optional augmentation only.
 2. **Deterministic**: Same input + same constitution version = identical output. No randomness, no time-dependent behavior in core logic.
 3. **Constitutionally bounded**: The Constitution is the supreme authority. No component can override it.
-4. **Evidence never touches AI directly**: Raw evidence → Forensic Engine → Sealed ScanResult → AI. The AI only sees processed, sealed output.
+4. **Unsealed evidence never touches AI**: original bytes are sealed and authenticated first. Fifth Edition extraction reads hash-bound sealed text; chat reads sealed results only.
 5. **Cryptographic chain of custody**: Every evidence artifact is hashed at ingestion. Every report is hashed and blockchain-anchored.
 6. **Free for citizens, paid for institutions**: Hard-coded in Constitution. No paywalls for individuals or law enforcement.
 
@@ -53,11 +53,11 @@ These principles are non-negotiable. Every design decision must satisfy all of t
 │  • ViewModels: State management, UI logic                     │
 │  • Theme: verumglobal.foundation visual identity              │
 ├──────────────────────────────────────────────────────────────┤
-│  LAYER 5: AI INTERFACE (On-Device LLMs)                       │
-│  • G3 (Gemma 3): Report generation from sealed ScanResult     │
-│  • PHR3 (PHI-3/Command R): Chat on entry/mid devices          │
-│  • G4 (Gemma 4): Chat on flagship devices                     │
-│  • llama.cpp JNI: Model loading, inference, context mgmt      │
+│  LAYER 5: AI INTERFACE (One Shared On-Device LLM)             │
+│  • LFM3: extraction, antithesis, narration, and sealed chat   │
+│  • MiniCPM5: Apache-2.0 alternative through same instance     │
+│  • Below 4GB: explicit deterministic-only mode                │
+│  • llama.cpp JNI: 16K context, 512-token chunks, greedy decode│
 ├──────────────────────────────────────────────────────────────┤
 │  LAYER 4: FORENSIC ENGINE (Nine-Brain System)                 │
 │  • 9 specialized brains (B1-B9)                               │
@@ -144,7 +144,13 @@ Triple Verification runs (Thesis/Antithesis/Synthesis)
        ↓
 ScanResult object sealed (SHA-512 hash computed)
        ↓
-G3 (Gemma 3) generates forensic report from sealed ScanResult
+Fifth Edition path authenticates originals and complete page text
+       ↓
+Shared model reads exact Constitution before sealed source windows
+       ↓
+Gate A/B → antithesis → human review + verified local law → seven release checks
+       ↓
+Guided findings released only when authorized; gaps and rejections remain auditable
        ↓
 PDF generated with per-page SHA-512 footer + QR code
        ↓
@@ -160,7 +166,9 @@ Scan complete — user notified
 ```
 User opens chat screen
        ↓
-App loads appropriate model (PHR3 for entry/mid, G4 for flagship)
+App reuses the one loaded LFM3/MiniCPM5 instance on 4GB+ devices
+       ↓
+Below 4GB, explicit deterministic-only status is shown; no model is loaded
        ↓
 Sealed ScanResult passed to model as context
        ↓
@@ -272,38 +280,19 @@ class NineBrainOrchestrator(private val brains: List<ForensicBrain>) {
 ### 5.1 — Model Loading
 
 ```kotlin
-class ModelLoader(private val context: Context) {
-    
-    fun loadModelsForTier(tier: DeviceTier): LoadedModels {
-        return when (tier) {
-            ENTRY -> LoadedModels(
-                reportWriter = loadGemma3(Q3_K_S, contextSize = 2048),
-                communicator = loadPHR3(Q3_K_S, contextSize = 4096),
-                flagshipComm = null
-            )
-            MID -> LoadedModels(
-                reportWriter = loadGemma3(Q4_K_M, contextSize = 8192),
-                communicator = loadPHR3(Q4_K_M, contextSize = 8192),
-                flagshipComm = null
-            )
-            FLAGSHIP -> LoadedModels(
-                reportWriter = loadGemma3(Q4_K_M, contextSize = 32768),
-                communicator = null,  // G4 replaces PHR3
-                flagshipComm = loadGemma4(Q4_K_M, contextSize = 131072)
-            )
-        }
-    }
-    
-    private fun loadGemma3(quant: Quantization, contextSize: Int): LlamaModel {
-        return LlamaModel.load(
-            path = "models/gemma3-${quant.name}.gguf",
-            contextSize = contextSize,
-            gpuLayers = detectGpuLayers(),
-            temperature = 0.0f,  // Deterministic
-            seed = 42             // Fixed seed
-        )
-    }
+// One shared artifact and one loaded instance. Below 4GB the catalog returns null.
+val spec = ModelCatalog.forName("LFM3", deviceRamGb)
+if (spec == null) {
+    showDeterministicOnlyStatus()
+} else {
+    val downloaded = modelDownloadManager.downloadAndVerify(spec)
+    val shared = LlamaModel.load(downloaded, spec.displayName, nCtx = 16384)
+    if (shared == null) showModelUnavailableStatus()
+    else useForExtractionNarrationAndChat(shared)
 }
+
+// llama.cpp b11960 is pinned by commit and archive SHA-256.
+// JNI bounds native batches to 512 and clears KV memory between completions.
 ```
 
 ### 5.2 — Model Lifecycle
@@ -518,9 +507,9 @@ object ForensicModule {
 
 | Tier | RAM | Models | Max Evidence | Max Context |
 |------|-----|--------|-------------|-------------|
-| Entry | 2-4GB | G3(Q3) + PHR3(Q3) | 100MB / ~50 files | 4K tokens |
-| Mid | 4-8GB | G3(Q4) + PHR3(Q4) | 500MB / ~200 files | 8K tokens |
-| Flagship | 8GB+ | G3(Q4) + G4(Q4) | 2GB / ~1000 files | 128K tokens |
+| Entry | <4GB | Deterministic only; no LLM | Chunked; coverage gaps disclosed | No AI context |
+| Mid | 4-8GB | One LFM3 or MiniCPM5 | Chunked; coverage gaps disclosed | 16K tokens |
+| Flagship | 8GB+ | Same one shared model; no model swap | Chunked; coverage gaps disclosed | 16K tokens |
 
 ### 9.2 — Large Case Handling
 

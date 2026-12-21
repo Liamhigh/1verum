@@ -50,7 +50,7 @@ grep -r "TODO\|FIXME\|HACK\|NotImplementedException\|Coming soon" \
 
 ### What This Means
 
-- No `TODO()` calls in Kotlin
+- No `TODO()` calls in Kotlin code
 - No `// TODO:` comments
 - No `XXX` markers
 - No `HACK:` comments
@@ -159,9 +159,10 @@ Every arrow must work. Every screen must be reachable.
 ### What This Means
 
 - Every brain (B1-B9) MUST be callable through the orchestrator
-- Every LLM model (G3, PHR3, G4) MUST load and respond
-- Model loading failures MUST be handled gracefully
-- Inference MUST not crash the app
+- One shared LFM3 or selected MiniCPM5 model MUST load and respond on supported devices
+- Below 4GB RAM, deterministic-only mode MUST be explicit; no second flagship model exists
+- Model loading failures MUST be handled gracefully without silent cloud fallback
+- Inference MUST not crash the app or carry KV state between independent completions
 - Every model MUST produce deterministic output (temperature=0)
 
 ### Verification

@@ -185,8 +185,8 @@
 | Speaker Diarization | ⚠️ | ⬜ | ❌ | ✅ | Diarised transcript segments supported; native speaker ID deferred |
 | Synthetic Audio Detection | ❌ | ❌ | ❌ | ❌ | Voice cloning / deepfake audio — not implemented |
 | Deepfake Video Detection | ❌ | ❌ | ❌ | ❌ | AI-manipulated video identification — not implemented |
-| Device Forensics (ADB) | ❌ | ❌ | ❌ | ❌ | Android Debug Bridge integration — not implemented |
-| SEON SDK Integration | ❌ | ❌ | ❌ | ❌ | Device fingerprinting, emulator detection — not implemented |
+| Device Forensics (ADB) | ❌ | ⬜ | ❌ | ❌ | Android Debug Bridge integration — not implemented |
+| SEON SDK Integration | ❌ | ⬜ | ❌ | ❌ | Device fingerprinting, emulator detection — not implemented |
 
 ## Security & Anti-Weaponization
 

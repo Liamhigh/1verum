@@ -50,7 +50,7 @@ grep -r "TODO\|FIXME\|HACK\|NotImplementedException\|Coming soon" \
 
 ### What This Means
 
-- No `TODO()` calls in Kotlin code
+- No `TODO()` calls in Kotlin
 - No `// TODO:` comments
 - No `XXX` markers
 - No `HACK:` comments

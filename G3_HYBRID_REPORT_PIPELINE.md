@@ -1,148 +1,119 @@
-# G3 Hybrid Report Pipeline (GHRP)
+# Fifth Edition Constitutional AI Report Pipeline
 
-## Document Metadata
+## Status
+
 - **System**: Verum Omnis Constitutional Forensic Platform
-- **Component**: Findings JSON contract + Gemma 3 narration layer over the sealed vault
-- **Version**: 1.0.0
-- **Status**: RATIFIED — BINDING (founder directive, 2026-07-14)
-- **Constitutional Authority**: Prime Directive 2 (Evidence Before Narrative), Prime Directive 4 (Determinism), Prime Directive 13 (Ordinal Confidence Only), 3-Layer Output Model, Article X Section 3
-- **Author**: Drafted with the founder, 2026-07-14
+- **Successor to**: G3 Hybrid Report Pipeline 1.0
+- **Updated**: 2026-12-21
+- **Implementation**: `engine/ai/ConstitutionalExtractionEngine.kt` and `engine/G3ReviewPass.kt`
 
----
+The deterministic Nine-Brain screening engine remains separate. The Fifth Edition path adds AI-first candidate extraction over authenticated sealed text, deterministic source controls, antithesis, identifiable human review, and release gating. AI output is never promoted merely because the model wrote it.
 
-## 1. What This Document Covers
+## 1. Division of responsibility
 
-Gemma 3 (G3) must never access raw evidence. But the forensic engine cannot catch everything, and G3 writes the reports — so G3 needs read access to the **sealed vault**: the findings JSON plus the sealed evidence bundles. This document defines that hybrid pipeline:
+- **Humans** collect and seal documents, review candidates, and verify legal references.
+- **AI** reads the Constitution and sealed source text, proposes contradictions, and attacks candidates.
+- **Deterministic controls** authenticate originals and pages, relocate quotations, account for every candidate, and decide whether release is authorized.
+- **An independent structural inspector** alone may establish structural tamper.
+- **Courts** decide fraud, liability, intent, and verdicts on people.
 
-1. The engine emits exactly what it found as structured findings JSON.
-2. Everything is sealed into the vault (AES-256-GCM, SHA-512 per artefact).
-3. G3 reads the sealed vault and writes the report in plain English.
-4. Contradictions G3 spots that the engine missed are added as **G3-RAISED CANDIDATES** — anchored, hashed, flagged for verification — never presented as engine-verified.
-5. Where extraction battled (OCR failures, image-only pages), G3 flags the gap in the report instead of writing around it.
+There is no vocabulary-policing rule. Direct source quotations and review reasons are preserved.
 
-## 2. The Pipeline
+## 2. Input authentication
 
-```
-Raw documents
-   |
-   v
-B2 Document Brain - extraction (text layer -> OCR -> vision fallback)
-   |
-   v
-Nine-Brain Engine - deterministic detection (B1-B8)
-   |
-   v
-FINDINGS JSON  <- exactly what the engine found, nothing more
-   |
-   v
-SEALED VAULT (AES-256-GCM; SHA-512 per artefact; read-only downstream)
-   |
-   v
-Gemma 3 (G3) reads: FINDINGS JSON + sealed bundles
-   |
-   v
-FORENSIC REPORT - plain English, anchored, sealed
-```
+Before model invocation:
 
-**Boundary:** G3 never touches raw incoming documents. Raw material exists only behind B2. Everything G3 reads has already been hashed and sealed - nothing G3 does can contaminate the evidence, and the vault proves what it saw.
+1. Original bytes must be available from the vault and match the sealed original-file SHA-512. Originals are content-addressed, re-read, and authenticated before AI; encryption or preservation failure blocks AI rather than being swallowed. Service scans without a vault cannot invoke constitutional AI from preview text or an unpreserved in-memory byte array.
+2. Every supplied page-text value must match its bound SHA-512. For PDFs, those hashes and the exact coverage record must be independently persisted in the vault against the same original-file hash; hashing caller-supplied text at scan time is not authentication.
+3. PDF input must declare a total page count equal to a complete one-based page sequence.
+4. Plain-text model input must decode to exactly the sealed bytes and exactly equal `EvidenceDocument.text`.
+5. The exact `CONSTITUTION-v8.md` bytes must match the pinned Constitution SHA-512.
+6. Every constitutional run manifest is retained with `storeFindingUnique`; same-case and same-second scans cannot overwrite an earlier AI decision record.
 
-## 3. The Findings JSON Contract (engine -> G3)
+Unavailable bytes, altered text, incomplete pages, mismatched coverage provenance, preservation failures, and an unavailable Constitution/runtime produce explicit statuses. They are not hidden behind a deterministic success result.
 
-One record per contradiction. No prose, no interpretation, no percentages. Ordinal severity/confidence only. Every record carries its anchor (document, page, line, hash). If it is not anchored, it is not emitted.
+## 3. Extraction and Gate A
 
-```json
-{
-  "contradiction_id": "VO-SB-013",
-  "type": "TEMPORAL_PRECEDENCE_CONFLICT",
-  "severity": "CRITICAL",
-  "confidence": "MODERATE",
-  "proposition_a_text": "C&D 'previously served to your client on 23/04/2025'",
-  "proposition_a_actor": "Faimy Amar & Co (Saqib Rizwan, 16 Jul 2025)",
-  "proposition_b_text": "C&D letter dated 30 April 2025",
-  "proposition_b_actor": "Faimy Amar & Co",
-  "source_page": 57,
-  "sha512_anchor": "<hash of source artefact>",
-  "conflict_description": "A letter dated 30 April cannot have been served 23 April.",
-  "verification_status": "ENGINE-VERIFIED"
-}
-```
+The model receives the full Constitution before any sealed source. Extraction reads every bounded window on its own and then every unordered pair of distinct windows. The paired pass supplies both authenticated documents/pages, allowing contradictions to cross chunk, page, and document boundaries without a hidden pair cap. It returns strict JSON candidates containing:
 
-Formal schema: `FINDINGS_JSON_SCHEMA.json` (this repo).
-Emitters: `findings_json_emitter.py` (1verum standalone), engine SECTION 14 `FindingsJsonEmitter` (1verum engine-native), `app/.../engine/contradiction/FindingsJsonEmitter.kt` (Android), `fraud-firewall/src/pipeline/findingsJsonEmitter.ts` + `g3HybridPipeline.ts` (firebase).
-Worked example: `examples/standardbank_findings_v531c.json` - 20 records produced from the 1,047-page Standard Bank master evidence bundle on 2026-07-14.
+- candidate ID and title;
+- `[D]`, `[I]`, or `[E]` classification;
+- two identified speakers/authors;
+- two exact source anchors with document ID, page, and quotation;
+- the documentary conflict;
+- optional tampering allegation and unverified legal leads.
 
-## 4. Two-Tier Rule - How G3 Adds Missed Contradictions
+Gate A relocates each quote in the declared sealed page. Exact source matching has priority. Offset-mapped normalization is only a fallback when exact matching finds nothing. Zero matches and repeated or ambiguous matches fail. The engine never takes the first ambiguous match.
 
-G3 reads the sealed bundles alongside the findings JSON. When it spots a contradiction the engine did not emit:
+A resolved anchor preserves original text, start/end offsets, match method, and quote SHA-512. Each anchor must lie wholly inside one of the exact windows supplied to the model; relocation elsewhere in the corpus cannot manufacture visibility. Anchors are capped at 1,500 characters so they cannot bypass the bounded antithesis context. The two sides must resolve to different source occurrences. Deduplication uses canonical document/page/offset locations plus quote hashes, so identical wording on different pages or files remains independently auditable. Prose, malformed JSON, unknown fields, and AI-supplied `structuralProof` are rejected by the adapter.
 
-1. It MAY add it to the report - but only as a **G3-RAISED CANDIDATE**.
-2. The candidate gets its own anchor (document, page, line) and is hashed like any other artefact.
-3. It is labelled in the report: `CANDIDATE - raised by G3 from sealed bundle; pending engine/human verification`.
-4. It never masquerades as engine-verified. Verification happens by engine re-run (with updated detectors) or human sign-off; only then does it promote to DetectedFact tier.
+## 4. Gate B, antithesis, and human review
 
-Mapping to the 3-Layer Output Model:
+An alleged integrity issue remains `INTEGRITY_SIGNAL` unless an independent `StructuralInspector` examines the original bytes and returns identified, timestamped, reasoned, hashed proof. Only then may the status be `TAMPER_ESTABLISHED`.
 
-| Tier | Source | Status in report |
-|---|---|---|
-| DetectedFact | Engine findings JSON | ENGINE-VERIFIED |
-| LogicalPattern | G3 candidates from sealed vault | G3-RAISED CANDIDATE (pending verification) |
-| LegalHypothesis | Statutory/offence suggestions | HYPOTHESIS - always flagged |
+Each Gate A survivor receives an antithesis pass with bounded authenticated context around both resolved anchors, including document/page provenance for both sides. A transport, native, empty-response, or strict-JSON failure is not a valid model `INSUFFICIENT`: it cannot participate in an accepted consensus and blocks release. A successful response hash and reasons enter the decision trail.
 
-Court-defensibility: opposing counsel cannot claim "the AI invented findings." The report shows which tier every finding sits in, and the seal proves the source.
+The report screen exposes a real human review form. An identifiable reviewer must supply a strict ISO timestamp, verdict, nonblank reasons, and verified local legal references. `ConstitutionalReviewStore` retains append-only attestations keyed to the ordered semantic candidate (both actor/anchor sides, classification, title, and contradiction), original-file hashes, and page-text hashes. Changed propositions, actors, side order, evidence, or extraction cannot silently reuse an earlier review. Monotonic revisions select the latest corrective decision even if its wall-clock timestamp is earlier. Applying saved reviews reruns the AI checks without synthesizing reviewer or legal fields.
 
-## 5. G3 as Gap-Detector (Not Gap-Filler)
+Synthesis is deterministic:
 
-If a sealed bundle contains image-only pages, thin OCR, or missing text layers, G3 must NOT write around the hole. It adds an extraction-integrity note:
+| Thesis | Antithesis | Human review | Result |
+|---|---|---|---|
+| PASS | PASS | PASS | Accepted |
+| PASS | PASS | INSUFFICIENT | Accepted |
+| PASS | INSUFFICIENT | PASS | Accepted |
+| Any FAIL lane | — | — | Rejected |
+| Other combinations | — | — | Disclosed signal, not a verified documentary finding |
 
-> "Extraction incomplete on pages 797-800 (image-only exhibit). Re-run vision/OCR pass. Annexure originals preserved separately (see bundle index p800)."
+A missing or invalid review cannot be presented as a completed human review.
 
-The reader sees the gap is known and managed. Silence about gaps is what gets reports torn apart in cross-examination.
+## 5. Legal-reference discipline
 
-## 6. G3 System Prompt (Report Writing)
+AI-proposed statutes are unverified leads. Released findings require all of:
 
-Full prompt block: `G3_SYSTEM_PROMPT.md` (this repo). Constitutional requirement: under 10 words per instruction.
+- citation;
+- exact section;
+- jurisdiction;
+- authoritative HTTPS source;
+- verifier identity;
+- strict ISO verification timestamp.
 
-## 7. What Stays Unchanged
+The engine checks completeness and release eligibility; it does not pretend that a URL string alone proves that a human actually read the law. The review record is the human attestation.
 
-- B1-B8 engines: untouched. Deterministic detection remains the spine.
-- Raw-evidence quarantine: untouched. G3 never sees unsealed material.
-- B7 OJRS (court-record retrieval): untouched - runs off extracted entities/keywords, independent of OCR quality; G3 narrates its output like any other sealed input.
-- Report sealing: unchanged - final PDF/A-3B, SHA-512 footer, QR verification.
+## 6. Guided report format
 
-## 8. Verification Flow for Candidates
+Released findings appear under **“Documented Findings — presence in sealed bundle verified.”** Each entry walks the reader through:
 
-```
-G3 spots missed contradiction in sealed bundle
-   |
-   v
-Record raised as G3-RAISED CANDIDATE (anchored + hashed)
-   |
-   v
-Appears in report under Candidate tier, clearly labelled
-   |
-   v
-Engine re-run with updated detector OR human sign-off
-   |
-   v
-Promoted to ENGINE-VERIFIED (DetectedFact) - or rejected with reason logged
-```
+1. the people anchored to the comparison;
+2. statement A, its document, sealed page, seal, and quote hash;
+3. statement B, its document, sealed page, seal, and quote hash;
+4. the incompatibility, with `[D]/[I]/[E]` visible;
+5. reviewed local laws, statutes, or Acts;
+6. thesis, antithesis, reviewer, reasons, and synthesis.
 
-Rejected candidates are never deleted; they are sealed with their rejection reason. The record of what was considered and why is itself evidence of diligence.
+Disclosed signals are labelled separately. Rejected, not-found, and unread items retain an ID, title, stage, cited pages/quotes where available, and reason. Extraction gaps and malformed responses are not reduced to a silent count.
 
----
+## 7. Seven release checks
 
-## 9. Signature Block
+1. `ALL_FINDINGS_IN_SEALED_BUNDLE`
+2. `NO_DOCUMENTS_OUTSIDE_THE_SEAL`
+3. `ZERO_SILENT_DROPS`
+4. `TRIPLE_VERIFICATION_COMPLETE`
+5. `CORPUS_MATCHES_SEAL`
+6. `REVIEW_RECORD_AND_DECISION_TRAIL`
+7. `VERIFIED_LEGAL_REFERENCES`
 
-This document is part of the Verum Omnis Constitutional Governance Framework.
-Ratified by the founder on 2026-07-14. GHRP functionality is bound by CONSTITUTION.md.
+Every check must pass before the constitutional report body is released. If any check fails, the ordinary report may disclose status, withholding reasons, warnings, and accounting, but it must not print withheld AI findings as released findings.
 
-**System Version**: v5.3.1c
-**Document Version**: 1.0.0
-**Drafted**: 2026-07-14
-**Status**: RATIFIED - BINDING (founder directive, 2026-07-14)
-**Ratified**: 2026-07-14
+## 8. Hash boundaries
 
-```
-VERUM OMNIS - G3 HYBRID REPORT PIPELINE
-"The engine finds. The vault seals. Gemma narrates. Every tier is labelled."
-```
+The run preserves distinct hashes for:
+
+- each original file;
+- each bound page text;
+- each relocated source quotation;
+- each recorded model response;
+- the report prefix;
+- the complete report.
+
+Final PDF sealing and OpenTimestamps anchoring remain downstream. A seal proves integrity and the sealed time record; it does not prove an allegation true or decide a person’s liability.

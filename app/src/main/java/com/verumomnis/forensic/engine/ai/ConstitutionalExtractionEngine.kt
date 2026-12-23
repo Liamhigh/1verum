@@ -797,7 +797,7 @@ object ConstitutionalExtractionEngine {
             if (finding.states.materialityState == STATUS_MATERIAL) {
                 finding.review?.legallyMaterial == true && laws.isNotEmpty() && laws.all(::completeLegalReference)
             } else {
-                finding.review?.legallyMaterial != true || laws.isEmpty() || !laws.all(::completeLegalReference)
+                finding.review?.legallyMaterial != true
             }
         }
         return listOf(

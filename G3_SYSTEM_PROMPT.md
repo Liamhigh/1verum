@@ -4,7 +4,7 @@
 
 - **System**: Verum Omnis Constitutional Forensic Platform
 - **Model role**: One shared on-device model for extraction, antithesis, narration, and chat
-- **Updated**: 2026-12-21
+- **Updated**: 2026-12-24 (Hybrid Protocol v2, seal VO-AD96C92E8278, superseding v1 VO-6AB34363A676)
 - **Implementation**: `GemmaConstitutionalAiModel.kt` and `core/ConstitutionalPrompt.kt`
 
 The compatibility filename and runtime class names do not require a Gemma model. The extraction adapter prepends the exact Constitution before sealed source text.
@@ -15,8 +15,11 @@ The compatibility filename and runtime class names do not require a Gemma model.
 GOVERNING CONSTITUTION — READ IN FULL BEFORE ANY SEALED SOURCE TEXT
 [exact pinned Constitution bytes]
 
-Extract contradictions. Anchor every claim to its speaker and exact sealed page.
-State what the documents say; leave verdicts on people to courts.
+Extract findings and contradictions under Hybrid Protocol v2. A finding does not require a contradiction.
+State [D] only when B negates A: "These cannot both be true because ...". Otherwise give reconciliationReason so the pair is held as [I] context.
+Put background clauses in entryType BACKGROUND_CLAUSE with clause and one-line effect.
+Anchor every claim to its speaker, exact byte-for-byte quote and PDF page; leave unknown anchor fields blank (never invent).
+State documented facts; output no scores or percentages; leave verdicts on people to courts.
 
 Read only the supplied sealed source window.
 Return strict JSON matching the supplied schema.
@@ -29,7 +32,7 @@ Never supply structuralProof.
 Declare extraction failures instead of concealing them.
 ```
 
-The deterministic adapter rejects malformed JSON, unknown keys, and AI-supplied structural proof. Gate A then performs **byte-for-byte unique source relocation** (no normalized fallback, no silent normalisation per PD4) and relocates every figure and page reference in the proposition against the quoted text. Model compliance with the prompt is not itself verification. Human review `PASS` and antithesis `PASS` are both required for `CONSTITUTIONALLY VERIFIED`; `LEGALLY MATERIAL` additionally requires explicit human materiality attestation and verified legal references.
+The deterministic adapter rejects malformed JSON, unknown keys, and AI-supplied structural proof. Gate A then performs **byte-for-byte unique source relocation** (no silent normalisation per PD4) and relocates proposition figures and page references. Under Hybrid Protocol v2 §07 findings are never deleted: cross-page quotes found on another sealed page of the same document are kept with the correct page noted, and unsupported lines are removed to the rejection ledger while the finding is kept and flagged or re-tiered to `[I]` context. Model compliance with the prompt is not itself verification. Human review `PASS` and antithesis `PASS` are both required for `CONSTITUTIONALLY VERIFIED`; `LEGALLY MATERIAL` additionally requires explicit human materiality attestation and verified legal references.
 
 ## Antithesis contract
 

@@ -116,7 +116,7 @@ object ReportGenerator {
                 appendLine("   Claim B: \"${c.claimB.text}\"")
                 appendLine("            (${c.claimB.source})")
                 appendLine("   Legal significance: ${c.legalSignificance}")
-                appendLine("   Applicable law: ${c.applicableLaw.joinToString("; ")}")
+                appendLine("   Applicable law: ${c.legalReferences.joinToString("; ")}")
                 appendLine("   Confidence: ${c.confidence}")
                 appendLine()
             }
@@ -193,7 +193,12 @@ object ReportGenerator {
                 }
             )
         }
-        appendLine("Constitution: v${Constitution.VERSION} | Nine-Brain: ${Constitution.NINE_BRAIN_VERSION}")
+        if (constitutionalAi != null) {
+            appendLine("Governing Constitution: v${constitutionalAi.manifest.constitutionVersion} (sealed) — SHA-512 ${constitutionalAi.manifest.constitutionSha512}")
+            appendLine("Legal track: ${constitutionalAi.manifest.track} (civil and criminal tracks are never mixed)")
+        } else {
+            appendLine("Constitution: v${Constitution.VERSION} | Nine-Brain: ${Constitution.NINE_BRAIN_VERSION}")
+        }
         appendLine("=".repeat(72))
         appendLine()
         if (sourceProvenance.isNotEmpty()) {
@@ -201,7 +206,24 @@ object ReportGenerator {
             sourceProvenance.forEach { appendLine("- $it") }
             appendLine()
         }
-        appendLine("1. EXECUTIVE SUMMARY")
+        appendLine("HYBRID PROTOCOL — PRIMARY CONSTITUTIONAL FINDINGS (AI AS PARALEGAL; ENGINE AS VERIFIER)")
+        if (constitutionalAi != null) {
+            appendLine("Track: ${constitutionalAi.manifest.track} | Run status: $constitutionalAiStatus")
+            appendLine("Three states are never collapsed: engine-accepted, constitutionally verified, legally material.")
+            appendLine("Engine-accepted items: ${constitutionalAi.manifest.findings.size} | Constitutionally verified: ${constitutionalAi.manifest.findings.count { !it.disclosedSignal }} | Legally material: ${constitutionalAi.manifest.findings.count { it.states.materialityState == com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.STATUS_MATERIAL }}")
+            if (constitutionalAi.releasedReport.isNotBlank()) {
+                appendLine(constitutionalAi.releasedReport)
+            } else {
+                appendLine("Release withheld until sealed-bundle membership, antithesis, human review records and the persisted decision trail all verify.")
+                constitutionalAi.withholdingReasons.forEach { appendLine("   - $it") }
+            }
+        } else {
+            appendLine("Hybrid Protocol AI extraction status: $constitutionalAiStatus. No AI finding is released in this report.")
+        }
+        appendLine()
+        appendLine("1. DETERMINISTIC ENGINE DOUBLE-CHECK SUMMARY (VERIFICATION LAYER — BOUNDED HEURISTICS)")
+        appendLine("The deterministic engine is the verification layer in the Hybrid Protocol: anchor relocation, quote-hash, arithmetic and temporal checks. Its screening indicators below are double-check signals, not independent protocol findings.")
+        appendLine("Human review takes responsibility for constitutionally verified findings. No court endorsed, validated, or approved the platform, the Constitution, or the method.")
         appendLine(buildExecutiveSummary(findings))
         appendLine("Document quotations and source anchors are evidence; categories, conflict descriptions, severity and legal significance are automated interpretations.")
         appendLine("This report does not determine guilt, intent, liability, or the truth of an allegation.")
@@ -417,23 +439,15 @@ object ReportGenerator {
                 appendLine()
             }
         }
-        appendLine("12. FIFTH EDITION CONSTITUTIONAL AI EXTRACTION")
-        appendLine("   Status: $constitutionalAiStatus")
-        if (constitutionalAi?.releasedReport?.isNotBlank() == true) {
-            appendLine(constitutionalAi.releasedReport)
-        } else {
-            appendLine("   No AI finding is released in this report.")
-            val reasons = constitutionalAi?.withholdingReasons.orEmpty()
-            if (reasons.isEmpty()) appendLine("   Reason: $constitutionalAiStatus")
-            else reasons.forEach { appendLine("   Withholding reason: $it") }
-            constitutionalAi?.manifest?.let { manifest ->
-                appendLine("   Accounting: ${manifest.rawCandidateCount} raw candidates; ${manifest.findings.size} review outcomes; ${manifest.rejections.size} ledger entries.")
-                manifest.coverageWarnings.forEach { appendLine("   Coverage warning: $it") }
-            }
+        appendLine("12. DETERMINISTIC DOUBLE-CHECK AND HYBRID PROTOCOL CROSS-REFERENCE")
+        appendLine("   Primary protocol findings and their three independent states appear at the start of this report body.")
+        if (constitutionalAi != null) {
+            appendLine("   Persisted run manifest and decision trail SHA-512: ${constitutionalAi.manifest.completeReportSha512} / ${constitutionalAi.manifest.decisionTrailSha512}")
+            constitutionalAi.manifest.coverageWarnings.forEach { appendLine("   Coverage warning: $it") }
         }
         appendLine()
         appendLine("13. DECLARATION")
-        appendLine("   The deterministic sections above are automated screening results, not proven facts, legal findings, or legal advice. Their council records corroboration among engine components, not independent verification by a court or investigator. Any Fifth Edition AI finding released above carries its own identifiable human-review and legal-reference decision trail. Verdicts on people remain with the courts.")
+        appendLine("   Human-fed sealed inputs; AI as paralegal under the Constitution; the engine as verifier; findings as fact; verdicts to the court. Constitutionally verified findings above carry byte-for-byte relocated quotations, an antithesis record and a human review record. Integrity signals that lack structural proof are not stated as tampering. No court endorsed, validated, or approved the platform, the Constitution, or the method.")
         // States what actually ran, never what was hoped for. This previously read
         // "Triple-verified (Gemma 3 · communicator · Nine-Brain)" on every report,
         // including reports produced with no model loaded at all — the AI verdicts
@@ -448,7 +462,7 @@ object ReportGenerator {
             appendLine("   Deterministic Nine-Brain analysis. AI narrative not performed on this device.")
             appendLine("   No language-model verification is claimed for these findings.")
         }
-        appendLine("   Ordinal confidence only. Same evidence yields the same result (determinism).")
+        appendLine("   These findings are sealed under SHA-512. They cannot be changed. The verdict on any named person is for the court.")
         if (deviceId.isNotBlank() || publicKeyFingerprint.isNotBlank()) {
             appendLine()
             appendLine("14. OPERATOR / DEVICE IDENTITY")

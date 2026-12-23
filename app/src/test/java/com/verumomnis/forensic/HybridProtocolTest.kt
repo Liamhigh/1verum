@@ -6,7 +6,7 @@ import com.verumomnis.forensic.seal.SealV2IntegrityChecker
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Sealed Hybrid Protocol (23 December 2026, VO-6AB34363A676) behaviour locks. */
+/** Hybrid Protocol v2 (seal VO-AD96C92E8278, replacing v1 VO-6AB34363A676) behaviour locks. */
 class HybridProtocolTest {
     private val now = "2026-12-23T20:00:00Z"
     private val quoteA = "Alice: Paid R50,000 on 12/12/2026."
@@ -29,7 +29,7 @@ class HybridProtocolTest {
 
     private fun raw(
         textA: String = quoteA,
-        contradiction: String = "Alice states payment was made; Bob states no payment was made.",
+        contradiction: String = "These cannot both be true because Alice states payment was made and Bob states no payment was made.",
         title: String = "Payment contradiction",
         track: String? = null,
         tamper: AllegedTampering? = null,
@@ -63,22 +63,29 @@ class HybridProtocolTest {
     }
 
     @Test
-    fun unrelocatedPropositionFigureAndPageReference_failGateA() {
+    fun unrelocatedPropositionFigureAndPageReference_lineRemovedFindingKeptAndFlagged() {
         val figureRun = ConstitutionalExtractionEngine.runExtraction(
             constitution, listOf(doc()),
             Model(listOf(raw(contradiction = "Bob owed R99,999 instead."))),
             Reviewer(review())
         )
-        assertTrue(figureRun.manifest.findings.isEmpty())
-        assertContains(figureRun.manifest.rejections.single().reason, "date/figure")
+        assertEquals(1, figureRun.manifest.findings.size)
+        val flagged = figureRun.manifest.findings.single()
+        assertEquals("I", flagged.contextTier)
+        assertFalse(flagged.candidate.propositionVerified)
+        val fRej = figureRun.manifest.rejections.single { it.stage == "GATE_A_UNSUPPORTED_LINE" }
+        assertContains(fRej.reason, "date/figure")
+        assertFalse(figureRun.release.authorized)
+        assertTrue(figureRun.ledgerReport.contains("Bob owed R99,999 instead."))
 
         val pageRun = ConstitutionalExtractionEngine.runExtraction(
             constitution, listOf(doc()),
             Model(listOf(raw(contradiction = "As recorded on page 9, payment conflicted."))),
             Reviewer(review())
         )
-        assertTrue(pageRun.manifest.findings.isEmpty())
-        assertContains(pageRun.manifest.rejections.single().reason, "page reference")
+        assertEquals(1, pageRun.manifest.findings.size)
+        assertFalse(pageRun.manifest.findings.single().candidate.propositionVerified)
+        assertContains(pageRun.manifest.rejections.single { it.stage == "GATE_A_UNSUPPORTED_LINE" }.reason, "page reference")
     }
 
     @Test
@@ -106,7 +113,7 @@ class HybridProtocolTest {
         val crimDoc = doc(LegalTrack.CRIMINAL, crimText.toByteArray(), crimText).copy(
             pages = listOf(SealedPageText(1, crimText, Sha512.hash(crimText)))
         )
-        val crimRaw = raw(textA = criminalQuote, contradiction = "Charge count disputed.")
+        val crimRaw = raw(textA = criminalQuote, contradiction = "These cannot both be true because one states a charge count and the other disputes it.")
             .copy(sideB = RawSide("Bob", Anchor("DOC1", 1, "Bob: Disputed.")))
         val crimRun = ConstitutionalExtractionEngine.runExtraction(
             constitution, listOf(crimDoc), Model(listOf(crimRaw)),
@@ -139,7 +146,8 @@ class HybridProtocolTest {
         )
         assertTrue(attested.release.authorized)
         assertEquals(ConstitutionalExtractionEngine.STATUS_MATERIAL, attested.manifest.findings.single().states.materialityState)
-        assertContains(attested.releasedReport, "The verdict on any named person is for the court.")
+        assertEquals("The verdict on any named person is reserved for the court.", attested.releasedReport.trim().lines().last())
+        assertEquals("The verdict on any named person is reserved for the court.", attested.ledgerReport.trim().lines().last())
     }
 
     @Test

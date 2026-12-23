@@ -8,6 +8,7 @@ import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult
 import com.verumomnis.forensic.engine.ai.ExtractionGap
 import com.verumomnis.forensic.engine.ai.GemmaConstitutionalAiModel
 import com.verumomnis.forensic.engine.ai.HumanReviewer
+import com.verumomnis.forensic.engine.ai.LegalTrack
 import com.verumomnis.forensic.engine.ai.MissingHumanReviewer
 import com.verumomnis.forensic.engine.ai.NoStructuralInspector
 import com.verumomnis.forensic.engine.ai.SealedDocumentInput
@@ -45,8 +46,11 @@ object G3ReviewPass {
         originalBytes: (EvidenceDocument) -> ByteArray? = { it.originalBytes },
         coverageBinding: (EvidenceDocument) -> DocumentExtractionCoverage? = { null },
         /** Direct non-vault tests may reconstruct only when the declared hash authenticates the bytes. */
-        allowTextByteFallback: Boolean = true
+        allowTextByteFallback: Boolean = true,
+        track: String = LegalTrack.CIVIL,
+        corpusSealId: String? = null
     ): ReviewOutcome {
+        require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         val registry = G3CandidateRegistry(runtime.modelName)
         if (documents.isEmpty()) return ReviewOutcome(registry, status = "NO_SEALED_DOCUMENTS")
         if (!runtime.isAvailable()) return ReviewOutcome(registry, status = "NO_AI_MODEL")
@@ -61,6 +65,9 @@ object G3ReviewPass {
         }
 
         val sealed = documents.map { doc ->
+            if (doc.track != null && doc.track != track) {
+                return ReviewOutcome(registry, status = "TRACK_MISMATCH:${doc.evidenceId}")
+            }
             val vaulted = try {
                 originalBytes(doc)
             } catch (error: Exception) {
@@ -79,7 +86,7 @@ object G3ReviewPass {
             if (Sha512.hash(bytes) != doc.sha512) {
                 return ReviewOutcome(registry, status = "ORIGINAL_BYTES_HASH_MISMATCH:${doc.evidenceId}")
             }
-            bindDocument(doc, bytes, coverageBinding(doc))
+            bindDocument(doc, bytes, coverageBinding(doc), track, corpusSealId)
                 ?: return ReviewOutcome(registry, status = "SEALED_PAGE_BINDING_FAILED:${doc.evidenceId}")
         }
         val result = ConstitutionalExtractionEngine.runExtraction(
@@ -87,7 +94,8 @@ object G3ReviewPass {
             documents = sealed,
             model = GemmaConstitutionalAiModel(runtime),
             reviewer = reviewer,
-            structuralInspector = structuralInspector
+            structuralInspector = structuralInspector,
+            track = track
         )
         return ReviewOutcome(registry, constitutionalResult = result, status = result.status)
     }
@@ -95,7 +103,9 @@ object G3ReviewPass {
     private fun bindDocument(
         doc: EvidenceDocument,
         bytes: ByteArray,
-        persistedCoverage: DocumentExtractionCoverage?
+        persistedCoverage: DocumentExtractionCoverage?,
+        track: String,
+        corpusSealId: String?
     ): SealedDocumentInput? {
         val isPdf = doc.type.equals("pdf", true) || doc.type.equals("application/pdf", true) ||
             doc.fileName.endsWith(".pdf", true)
@@ -136,11 +146,12 @@ object G3ReviewPass {
         return SealedDocumentInput(
             id = doc.evidenceId,
             title = doc.fileName,
-            sealId = "SHA512-${doc.sha512.take(16)}",
+            sealId = doc.sealId?.takeIf { it.isNotBlank() } ?: corpusSealId ?: "VAULT-CORPUS-${doc.sha512.take(16)}",
             originalSha512 = doc.sha512,
             pages = pages,
             gaps = gaps,
-            originalBytes = bytes
+            originalBytes = bytes,
+            track = track
         )
     }
 

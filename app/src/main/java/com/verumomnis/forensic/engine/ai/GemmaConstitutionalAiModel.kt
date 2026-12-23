@@ -101,6 +101,10 @@ class GemmaConstitutionalAiModel(
         appendLine(request.constitution.text)
         appendLine("END GOVERNING CONSTITUTION")
         appendLine("INSTRUCTION: ${request.instruction}")
+        appendLine("LEGAL TRACK: ${request.document.track} — extract only ${request.document.track}-track material; never borrow content across civil and criminal tracks.")
+        appendLine("Gate A is byte-for-byte: quote must be an exact unique substring of the sealed page (no paraphrase, no ellipses, no normalisation).")
+        appendLine("Every date, figure (amount/number) and page reference in title and contradiction MUST appear inside the quoted text (and page references must match anchored page numbers).")
+        appendLine("allegedTampering is an integrity signal only; the engine's structural inspection decides whether alteration is established.")
         val secondDocument = request.comparisonDocument
         val secondWindow = request.comparisonWindow
         if (secondDocument == null || secondWindow == null) {
@@ -123,7 +127,7 @@ class GemmaConstitutionalAiModel(
         appendLine("OUTPUT ONLY ONE JSON OBJECT with this shape (sideB is omitted for a standalone finding):")
         val sideBDocument = secondDocument ?: request.document
         val sideBWindow = secondWindow ?: request.window
-        appendLine("""{"candidates":[{"id":"...","title":"...","classification":"D","sideA":{"actor":"...","anchor":{"documentId":"${request.document.id}","page":${request.window.page},"quote":"exact source quote"}},"sideB":{"actor":"...","anchor":{"documentId":"${sideBDocument.id}","page":${sideBWindow.page},"quote":"exact opposing quote"}},"contradiction":"standalone material proposition or paired conflict","allegedTampering":null,"legalProposals":[]}]}""")
+        appendLine("""{"candidates":[{"id":"...","title":"...","classification":"D","sideA":{"actor":"...","anchor":{"documentId":"${request.document.id}","page":${request.window.page},"quote":"exact source quote"}},"sideB":{"actor":"...","anchor":{"documentId":"${sideBDocument.id}","page":${sideBWindow.page},"quote":"exact opposing quote"}},"contradiction":"standalone material proposition or paired conflict","track":"${request.document.track}","allegedTampering":null,"legalProposals":[]}]}""")
     }
 
     private fun StringBuilder.appendSealedSource(

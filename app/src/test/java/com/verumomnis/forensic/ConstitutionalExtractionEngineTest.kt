@@ -49,7 +49,7 @@ class ConstitutionalExtractionEngineTest {
         id = id, title = "Payment contradiction", classification = "D",
         sideA = RawSide(actorA, Anchor("DOC1", 1, textA)),
         sideB = RawSide(actorB, Anchor("DOC1", 1, textB)),
-        contradiction = "The two speakers make opposing payment statements.",
+        contradiction = "These cannot both be true because Alice states payment was made and Bob states no payment was made.",
         allegedTampering = tampering
     )
 
@@ -125,13 +125,18 @@ class ConstitutionalExtractionEngineTest {
         assertNotEquals(result.release.reportPrefixSha512, result.release.completeReportSha512)
         assertEquals(2, result.manifest.modelResponseSha512.size)
         with(result.releasedReport) {
-            assertContains(this, "DOCUMENTED FINDINGS — PRESENCE IN SEALED BUNDLE VERIFIED")
+            assertContains(this, "CONTRADICTION REGISTER")
             assertContains(this, "[D] 1. Payment contradiction")
-            assertContains(this, "Alice and Bob")
-            assertContains(this, "sealed page 1")
-            assertContains(this, "Test Act 1 of 2026, section 2")
-            assertContains(this, "Step 5 — Decision trail")
+            assertContains(this, "Alice")
+            assertContains(this, "Bob")
+            assertContains(this, "PDF page 1")
+            assertContains(this, "These cannot both be true because")
+            assertEquals(com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.FINAL_LINE, trim().lines().last())
         }
+        assertTrue(result.ledgerReport.contains("Test Act 1 of 2026, section 2"))
+        assertTrue(result.ledgerReport.contains("Step 5 — Decision trail"))
+        assertEquals(Sha512.hash(result.releasedReport), result.release.completeReportSha512)
+        assertEquals(Sha512.hash(result.ledgerReport), result.manifest.ledgerSha512)
     }
 
     @Test
@@ -162,7 +167,7 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun standaloneStatement_outsideSuppliedWindow_isRejected() {
+    fun standaloneStatement_onOtherPageOfSealedBundle_isKeptWithCorrectPageNoted() {
         val text = standaloneCandidate().sideA.anchor.quote
         val doc = multiPageDocument("DOC1", listOf("unrelated first page", text))
         val raw = standaloneCandidate()
@@ -171,10 +176,13 @@ class ConstitutionalExtractionEngineTest {
             constitution, listOf(doc), model, FakeReviewer(review())
         )
 
-        assertTrue(result.manifest.findings.isEmpty())
-        assertEquals(2, result.manifest.rejections.size)
-        assertTrue(result.manifest.rejections.all { it.reason.contains("outside the sealed page") })
-        assertTrue(model.attackRequests.isEmpty())
+        assertEquals(1, result.manifest.findings.size)
+        val anchor = result.manifest.findings.single().candidate.sideA
+        assertEquals(2, anchor.page)
+        assertEquals(1, anchor.citedPage)
+        assertEquals("EXACT_OTHER_PAGE", anchor.matchMethod)
+        assertContains(anchor.pageCorrectionNote, "PDF page 2")
+        assertTrue(model.attackRequests.isNotEmpty())
     }
 
     @Test
@@ -247,10 +255,15 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun sameResolvedOccurrenceOnBothSides_isRejected() {
+    fun sameResolvedOccurrenceOnBothSides_dropsRepeatedPairLineKeepsFinding() {
         val result = run(raw = listOf(candidate(textB = quoteA, actorB = "Alice")))
-        assertTrue(result.manifest.findings.isEmpty())
-        assertContains(result.manifest.rejections.single().reason, "distinct sealed source occurrences")
+        assertEquals(1, result.manifest.findings.size)
+        val finding = result.manifest.findings.single()
+        assertNull(finding.candidate.sideB)
+        assertEquals("I", finding.contextTier)
+        assertContains(finding.contextReason, "identical sealed occurrence")
+        assertTrue(result.manifest.rejections.any { it.stage == "GATE_A_UNSUPPORTED_LINE" && it.reason.contains("identical sealed occurrence") })
+        assertFalse(result.release.authorized)
     }
 
     @Test
@@ -266,39 +279,36 @@ class ConstitutionalExtractionEngineTest {
         )
         assertEquals(setOf(1, 2), result.manifest.findings.map { it.candidate.sideA.page }.toSet())
         assertEquals(2, result.manifest.findings.size)
-        assertEquals(2, result.manifest.rejections.count {
-            it.stage == "GATE_A" && it.reason.contains("outside the sealed window")
-        })
-        assertEquals(0, result.manifest.rejections.count { it.stage == "DEDUPLICATION" })
+        assertEquals(2, result.manifest.rejections.count { it.stage == "DEDUPLICATION" })
+        assertTrue(result.release.checks.first { it.name == "ZERO_SILENT_DROPS" }.passed)
     }
 
     @Test
-    fun candidateUsingTextOutsideBothSuppliedWindows_isRejectedEvenThoughItExistsInCorpus() {
+    fun quoteOnCitedSealedPage_isVerifiedAgainstSealedSourceAndDeduplicated() {
         val doc = multiPageDocument("DOC1", listOf(quoteA, quoteB))
         val raw = candidate().copy(sideB = RawSide("Bob", Anchor("DOC1", 2, quoteB)))
-        // The single-page model response may not smuggle in page two through relocation.
         val model = FakeModel(listOf(raw))
         val result = ConstitutionalExtractionEngine.runExtraction(
             constitution, listOf(doc), model, FakeReviewer(review())
         )
-        assertTrue(result.manifest.findings.isEmpty())
-        assertEquals(2, result.manifest.rejections.size)
-        assertTrue(result.manifest.rejections.all {
-            it.stage == "GATE_A" && it.reason.contains("outside the sealed window")
-        })
+        assertEquals(1, result.manifest.findings.size)
+        assertEquals(2, result.manifest.findings.single().candidate.sideB!!.page)
+        assertTrue(result.manifest.rejections.all { it.stage == "DEDUPLICATION" })
+        assertTrue(result.manifest.rejections.all { it.reason.isNotBlank() })
     }
 
     @Test
-    fun overLimitAnchor_isRejectedBeforeAntithesis() {
+    fun overLimitAnchor_isRetainedWithBoundedContext() {
         val longQuote = "Alice: " + "x".repeat(1501)
         val raw = candidate(textA = longQuote)
         val model = FakeModel(listOf(raw))
         val result = ConstitutionalExtractionEngine.runExtraction(
             constitution, listOf(document("$longQuote\n$quoteB")), model, FakeReviewer(review())
         )
-        assertTrue(result.manifest.findings.isEmpty())
-        assertContains(result.manifest.rejections.single().reason, "antithesis budget")
-        assertTrue(model.attackRequests.isEmpty())
+        assertEquals(1, result.manifest.findings.size)
+        assertEquals(longQuote, result.manifest.findings.single().candidate.sideA.sourceText)
+        assertTrue(model.attackRequests.isNotEmpty())
+        assertTrue(model.attackRequests.all { it.comparisonWindow!!.text.length <= 1500 })
     }
 
     @Test
@@ -330,30 +340,39 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun nonByteExactQuote_isRejectedByGateA() {
+    fun nonByteExactQuote_lineRemovedFindingRetainedFlaggedAndLogged() {
         val curly = "Alice: “Payment was   made in full.”"
         val normalized = "payment was made in full."
         val text = "$curly\n$quoteB"
         val raw = candidate(textA = normalized)
         val result = run(raw = listOf(raw), document = document(text))
         assertTrue(result.manifest.findings.isEmpty())
-        assertEquals("GATE_A", result.manifest.rejections.single().stage)
+        assertEquals(1, result.manifest.retainedFlagged.size)
+        val rej = result.manifest.rejections.single { it.stage == "GATE_A_UNSUPPORTED_LINE" }
+        assertEquals(listOf(normalized, quoteB), rej.citedQuotes)
+        assertTrue(result.ledgerReport.contains(normalized))
+        assertFalse(result.release.authorized)
     }
 
     @Test
-    fun repeatedExactQuote_isRejectedAsAmbiguous() {
+    fun repeatedExactQuote_isHeldAmbiguousInRetainedFlaggedNeverDeleted() {
         val text = "$quoteA\n$quoteA\n$quoteB"
         val result = run(document = document(text))
         assertTrue(result.manifest.findings.isEmpty())
-        assertEquals("GATE_A", result.manifest.rejections.single().stage)
-        assertEquals(2, result.manifest.rejections.single().citedQuotes.size)
+        assertEquals(1, result.manifest.retainedFlagged.size)
+        val rej = result.manifest.rejections.single { it.stage == "GATE_A_UNSUPPORTED_LINE" }
+        assertEquals(2, rej.citedQuotes.size)
+        assertTrue(result.ledgerReport.contains(quoteA))
     }
 
     @Test
-    fun blankReviewerReasons_withholdsFindingAndDoesNotLanguageFilter() {
+    fun blankReviewerReasons_closesReleaseGateButKeepsReportAndFindingReadable() {
         val result = run(review = review(reasons = listOf(" ")))
         assertFalse(result.release.authorized)
-        assertTrue(result.releasedReport.isEmpty())
+        assertTrue(result.releasedReport.isNotBlank())
+        assertTrue(result.ledgerReport.isNotBlank())
+        assertEquals(1, result.manifest.findings.size)
+        assertTrue(result.releasedReport.contains(ConstitutionalExtractionEngine.STATUS_PENDING))
         assertTrue(result.withholdingReasons.any { it.startsWith("REVIEW_RECORD_AND_DECISION_TRAIL") })
         assertFalse(result.release.checks.any { it.name == "BREATHALYZER_LANGUAGE" })
     }
@@ -383,11 +402,16 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun anyFailRejectsCandidate() {
+    fun anyFailFlagsAndRetainsCandidateWithReason_neverDeletes() {
         val result = run(review = review(verdict = "FAIL", reasons = listOf("The surrounding paragraph reconciles the statements.")))
-        assertTrue(result.manifest.findings.isEmpty())
-        assertEquals("INDEPENDENT_REVIEW", result.manifest.rejections.single().stage)
-        assertContains(result.manifest.rejections.single().reason, "reconciles")
+        assertEquals(1, result.manifest.findings.size)
+        val finding = result.manifest.findings.single()
+        assertEquals("I", finding.contextTier)
+        assertFalse(result.release.authorized)
+        val failure = result.manifest.rejections.single { it.stage == "INDEPENDENT_REVIEW" }
+        assertContains(failure.reason, "reconciles")
+        assertContains(result.ledgerReport, "reconciles")
+        assertTrue(result.releasedReport.contains("never cut", ignoreCase = true))
     }
 
     @Test
@@ -412,15 +436,16 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun twoInsufficientLanes_downgradeToSignalNotVerifiedFinding() {
+    fun twoInsufficientLanes_stayPendingAndCloseReleaseGateWithoutBlockingReadableReport() {
         val result = run(
             attack = AntithesisResult("INSUFFICIENT", listOf("Attack inconclusive."), "a".repeat(128)),
             review = review(verdict = "INSUFFICIENT")
         )
-        assertTrue(result.release.authorized)
+        assertFalse(result.release.authorized)
         assertTrue(result.manifest.findings.single().disclosedSignal)
         assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, result.status)
-        assertContains(result.releasedReport, "DISCLOSED SIGNALS")
+        assertContains(result.releasedReport, ConstitutionalExtractionEngine.STATUS_PENDING)
+        assertEquals(ConstitutionalExtractionEngine.FINAL_LINE, result.releasedReport.trim().lines().last())
     }
 
     @Test

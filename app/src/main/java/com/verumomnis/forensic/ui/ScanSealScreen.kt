@@ -223,6 +223,46 @@ fun ScanSealScreen(
                     viewModel.clearScanSeal()
                 }
             }
+            // Plain-text seal record (website and new Android cover QR codes).
+            // The record is shown as text; the online check is offered, never
+            // opened automatically, and this screen still gives no verdict.
+            raw != null && payload == null &&
+                com.verumomnis.forensic.seal.CoverSealRecord.parse(raw) != null -> {
+                val record = com.verumomnis.forensic.seal.CoverSealRecord.parse(raw)!!
+                Spacer(Modifier.height(20.dp))
+                CoverRecordCard(record)
+                Spacer(Modifier.height(16.dp))
+                val link = record.verifyUrl
+                if (online && link != null) {
+                    VerumPrimaryButton(
+                        label = "Verify on verumglobal.foundation",
+                        onClick = { openUrl(context, link) { launchFailed = true } },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (launchFailed) {
+                        Spacer(Modifier.height(8.dp))
+                        BrowserLaunchFailedNote(link)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                } else if (!online) {
+                    OfflineNote()
+                    Spacer(Modifier.height(10.dp))
+                }
+                VerumSecondaryButton(
+                    label = if (copied) "Copied" else "Copy record",
+                    onClick = {
+                        copyToClipboard(context, raw)
+                        copied = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                ScanAgainButton {
+                    rawQr = null
+                    copied = false
+                    viewModel.clearScanSeal()
+                }
+            }
             // Legacy raw-JSON seal QR — the site verify page has a paste panel.
             raw != null && raw.trimStart().startsWith("{") && raw.contains("verum-omnis-seal") -> {
                 Spacer(Modifier.height(20.dp))
@@ -449,6 +489,48 @@ private fun LegacyPayloadCard(raw: String) {
         label = "LEGACY SEAL PAYLOAD",
         body = raw.take(220) + if (raw.length > 220) "…" else ""
     )
+}
+
+@Composable
+private fun CoverRecordCard(record: com.verumomnis.forensic.seal.CoverSealRecord.Parsed) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(VoSurfaceAlt.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+            .border(1.dp, VoBorder, RoundedCornerShape(16.dp))
+            .padding(16.dp)
+    ) {
+        Text(
+            "SEAL RECORD FROM THE QR CODE",
+            fontFamily = JetBrainsMono,
+            fontSize = 11.sp,
+            letterSpacing = 1.sp,
+            color = VoGold
+        )
+        Spacer(Modifier.height(8.dp))
+        val rows = listOfNotNull(
+            record.sealId?.let { "Seal" to it },
+            record.sealedAt?.let { "Sealed" to it },
+            record.pages?.let { "Pages" to it },
+            record.sha512?.let { (record.sha512Label ?: "SHA-512") to it },
+            record.sealType?.let { "Seal type" to it }
+        )
+        for ((k, v) in rows) {
+            Text(k, color = VoTextMuted, fontSize = 11.sp)
+            Text(v, color = VoTextPrimary, fontFamily = JetBrainsMono, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+        }
+        if (record.verifyUrl != null) {
+            Text("Verify online", color = VoTextMuted, fontSize = 11.sp)
+            Text(record.verifyUrl, color = VoAccentBlue, fontFamily = JetBrainsMono, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+        }
+        Text(
+            "Read from the scanned code as printed. Upload the sealed PDF at the Verification Hub to check it.",
+            color = VoTextMuted,
+            fontSize = 12.sp
+        )
+    }
 }
 
 @Composable

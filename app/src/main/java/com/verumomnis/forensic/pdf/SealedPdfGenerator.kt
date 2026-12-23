@@ -27,6 +27,8 @@ object SealedPdfGenerator {
                 SealedPageRenderer.PAGE_WIDTH, SealedPageRenderer.PAGE_HEIGHT, pageNumber++
             ).create()
             val page = document.startPage(info)
+            // Plain-text seal record, the same form as the website front-cover QR,
+            // with the verification link kept inside the text.
             val qrPayload = if (content.sealHash.isNotBlank()) {
                 val meta = content.sealMetadata ?: SealMetadataCodec.collect(
                     SealMetadataCodec.SealMetadataInput(
@@ -34,7 +36,26 @@ object SealedPdfGenerator {
                         sealType = "private"
                     )
                 )
-                SealMetadataCodec.buildVerifyUrl(content.sealHash, meta)
+                val sealedAtMs = runCatching { java.time.Instant.parse(content.createdAt).toEpochMilli() }
+                    .getOrDefault(meta.t)
+                val shortcode = content.shortcode.trim()
+                com.verumomnis.forensic.seal.CoverSealRecord.build(
+                    com.verumomnis.forensic.seal.CoverSealRecord.Input(
+                        sealId = if (shortcode.startsWith("VO-", ignoreCase = true)) shortcode.uppercase()
+                            else if (shortcode.isNotBlank()) "VO-" + shortcode.uppercase() else "n/a",
+                        timestampMs = sealedAtMs,
+                        pages = content.paginate().size + 1,
+                        hasCover = true,
+                        sha512 = content.sealHash,
+                        sealType = meta.type,
+                        org = meta.org,
+                        verifyUrl = SealMetadataCodec.buildVerifyUrl(content.sealHash, meta),
+                        gps = meta.gps,
+                        gpsAccuracyM = meta.acc,
+                        device = meta.dev,
+                        identity = meta.id
+                    )
+                )
             } else null
             val qrCode = qrPayload?.let { QrCodeGenerator.generate(it, 256) }
             SealedPageRenderer.drawCover(page.canvas, cover, watermark, logo, content.sealFooter, qrCode)

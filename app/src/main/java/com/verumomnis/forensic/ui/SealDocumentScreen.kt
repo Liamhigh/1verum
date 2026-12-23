@@ -199,6 +199,24 @@ fun SealDocumentScreen(
                 !state.sealPdfLoading && state.sealResult == null) {
             SealingModeSelector(selected = state.sealMode, onSelect = viewModel::setSealMode)
             if (state.sealMode == "forensic") {
+                var selectedTrack by remember { mutableStateOf(com.verumomnis.forensic.engine.ai.LegalTrackSelection.current) }
+                Spacer(Modifier.height(14.dp))
+                Label("Legal track — kept separate in every document")
+                ModeCard(
+                    icon = Icons.Filled.Shield,
+                    title = "Civil track",
+                    body = "Civil extraction and civil contradictions only. Criminal-track content is never borrowed into this document.",
+                    active = selectedTrack == "CIVIL",
+                    onClick = { selectedTrack = "CIVIL"; com.verumomnis.forensic.engine.ai.LegalTrackSelection.set("CIVIL") }
+                )
+                Spacer(Modifier.height(8.dp))
+                ModeCard(
+                    icon = Icons.Filled.Shield,
+                    title = "Criminal track",
+                    body = "Criminal extraction and criminal contradictions only. Findings are stated as fact once verified; verdicts belong to the court.",
+                    active = selectedTrack == "CRIMINAL",
+                    onClick = { selectedTrack = "CRIMINAL"; com.verumomnis.forensic.engine.ai.LegalTrackSelection.set("CRIMINAL") }
+                )
                 Spacer(Modifier.height(14.dp))
                 CaseVenueSelector(
                     selectedVenueCode = state.selectedVenueCode,
@@ -527,7 +545,7 @@ private fun SealingModeSelector(selected: String, onSelect: (String) -> Unit) {
         ModeCard(
             icon = Icons.Filled.Search,
             title = "Seal document with forensic report",
-            body = "Everything above, plus on-device Nine-Brain analysis and a separate sealed forensic report PDF. Document content stays on your device.",
+            body = "Everything above, plus Hybrid Protocol analysis: AI as paralegal under Constitution v8.0 reads the sealed input, the deterministic engine verifies quotations and file structure, and human review completes findings. Content stays on your device.",
             active = selected == "forensic",
             onClick = { onSelect("forensic") }
         )
@@ -836,7 +854,7 @@ private fun PasswordSection(
         ) {
             Checkbox(
                 checked = enabled,
-                onCheckedChange = { onToggle(it); expanded = it },
+                onCheckedChange = { onToggle(it); expanded = !enabled },
                 colors = CheckboxDefaults.colors(checkedColor = VoGold, checkmarkColor = VoBackground, uncheckedColor = VoBorder)
             )
             Spacer(Modifier.width(6.dp))

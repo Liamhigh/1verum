@@ -116,7 +116,7 @@ object ReportGenerator {
                 appendLine("   Claim B: \"${c.claimB.text}\"")
                 appendLine("            (${c.claimB.source})")
                 appendLine("   Legal significance: ${c.legalSignificance}")
-                appendLine("   Applicable law: ${c.applicableLaw.joinToString("; ")}")
+                appendLine("   Applicable law: ${c.legalReferences.joinToString("; ")}")
                 appendLine("   Confidence: ${c.confidence}")
                 appendLine()
             }
@@ -206,16 +206,24 @@ object ReportGenerator {
             sourceProvenance.forEach { appendLine("- $it") }
             appendLine()
         }
-        appendLine("HYBRID PROTOCOL — PRIMARY CONSTITUTIONAL FINDINGS (AI AS PARALEGAL; ENGINE AS VERIFIER)")
+        appendLine("HYBRID PROTOCOL v2 (SEAL VO-AD96C92E8278) — PRIMARY CONSTITUTIONAL FINDINGS (AI AS PARALEGAL; ENGINE AS VERIFIER)")
         if (constitutionalAi != null) {
+            appendLine("Governing method: Hybrid Protocol v2 (seal ${constitutionalAi.manifest.protocolSealId}), replacing Hybrid Protocol v1 (VO-6AB34363A676).")
             appendLine("Track: ${constitutionalAi.manifest.track} | Run status: $constitutionalAiStatus")
+            appendLine("Anchoring: not performed")
+            appendLine("Verify at verumglobal.foundation/verify.html")
+            appendLine("Release gate: ${if (constitutionalAi.release.authorized) "OPEN (human review and release recorded)" else "CLOSED (until identifiable humans review and release the output)"}")
             appendLine("Three states are never collapsed: engine-accepted, constitutionally verified, legally material.")
-            appendLine("Engine-accepted items: ${constitutionalAi.manifest.findings.size} | Constitutionally verified: ${constitutionalAi.manifest.findings.count { !it.disclosedSignal }} | Legally material: ${constitutionalAi.manifest.findings.count { it.states.materialityState == com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.STATUS_MATERIAL }}")
+            appendLine("Engine-accepted items: ${constitutionalAi.manifest.findings.size} | Constitutionally verified: ${constitutionalAi.manifest.findings.count { it.states.constitutionalState == com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.STATUS_VERIFIED }} | Legally material: ${constitutionalAi.manifest.findings.count { it.states.materialityState == com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.STATUS_MATERIAL }}")
             if (constitutionalAi.releasedReport.isNotBlank()) {
-                appendLine(constitutionalAi.releasedReport)
+                // The readable Report (§09); its internal status line carries the run state.
+                appendLine(constitutionalAi.releasedReport.removeSuffix(com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.FINAL_LINE).trimEnd())
             } else {
                 appendLine("Release withheld until sealed-bundle membership, antithesis, human review records and the persisted decision trail all verify.")
                 constitutionalAi.withholdingReasons.forEach { appendLine("   - $it") }
+            }
+            if (constitutionalAi.ledgerReport.isNotBlank()) {
+                appendLine("Companion complete record (The Ledger) SHA-512: ${com.verumomnis.forensic.crypto.Sha512.hash(constitutionalAi.ledgerReport)}")
             }
         } else {
             appendLine("Hybrid Protocol AI extraction status: $constitutionalAiStatus. No AI finding is released in this report.")
@@ -276,7 +284,7 @@ object ReportGenerator {
             appendLine("   No actor profiles available.")
         } else {
             actorProfiles.forEach { (person, score, flags) ->
-                appendLine("   - $person · Case-association indicator (heuristic only): ${"%.1f" .format(score)}/10 · Flags: ${flags.joinToString(", ")}")
+                appendLine("   - $person · Flags: ${flags.joinToString(", ").ifEmpty { "none recorded" }}")
             }
         }
         appendLine()
@@ -317,7 +325,7 @@ object ReportGenerator {
                         }
                     }
                 }
-                appendLine("      Confidence: ${c.confidence} · Council: ACCEPTED (${c.confirmingBrains.joinToString(", ").ifEmpty { "B1 only" }})")
+                appendLine("      Council: ACCEPTED (${c.confirmingBrains.joinToString(", ").ifEmpty { "B1 only" }}) — screening corroboration label, not a confidence score")
                 appendLine()
             }
         }
@@ -366,12 +374,12 @@ object ReportGenerator {
         appendLine("6. POTENTIAL LEGAL HYPOTHESES — SCREENING INDICATORS, NOT LEGAL FINDINGS")
         offenceMatrix.forEach {
             appendLine("   - ${it.person}: automated interpretation — ${it.offence}")
-            appendLine("     Legal hypothesis / review: ${it.applicableLaw.joinToString("; ")} | Evidence: ${it.evidenceAnchor} | ${it.confidence}")
+            appendLine("     Legal hypothesis / review: ${it.applicableLaw.joinToString("; ")} | Evidence: ${it.evidenceAnchor}")
         }
         appendLine()
         findings.financial?.let { fin ->
             appendLine("7. FINANCIAL ANALYSIS")
-            fin.companyTax?.let { appendLine("   Company tax (${it.jurisdiction}): taxable R%,.2f @ %.0f%% = R%,.2f".format(it.taxableIncome, it.rate * 100, it.taxLiability)) }
+            fin.companyTax?.let { appendLine("   Company tax (${it.jurisdiction}): taxable R%,.2f -> estimated R%,.2f (tax percentage omitted per Hybrid Protocol v2 §10)".format(it.taxableIncome, it.taxLiability)) }
             fin.flaggedAnomalies.forEach { appendLine("   Anomaly: $it") }
             fin.reviewObservations.forEach { appendLine("   Review observation (not an adverse finding): $it") }
             appendLine()
@@ -381,7 +389,7 @@ object ReportGenerator {
             (b.gaslighting + b.manipulation + b.stress).forEach {
                 appendLine("   [${it.severity}] ${it.type}: \"${it.trigger}\" — ${it.evidenceId}")
             }
-            appendLine("   Behavioural score: ${"%.2f".format(b.score)}")
+            appendLine("   Behavioural signals above are keyword/category matches only; no behavioural score is stated (Hybrid Protocol v2 §10).")
             appendLine()
         }
         findings.audio?.let { a ->
@@ -446,7 +454,16 @@ object ReportGenerator {
             constitutionalAi.manifest.coverageWarnings.forEach { appendLine("   Coverage warning: $it") }
         }
         appendLine()
+        if (deviceId.isNotBlank() || publicKeyFingerprint.isNotBlank()) {
+            appendLine()
+            appendLine("14. OPERATOR / DEVICE IDENTITY")
+            if (deviceId.isNotBlank()) appendLine("   Device ID: ${deviceId.take(16)}…")
+            if (publicKeyFingerprint.isNotBlank()) appendLine("   Public key fingerprint: ${publicKeyFingerprint.take(24)}…")
+            appendLine("   Cryptographic identity proof is bound to the seal record covering this report.")
+        }
+
         appendLine("13. DECLARATION")
+        appendLine("   Deterministic Nine-Brain screening outputs are not proven facts, legal findings, or legal advice. Human review of the cited source material is required. Documentary facts verified in the constitutional record above are anchored to relocated sealed quotes, not screening labels.")
         appendLine("   Human-fed sealed inputs; AI as paralegal under the Constitution; the engine as verifier; findings as fact; verdicts to the court. Constitutionally verified findings above carry byte-for-byte relocated quotations, an antithesis record and a human review record. Integrity signals that lack structural proof are not stated as tampering. No court endorsed, validated, or approved the platform, the Constitution, or the method.")
         // States what actually ran, never what was hoped for. This previously read
         // "Triple-verified (Gemma 3 · communicator · Nine-Brain)" on every report,
@@ -462,14 +479,8 @@ object ReportGenerator {
             appendLine("   Deterministic Nine-Brain analysis. AI narrative not performed on this device.")
             appendLine("   No language-model verification is claimed for these findings.")
         }
-        appendLine("   These findings are sealed under SHA-512. They cannot be changed. The verdict on any named person is for the court.")
-        if (deviceId.isNotBlank() || publicKeyFingerprint.isNotBlank()) {
-            appendLine()
-            appendLine("14. OPERATOR / DEVICE IDENTITY")
-            if (deviceId.isNotBlank()) appendLine("   Device ID: ${deviceId.take(16)}…")
-            if (publicKeyFingerprint.isNotBlank()) appendLine("   Public key fingerprint: ${publicKeyFingerprint.take(24)}…")
-            appendLine("   Cryptographic identity proof is bound to the seal record covering this report.")
-        }
+        appendLine("   These findings are sealed under SHA-512. They cannot be changed.")
+        appendLine(com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.FINAL_LINE)
     }
 
     private data class CategoryRow(

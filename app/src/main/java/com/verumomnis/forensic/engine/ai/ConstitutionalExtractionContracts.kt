@@ -3,7 +3,7 @@ package com.verumomnis.forensic.engine.ai
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
-/** Legal track separation (Hybrid Protocol): civil and criminal tracks never mix. */
+/** Legal track separation (Hybrid Protocol v2, §10): civil and criminal tracks never mix. */
 object LegalTrack {
     const val CIVIL = "CIVIL"
     const val CRIMINAL = "CRIMINAL"
@@ -55,6 +55,10 @@ data class LegalProposal(
     val authoritativeUrl: String = ""
 )
 
+/**
+ * AI extraction output (Hybrid Protocol v2). Every new field has a default so strict
+ * JSON decoding never forces an invented value (§08: never invent a field).
+ */
 @Serializable
 data class RawCandidate(
     val id: String,
@@ -62,13 +66,22 @@ data class RawCandidate(
     /** D = documentary, I = inference, E = extraction/integrity observation. */
     val classification: String,
     val sideA: RawSide,
-    /** Null for a material single-source finding; present for a paired contradiction. */
+    /** Null for a material single-source finding; present for a paired candidate. */
     val sideB: RawSide? = null,
-    /** A standalone finding's material proposition, or the conflict for a paired candidate. */
+    /** A standalone finding's material proposition, or the paired conflict / "These cannot both be true because ..." sentence. */
     val contradiction: String,
     val allegedTampering: AllegedTampering? = null,
     val legalProposals: List<LegalProposal> = emptyList(),
-    val track: String? = null
+    val track: String? = null,
+    /** CONTRADICTION, FINDING or BACKGROUND_CLAUSE (blank = engine infers from sideB). */
+    val entryType: String = "",
+    /** Why a paired entry is held as [I] context when both quotes can be true (§06). */
+    val reconciliationReason: String = "",
+    val documentType: String = "",
+    val recipient: String = "",
+    val subject: String = "",
+    val clause: String = "",
+    val anchorDate: String = ""
 )
 
 @Serializable
@@ -93,7 +106,9 @@ data class SealedDocumentInput(
     val pages: List<SealedPageText>,
     val gaps: List<ExtractionGap> = emptyList(),
     @Transient val originalBytes: ByteArray = ByteArray(0),
-    val track: String = LegalTrack.CIVIL
+    val track: String = LegalTrack.CIVIL,
+    /** True only when a real OpenTimestamps (.ots) receipt exists for this document (§03, §10). */
+    val hasOtsReceipt: Boolean = false
 )
 
 @Serializable
@@ -142,7 +157,10 @@ data class ExtractionRequest(
 data class ModelExtractionBatch(
     val candidates: List<RawCandidate> = emptyList(),
     val rawResponseSha512: String = "",
-    val failure: String? = null
+    val failure: String? = null,
+    val missingDocuments: List<String> = emptyList(),
+    /** The AI's paralegal reading of the bundle; the engine adds nothing to it (§09). */
+    val executiveSynthesis: String = ""
 )
 
 @Serializable
@@ -196,7 +214,10 @@ data class ResolvedAnchor(
     val startOffset: Int,
     val endOffset: Int,
     val quoteSha512: String,
-    val matchMethod: String
+    val matchMethod: String,
+    /** Page originally cited by the AI; equals [page] unless cross-page relocation applied (§07). */
+    val citedPage: Int = 0,
+    val pageCorrectionNote: String = ""
 )
 
 @Serializable
@@ -216,7 +237,19 @@ data class Candidate(
     val structuralProof: StructuralProof? = null,
     val legalProposals: List<LegalProposal> = emptyList(),
     val track: String = LegalTrack.CIVIL,
-    val tamperSignalNote: String = ""
+    val tamperSignalNote: String = "",
+    val entryType: String = "FINDING",
+    /** True when B negates A is stated explicitly as "cannot both be true because ..." (§06). */
+    val dTestPassed: Boolean = false,
+    val reconciliationReason: String = "",
+    /** False when an unsupported proposition line was removed and logged (§07). */
+    val propositionVerified: Boolean = true,
+    val sideBRemovedReason: String = "",
+    val documentType: String = "",
+    val recipient: String = "",
+    val subject: String = "",
+    val clause: String = "",
+    val anchorDate: String = ""
 )
 
 @Serializable
@@ -253,7 +286,10 @@ data class Finding(
     val review: IndependentReviewRecord?,
     val verification: TripleVerificationRecord,
     val disclosedSignal: Boolean = false,
-    val states: FindingStates = FindingStates("", "", "")
+    val states: FindingStates = FindingStates("", "", ""),
+    /** "D" for verified two-sided contradictions; "I" for context entries (never cut, §06/§07). */
+    val contextTier: String = "D",
+    val contextReason: String = ""
 )
 
 @Serializable
@@ -264,6 +300,23 @@ data class RejectionRecord(
     val reason: String,
     val citedPages: List<Int> = emptyList(),
     val citedQuotes: List<String> = emptyList()
+)
+
+/** A finding kept and flagged because its primary quotation could not be relocated (§07). */
+@Serializable
+data class RetainedFlaggedFinding(
+    val candidateId: String,
+    val title: String,
+    val originalClassification: String,
+    val tier: String = "I",
+    val proposition: String,
+    val actorA: String,
+    val actorB: String? = null,
+    val citedPageA: Int,
+    val citedPageB: Int? = null,
+    val track: String,
+    val reason: String,
+    val removedLines: List<String> = emptyList()
 )
 
 @Serializable
@@ -331,18 +384,32 @@ data class RunManifest(
     val sourceSealIds: Map<String, String> = emptyMap(),
     val decisionTrail: List<DecisionTrailRecord> = emptyList(),
     val decisionTrailSha512: String = "",
-    val chronology: List<ChronologyEntry> = emptyList()
+    val chronology: List<ChronologyEntry> = emptyList(),
+    val protocolSealId: String = "VO-AD96C92E8278",
+    val protocolVersion: String = "2",
+    val anchoringStatus: String = "Anchoring: not performed",
+    val retainedFlagged: List<RetainedFlaggedFinding> = emptyList(),
+    val missingDocuments: List<String> = emptyList(),
+    val executiveSynthesis: String = "",
+    /** Raw candidates excluded at Gate A structural checks or deduplicated (each in rejections). */
+    val excludedCandidateCount: Int = 0,
+    val ledgerSha512: String = ""
 )
 
 @Serializable
 data class ConstitutionalExtractionResult(
     val status: String,
     val manifest: RunManifest,
-    /** Empty unless every release check passes. Withheld AI findings are never printed. */
+    /**
+     * The Report (Hybrid Protocol v2 §09): short, readable, always populated and ending
+     * with the court-verdict line. `release.authorized` states whether the release gate
+     * opened; human review status is disclosed, never used to blank the readable report.
+     */
     val releasedReport: String,
     val release: ReleaseAuthorization,
-    /** Safe accounting remains visible even when the findings report is withheld. */
-    val withholdingReasons: List<String>
+    val withholdingReasons: List<String>,
+    /** The Ledger: sealed complete record keeping every finding, entry and line (§09). */
+    val ledgerReport: String = ""
 )
 
 class MissingHumanReviewer : HumanReviewer {

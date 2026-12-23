@@ -44,9 +44,12 @@ fun ConstitutionalReviewCard(state: UiState, viewModel: VerumViewModel) {
     val result = state.scanResult?.constitutionalAiResult ?: return
     if (result.manifest.findings.isEmpty()) return
 
-    VoCard(title = "HYBRID PROTOCOL — HUMAN REVIEW", icon = Icons.Filled.Description) {
+    VoCard(title = "HYBRID PROTOCOL v2 — HUMAN REVIEW AND RELEASE", icon = Icons.Filled.Description) {
         Text(
-            "Step 4 of the Hybrid Protocol: the investigator of record reviews the paralegal AI's anchored " +
+            "Hybrid Protocol v2 (VO-AD96C92E8278) produces The Report and The Ledger; both stay readable " +
+                "regardless of review state, and no entry is deleted (re-tiered to [I] context or flagged with reasons). " +
+                "The release gate stays CLOSED until identifiable humans review and release the output. " +
+                "Step 4: the investigator of record reviews the paralegal AI's anchored " +
                 "candidates and takes responsibility for the review. CONSTITUTIONALLY VERIFIED requires both " +
                 "antithesis PASS and human review PASS (never INSUFFICIENT). LEGALLY MATERIAL additionally " +
                 "requires explicit human materiality attestation and complete verified legal references.",
@@ -109,6 +112,9 @@ private fun HumanReviewForm(
             fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text("Engine state: ${finding.states.engineState}", color = VoTextPrimary, fontSize = 11.sp)
         Text("Constitutional state: ${finding.states.constitutionalState}", color = VoGold, fontSize = 11.sp)
+        if (finding.contextTier == "I") {
+            Text("[I] context — held with reason, never cut: ${finding.contextReason}", color = VoTextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        }
         Text("Materiality state: ${finding.states.materialityState}", color = VoTextPrimary, fontSize = 11.sp)
         Text("A — ${candidate.actorA}, ${candidate.sideA.documentId} page ${candidate.sideA.page}:\n\"${candidate.sideA.sourceText}\"",
             color = VoTextPrimary, fontSize = 11.sp, lineHeight = 17.sp)

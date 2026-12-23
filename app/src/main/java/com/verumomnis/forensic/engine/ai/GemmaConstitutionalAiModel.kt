@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** Strict JSON-only adapter for the one shared on-device model. */
+/** Strict JSON-only adapter for the one shared on-device model (Hybrid Protocol v2). */
 class GemmaConstitutionalAiModel(
     private val runtime: Gemma3Runtime
 ) : ConstitutionalAiModel {
@@ -27,7 +27,12 @@ class GemmaConstitutionalAiModel(
         if (response.isBlank()) return ModelExtractionBatch(rawResponseSha512 = responseHash, failure = "EMPTY_MODEL_RESPONSE")
         return try {
             val envelope = json.decodeFromString<ExtractionEnvelope>(response)
-            ModelExtractionBatch(envelope.candidates, responseHash)
+            ModelExtractionBatch(
+                candidates = envelope.candidates,
+                rawResponseSha512 = responseHash,
+                missingDocuments = envelope.missingDocuments,
+                executiveSynthesis = envelope.executiveSynthesis
+            )
         } catch (error: Exception) {
             ModelExtractionBatch(
                 rawResponseSha512 = responseHash,
@@ -60,12 +65,13 @@ class GemmaConstitutionalAiModel(
             appendLine(request.constitution.text)
             appendLine("END GOVERNING CONSTITUTION")
             if (paired) {
-                appendLine("Attack this paired contradiction. Search for reconciliation, exception, missing context, or misreading.")
+                appendLine("Attack this paired contradiction under Hybrid Protocol v2 §06. Search for false pairing: reconciliation, exception, different occasion, different document or subject, or one passage merely adding context so both quotations can be true.")
+                appendLine("Also search for missing context, misattribution, or misreading. A mechanical byte-for-byte quote match never validates the substance of a contradiction.")
             } else {
                 appendLine("Attack this standalone source finding. Search for missing context, misattribution, alternative meaning, or extraction error. A contradiction is not required.")
             }
-            appendLine("PASS means the candidate survives your attack; FAIL means it is defeated; INSUFFICIENT means the attack cannot decide.")
-            appendLine("Do not supply structural proof or verify law. Give reasons.")
+            appendLine("PASS means the candidate survives your attack as framed; FAIL means it is defeated or falsely paired; INSUFFICIENT means the attack cannot decide.")
+            appendLine("Do not supply structural proof, scores, percentages or confidence ratings, and do not verify law. Give plain reasons.")
             appendLine("CANDIDATE:")
             appendLine(json.encodeToString(candidate))
             appendSealedSource("SEALED SOURCE A", request.document, request.window)
@@ -101,33 +107,34 @@ class GemmaConstitutionalAiModel(
         appendLine(request.constitution.text)
         appendLine("END GOVERNING CONSTITUTION")
         appendLine("INSTRUCTION: ${request.instruction}")
+        appendLine("GOVERNING METHOD: Hybrid Protocol v2 (seal VO-AD96C92E8278). You are the paralegal reading the sealed record; the deterministic engine only confirms that quotes exist in the sealed source and never adjudicates meaning.")
         appendLine("LEGAL TRACK: ${request.document.track} — extract only ${request.document.track}-track material; never borrow content across civil and criminal tracks.")
-        appendLine("Gate A is byte-for-byte: quote must be an exact unique substring of the sealed page (no paraphrase, no ellipses, no normalisation).")
-        appendLine("Every date, figure (amount/number) and page reference in title and contradiction MUST appear inside the quoted text (and page references must match anchored page numbers).")
-        appendLine("allegedTampering is an integrity signal only; the engine's structural inspection decides whether alteration is established.")
+        appendLine("Gate A is byte-for-byte: every quote must be an exact unique substring of a sealed page (no paraphrase, no ellipses, no normalisation, no invented text). Cite the PDF page you read it on.")
+        appendLine("The [D] test (§06): label a pair a contradiction only where B negates A and you can state that explicitly as 'These cannot both be true because ...' in contradiction. Never force a [D] label where two passages merely concern different occasions, documents or subjects, or where one adds context: for those, put a plain reconciliationReason so the entry is held as [I] context (never cut).")
+        appendLine("Findings (§02, §07): a standalone finding does not require a contradiction (Master Prompt v3 §4 applies to general documentary findings, never merged into the [D] register). Background charter or contract clauses go in entryType BACKGROUND_CLAUSE with clause and a one-line effect — not separate court questions.")
+        appendLine("Every date, figure (amount/number) and page reference in title and contradiction MUST appear inside the quoted text (and page references must match anchored page numbers); an unsupported line will be removed and logged while the finding is kept and flagged.")
+        appendLine("Anchoring (§08): name actor (sender/author/speaker), recipient, anchorDate, subject, documentType and clause only when actually present in the supplied source. Leave unknown fields as empty strings — never guess or invent a field.")
+        appendLine("Status and verdict discipline (§10): no scores, no percentages, no confidence bands. State documented facts; never name anyone guilty and leave verdicts to the court. allegedTampering is an integrity signal only; the engine's structural inspection decides whether alteration is established.")
         val secondDocument = request.comparisonDocument
         val secondWindow = request.comparisonWindow
         if (secondDocument == null || secondWindow == null) {
-            appendLine("Only the following hash-bound sealed source window may be used. Do not use memory as evidence.")
+            appendLine("Only the following hash-bound sealed source window may be used for new facts. Do not use memory as evidence.")
             appendSealedSource("SEALED SOURCE", request.document, request.window)
-            appendLine("Extract every material statement, communication, contract provision, dated event, amount, role and contradiction. A standalone finding does not require a conflict or second quote.")
-            appendLine("For a standalone finding, omit sideB and put its material proposition in contradiction. Preserve the speaker or exported account, exact quotation, documentId and one-based page.")
-            appendLine("For a paired contradiction, include sideA and sideB with two distinct exact quotations and identified actors.")
-            appendLine("For emails and chats, preserve the named sender/account, timestamp and message or thread detail when visible. For contracts and affidavits, preserve the party/deponent and clause/paragraph detail when visible.")
+            appendLine("Extract every material statement, communication, contract provision, dated event, amount, role and contradiction. For a standalone finding, omit sideB and put its material proposition in contradiction and entryType FINDING (or BACKGROUND_CLAUSE for background clauses).")
+            appendLine("If nothing material is visible in this window, return an empty candidates array. Provide executiveSynthesis only as a short plain reading grounded in the supplied quotes (leave empty on tiny windows if unnecessary) and missingDocuments only when the record itself refers to a document not supplied.")
         } else {
-            appendLine("Only the following two hash-bound sealed source windows may be used. Do not use memory as evidence.")
+            appendLine("Only the following two hash-bound sealed source windows may be used for new facts. Do not use memory as evidence.")
             appendLine("Compare both windows, including across pages and documents. Each quote must come from its named side.")
             appendSealedSource("SEALED SOURCE A", request.document, request.window)
             appendSealedSource("SEALED SOURCE B", secondDocument, secondWindow)
-            appendLine("Return every documentary contradiction visible between or within these windows. Include sideA and sideB, each with an identified actor, exact quote, documentId and one-based page. Do not return standalone findings in this paired pass.")
+            appendLine("Return paired candidates visible between these windows: true [D] contradictions (contradiction starting with 'These cannot both be true because ...') AND candidate pairs held as context (entryType CONTRADICTION with reconciliationReason explaining how both can be true). Do not return standalone findings in this paired pass.")
         }
         appendLine("classification: D for direct documentary content, I for clearly labelled inference, E for extraction/integrity observation.")
         appendLine("Legal proposals are unverified leads only. Never include structuralProof. Never invent a quotation, speaker, account, page, or statute.")
-        appendLine("If nothing material is visible, return an empty candidates array.")
-        appendLine("OUTPUT ONLY ONE JSON OBJECT with this shape (sideB is omitted for a standalone finding):")
+        appendLine("OUTPUT ONLY ONE JSON OBJECT with this shape (sideB and optional anchor fields omitted when absent or blank):")
         val sideBDocument = secondDocument ?: request.document
         val sideBWindow = secondWindow ?: request.window
-        appendLine("""{"candidates":[{"id":"...","title":"...","classification":"D","sideA":{"actor":"...","anchor":{"documentId":"${request.document.id}","page":${request.window.page},"quote":"exact source quote"}},"sideB":{"actor":"...","anchor":{"documentId":"${sideBDocument.id}","page":${sideBWindow.page},"quote":"exact opposing quote"}},"contradiction":"standalone material proposition or paired conflict","track":"${request.document.track}","allegedTampering":null,"legalProposals":[]}]}""")
+        appendLine("""{"executiveSynthesis":"...","missingDocuments":["..."],"candidates":[{"id":"...","title":"...","classification":"D","entryType":"CONTRADICTION","sideA":{"actor":"...","anchor":{"documentId":"${request.document.id}","page":${request.window.page},"quote":"exact source quote"}},"sideB":{"actor":"...","anchor":{"documentId":"${sideBDocument.id}","page":${sideBWindow.page},"quote":"exact opposing quote"}},"contradiction":"These cannot both be true because ...","reconciliationReason":"","documentType":"","recipient":"","subject":"","clause":"","anchorDate":"","track":"${request.document.track}","allegedTampering":null,"legalProposals":[]}]}""")
     }
 
     private fun StringBuilder.appendSealedSource(
@@ -144,7 +151,11 @@ class GemmaConstitutionalAiModel(
     }
 
     @Serializable
-    private data class ExtractionEnvelope(val candidates: List<RawCandidate>)
+    private data class ExtractionEnvelope(
+        val candidates: List<RawCandidate> = emptyList(),
+        val missingDocuments: List<String> = emptyList(),
+        val executiveSynthesis: String = ""
+    )
 
     @Serializable
     private data class AntithesisEnvelope(val verdict: String, val reasons: List<String>)

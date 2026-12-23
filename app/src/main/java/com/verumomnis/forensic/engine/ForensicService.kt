@@ -7,6 +7,8 @@ import com.verumomnis.forensic.engine.ai.ConstitutionSnapshot
 import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult
 import com.verumomnis.forensic.engine.ai.ConstitutionalReviewStore
 import com.verumomnis.forensic.engine.ai.HumanReviewer
+import com.verumomnis.forensic.engine.ai.LegalTrack
+import com.verumomnis.forensic.engine.ai.SourceStructuralInspector
 import com.verumomnis.forensic.engine.ai.MissingHumanReviewer
 import com.verumomnis.forensic.engine.ai.NoStructuralInspector
 import com.verumomnis.forensic.engine.ai.StructuralInspector
@@ -125,8 +127,12 @@ object ForensicService {
         selectedVenueCode: String? = null,
         constitution: ConstitutionSnapshot? = null,
         reviewer: HumanReviewer = MissingHumanReviewer(),
-        structuralInspector: StructuralInspector = NoStructuralInspector()
+        structuralInspector: StructuralInspector = SourceStructuralInspector(now),
+        track: String = LegalTrack.CIVIL
     ): ScanResult {
+        require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
+        require(documents.all { it.track == null || it.track == track }) { "Evidence documents do not all belong to the selected $track track." }
+        val trackedDocuments = documents.map { if (it.track == null) it.copy(track = track) else it }
         val findings = NineBrainEngine.analyze(documents, audio, media, now, selectedVenueCode).copy(
             extractionCoverage = documents.mapNotNull { doc ->
                 val coverage = doc.extractionCoverage ?: if (
@@ -186,7 +192,7 @@ object ForensicService {
                 status = "ORIGINAL_PRESERVATION_FAILED:${preservationFailures.joinToString("|")}"
             )
         } else G3ReviewPass.review(
-            documents = documents,
+            documents = trackedDocuments,
             findings = councilFindings,
             now = now,
             constitution = constitution,
@@ -211,9 +217,12 @@ object ForensicService {
             },
             // Service scans never promote preview text into original evidence. Only
             // direct non-vault G3 unit callers may opt into hash-checked reconstruction.
-            allowTextByteFallback = false
+            allowTextByteFallback = false,
+            track = track,
+            corpusSealId = seal.shortcode
         )
         var constitutionalAiJsonPath: String? = null
+        var verifiedAiResult: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null
         vault?.let { v ->
             // Persist the seal record over the evidence corpus for later verification.
             runCatching { v.storeSeal("seal_${seal.shortcode}.json", sealJson.encodeToString(seal)) }
@@ -241,17 +250,44 @@ object ForensicService {
             }
             g3Review.constitutionalResult?.let { aiResult ->
                 val manifestName = FindingsJsonEmitter.findingsFileName(caseName.ifBlank { "uncased" }, now)
-                constitutionalAiJsonPath = v.storeFindingUnique(
+                val file = v.storeFindingUnique(
                     "constitutional_ai_$manifestName", sealJson.encodeToString(aiResult)
-                ).absolutePath
+                )
+                constitutionalAiJsonPath = file.absolutePath
+                // Release gate (Hybrid Protocol): membership alone never releases.
+                // Re-read the persisted decision trail and review record from the
+                // vault and require exact hash identity before releasing findings.
+                val persistedOk = runCatching {
+                    val reloaded = sealJson.decodeFromString(
+                        com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult.serializer(),
+                        file.readText()
+                    )
+                    reloaded.manifest.completeReportSha512 == aiResult.release.completeReportSha512 &&
+                        reloaded.release.reportPrefixSha512 == aiResult.release.reportPrefixSha512 &&
+                        reloaded.manifest.decisionTrailSha512 == aiResult.manifest.decisionTrailSha512 &&
+                        reloaded.manifest.decisionTrailSha512.isNotBlank() &&
+                        reloaded.release.authorized == aiResult.release.authorized
+                }.getOrDefault(false)
+                verifiedAiResult = if (persistedOk) aiResult else aiResult.copy(
+                    status = com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.STATUS_PENDING,
+                    releasedReport = "",
+                    release = aiResult.release.copy(
+                        authorized = false,
+                        withholdingReasons = aiResult.withholdingReasons +
+                            "PERSISTED_VERIFICATION_RECORD: the persisted decision trail or review record could not be verified."
+                    ),
+                    withholdingReasons = aiResult.withholdingReasons +
+                        "PERSISTED_VERIFICATION_RECORD: the persisted decision trail or review record could not be verified."
+                )
             }
         }
+        val aiOut = verifiedAiResult
         return ScanResult(
             findings = councilFindings,
             seal = seal,
             g3Registry = g3Review.registry,
-            constitutionalAiResult = g3Review.constitutionalResult,
-            constitutionalAiStatus = g3Review.status,
+            constitutionalAiResult = aiOut,
+            constitutionalAiStatus = aiOut?.status ?: g3Review.status,
             constitutionalAiJsonPath = constitutionalAiJsonPath
         )
     }

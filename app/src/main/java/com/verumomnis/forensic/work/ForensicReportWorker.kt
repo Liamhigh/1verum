@@ -53,6 +53,7 @@ class ForensicReportWorker @JvmOverloads constructor(
         const val INPUT_SOURCE_NAME = "source_name"
         const val INPUT_LINK_ID = "link_id"
         const val INPUT_VENUE_CODE = "venue_code"
+        const val INPUT_LEGAL_TRACK = "legal_track"
         const val INPUT_GPS_LATITUDE = "gps_latitude"
         const val INPUT_GPS_LONGITUDE = "gps_longitude"
         const val INPUT_GPS_ACCURACY = "gps_accuracy"
@@ -97,6 +98,7 @@ class ForensicReportWorker @JvmOverloads constructor(
         val sourceName = inputData.getString(INPUT_SOURCE_NAME).orEmpty()
         val linkId = inputData.getString(INPUT_LINK_ID).orEmpty()
         val venueCode = inputData.getString(INPUT_VENUE_CODE)
+        val legalTrack = inputData.getString(INPUT_LEGAL_TRACK).takeIf { it == "CIVIL" || it == "CRIMINAL" } ?: "CIVIL"
         val gpsLatitude = inputData.getDouble(INPUT_GPS_LATITUDE, Double.NaN)
         val gpsLongitude = inputData.getDouble(INPUT_GPS_LONGITUDE, Double.NaN)
         val gps = if (gpsLatitude.isFinite() && gpsLongitude.isFinite()) {
@@ -217,7 +219,9 @@ class ForensicReportWorker @JvmOverloads constructor(
                 extractionCoverage = extraction.coverage,
                 originalBytes = linkForReport.sourcePath?.let { path ->
                     runCatching { vault.readDocumentBytes(path) }.getOrNull()
-                }
+                },
+                sealId = linkForReport.sealId,
+                track = legalTrack
             )
             val scan = ForensicService.scan(
                 documents = listOf(document),
@@ -225,7 +229,8 @@ class ForensicReportWorker @JvmOverloads constructor(
                 vault = vault,
                 caseName = sourceName.removeSuffix(".pdf"),
                 selectedVenueCode = venueCode,
-                constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext)
+                constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext),
+                track = legalTrack
             )
             val signedScanSeal = identity.signSeal(scan.seal)?.let { scan.seal.copy(identityProof = it) }
                 ?: scan.seal

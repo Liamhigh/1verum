@@ -4,6 +4,9 @@ import com.verumomnis.forensic.crypto.Sha512
 import java.math.BigInteger
 import java.time.Instant
 import java.time.format.DateTimeParseException
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Fifth Edition hybrid protocol: AI reads sealed text; deterministic controls check
@@ -17,19 +20,30 @@ object ConstitutionalExtractionEngine {
             "leave verdicts on people to courts."
     const val STATUS_PENDING = "ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING"
     const val STATUS_VERIFIED = "CONSTITUTIONALLY VERIFIED"
+    const val STATUS_MATERIAL = "LEGALLY MATERIAL"
+    const val MATERIALITY_NOT_ATTESTED = "NOT ATTESTED"
+    const val STATUS_ENGINE_ACCEPTED = "ENGINE-ACCEPTED"
     private const val MAX_WINDOW_CHARS = 3000
     private const val MAX_ANTITHESIS_CONTEXT_CHARS = 1500
     private const val MAX_ANCHOR_CHARS = 1500
     private val verdicts = setOf("PASS", "FAIL", "INSUFFICIENT")
     private val sha512Pattern = Regex("[a-f0-9]{128}")
+    private val figureTokenPattern = Regex("""\d{2,}""")
+    private val pageRefPattern = Regex("""(?i)\b(?:page|pages|p\.?)\s*(\d+)""")
+    private val dateTokenPattern = Regex(
+        """\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4}|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b"""
+    )
 
     fun runExtraction(
         constitution: ConstitutionSnapshot,
         documents: List<SealedDocumentInput>,
         model: ConstitutionalAiModel,
         reviewer: HumanReviewer,
-        structuralInspector: StructuralInspector = NoStructuralInspector()
+        structuralInspector: StructuralInspector = NoStructuralInspector(),
+        track: String = LegalTrack.CIVIL
     ): ConstitutionalExtractionResult {
+        require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
+        require(documents.all { it.track == track }) { "All sealed documents must belong to the $track track." }
         require(documents.isNotEmpty()) { "No sealed documents supplied." }
         require(Sha512.hash(constitution.text) == constitution.sha512) {
             "Constitution text does not match its pinned SHA-512."
@@ -80,6 +94,7 @@ object ConstitutionalExtractionEngine {
             for (right in left + 1 until singleWindows.size) {
                 val first = singleWindows[left].request
                 val second = singleWindows[right].request
+                if (first.document.track != second.document.track || first.document.track != track) continue
                 work += ExtractionWork(
                     ExtractionRequest(
                         constitution = constitution,
@@ -117,7 +132,7 @@ object ConstitutionalExtractionEngine {
             }
             batch.candidates.forEach candidates@{ raw ->
                 rawCount++
-                val gate = gateA(raw, docs, request)
+                val gate = gateA(raw, docs, request, track)
                 if (gate.rejection != null) {
                     rejections += gate.rejection
                     return@candidates
@@ -179,16 +194,27 @@ object ConstitutionalExtractionEngine {
                     citedQuotes = anchorsOf(candidate).map { it.sourceText }
                 )
             } else {
+                val verified = verification.consensus == "ACCEPTED"
+                val material = review != null && review.legallyMaterial &&
+                    review.legalReferences.isNotEmpty() &&
+                    review.legalReferences.all(::completeLegalReference)
+                val states = FindingStates(
+                    engineState = STATUS_ENGINE_ACCEPTED,
+                    constitutionalState = if (verified) STATUS_VERIFIED else STATUS_PENDING,
+                    materialityState = if (material) STATUS_MATERIAL else MATERIALITY_NOT_ATTESTED
+                )
                 findings += Finding(
                     candidate = candidate,
                     antithesis = safeAntithesis,
                     review = review,
                     verification = verification,
-                    disclosedSignal = verification.consensus == "DISCLOSED_SIGNAL"
+                    disclosedSignal = !verified,
+                    states = states
                 )
             }
         }
 
+        val trail = buildDecisionTrail(findings)
         val preliminaryManifest = RunManifest(
             constitutionSha512 = constitution.sha512,
             corpusSha512 = corpusHash(documents),
@@ -202,12 +228,18 @@ object ConstitutionalExtractionEngine {
             rawCandidateCount = rawCount,
             findings = findings,
             rejections = rejections,
-            coverageWarnings = warnings
+            coverageWarnings = warnings,
+            constitutionVersion = constitution.version,
+            track = track,
+            sourceSealIds = documents.associate { it.id to it.sealId },
+            decisionTrail = trail,
+            decisionTrailSha512 = decisionTrailHash(trail),
+            chronology = buildChronology(findings)
         )
         val prefix = composeReport(preliminaryManifest, documents)
         val checks = releaseChecks(preliminaryManifest, documents, rawCount)
         val authorized = checks.all { it.passed }
-        val status = if (authorized && findings.any { !it.disclosedSignal }) STATUS_VERIFIED else STATUS_PENDING
+        val status = if (authorized && findings.isNotEmpty() && findings.none { it.disclosedSignal }) STATUS_VERIFIED else STATUS_PENDING
         val reasons = checks.filterNot { it.passed }.map { "${it.name}: ${it.detail}" }
         val statusPrefix = prefix.replace("STATUS: $STATUS_PENDING", "STATUS: $status")
         val finalPrefix = statusPrefix + "\nRELEASE CHECKS\n" +
@@ -271,8 +303,15 @@ object ConstitutionalExtractionEngine {
     private fun gateA(
         raw: RawCandidate,
         docs: Map<String, SealedDocumentInput>,
-        request: ExtractionRequest
+        request: ExtractionRequest,
+        track: String
     ): GateAResult {
+        if (raw.track != null && raw.track != track) {
+            return GateAResult(
+                null,
+                raw.rejection("TRACK_SEPARATION", "Candidate track ${raw.track} does not match run track $track.")
+            )
+        }
         if (raw.id.isBlank() || raw.title.isBlank() || raw.contradiction.isBlank()) {
             return GateAResult(null, raw.rejection("GATE_A", "Missing candidate id, title, or finding proposition."))
         }
@@ -311,6 +350,9 @@ object ConstitutionalExtractionEngine {
         if (b != null && anchorLocation(a) == anchorLocation(b)) return GateAResult(
             null, raw.rejection("GATE_A", "A contradiction requires two distinct sealed source occurrences.")
         )
+        unrelocatedPropositionClaim(raw, a, b)?.let { claimFailure ->
+            return GateAResult(null, raw.rejection("GATE_A", claimFailure))
+        }
         return GateAResult(Candidate(
             id = raw.id,
             title = raw.title,
@@ -321,7 +363,8 @@ object ConstitutionalExtractionEngine {
             sideB = b,
             contradiction = raw.contradiction,
             allegedTampering = raw.allegedTampering,
-            legalProposals = raw.legalProposals
+            legalProposals = raw.legalProposals,
+            track = track
         ), null)
     }
 
@@ -341,7 +384,13 @@ object ConstitutionalExtractionEngine {
         }
         return candidate.copy(
             tamperStatus = if (validProof != null) "TAMPER_ESTABLISHED" else "INTEGRITY_SIGNAL",
-            structuralProof = validProof
+            structuralProof = validProof,
+            tamperSignalNote = if (validProof != null) {
+                "Alteration is established by the file's own structure; this establishes file alteration, not who caused it."
+            } else {
+                "Integrity signal only — tampering is not established. Examine the original document directly: " +
+                    "metadata, internal file structure, and visual appearance."
+            }
         )
     }
 
@@ -364,12 +413,10 @@ object ConstitutionalExtractionEngine {
         if (anchor.quote.isBlank() || anchor.page < 1) return null
         val doc = docs[anchor.documentId] ?: return null
         val page = doc.pages.firstOrNull { it.page == anchor.page } ?: return null
+        // Hybrid Protocol + PD4: byte-for-byte only. No silent normalisation, no fallback.
         val exact = allOccurrences(page.text, anchor.quote).map { it to it + anchor.quote.length }
-        // Exact source text has priority. Normalisation is only a fallback, never a
-        // second competing occurrence of a match already found exactly.
-        val matches = if (exact.isNotEmpty()) exact else normalizedOccurrences(page.text, anchor.quote)
-        if (matches.size != 1) return null
-        val (start, end) = matches.single()
+        if (exact.size != 1) return null
+        val (start, end) = exact.single()
         val source = page.text.substring(start, end)
         return ResolvedAnchor(
             documentId = doc.id,
@@ -378,7 +425,7 @@ object ConstitutionalExtractionEngine {
             startOffset = start,
             endOffset = end,
             quoteSha512 = Sha512.hash(source),
-            matchMethod = if (exact.isNotEmpty()) "EXACT" else "NORMALIZED_OFFSET_MAP"
+            matchMethod = "EXACT"
         )
     }
 
@@ -395,46 +442,95 @@ object ConstitutionalExtractionEngine {
         return result
     }
 
-    private fun normalizedOccurrences(text: String, quote: String): List<Pair<Int, Int>> {
-        val normalizedText = normalizeWithMap(text)
-        val normalizedQuote = normalizeWithMap(quote).text
-        if (normalizedQuote.isBlank()) return emptyList()
-        return allOccurrences(normalizedText.text, normalizedQuote).map { start ->
-            val end = start + normalizedQuote.length
-            val sourceStart = normalizedText.sourceOffsets[start]
-            val sourceEnd = normalizedText.sourceOffsets[end - 1] + 1
-            sourceStart to sourceEnd
-        }.distinct()
+    private fun unrelocatedPropositionClaim(
+        raw: RawCandidate,
+        a: ResolvedAnchor,
+        b: ResolvedAnchor?
+    ): String? {
+        val proposition = "${raw.title} ${raw.contradiction}"
+        val quoteText = listOfNotNull(a.sourceText, b?.sourceText).joinToString("\n")
+        val quoteFigures = figureTokens(quoteText).toSet()
+        val missing = figureTokens(proposition).filter { it !in quoteFigures }.distinct()
+        if (missing.isNotEmpty()) {
+            return "Gate A could not relocate date/figure value(s) from the proposition in the anchored quotes: " +
+                missing.joinToString(", ")
+        }
+        val allowedPages = setOfNotNull(a.page, b?.page)
+        val badPages = pageRefPattern.findAll(proposition)
+            .mapNotNull { it.groupValues[1].toIntOrNull() }
+            .filterNot { it in allowedPages }.distinct().toList()
+        if (badPages.isNotEmpty()) {
+            return "Gate A could not relocate cited page reference(s) to the anchored sealed pages: " +
+                badPages.joinToString(", ")
+        }
+        return null
     }
 
-    private data class NormalizedText(val text: String, val sourceOffsets: List<Int>)
+    private fun figureTokens(text: String): List<String> =
+        figureTokenPattern.findAll(text).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
 
-    private fun normalizeWithMap(source: String): NormalizedText {
-        val output = StringBuilder()
-        val offsets = mutableListOf<Int>()
-        source.forEachIndexed { index, original ->
-            val ch = when (original) {
-                '\u2018', '\u2019' -> '\''
-                '\u201c', '\u201d' -> '"'
-                '\u2013', '\u2014' -> '-'
-                else -> original
-            }
-            if (ch.isWhitespace()) {
-                if (output.isNotEmpty() && output.last() != ' ') {
-                    output.append(' ')
-                    offsets += index
+    private fun buildChronology(findings: List<Finding>): List<ChronologyEntry> {
+        val entries = linkedMapOf<String, ChronologyEntry>()
+        findings.forEach { finding ->
+            val c = finding.candidate
+            listOfNotNull(c.sideA, c.sideB).forEachIndexed { idx, anchor ->
+                dateTokenPattern.findAll(anchor.sourceText).forEach { match ->
+                    val rawDate = match.value
+                    val actor = if (idx == 0) c.actorA else (c.actorB ?: c.actorA)
+                    val key = "${anchor.quoteSha512}|$rawDate"
+                    entries.putIfAbsent(key, ChronologyEntry(
+                        dateText = rawDate,
+                        sortKey = sortKeyForDate(rawDate),
+                        actor = actor,
+                        documentId = anchor.documentId,
+                        page = anchor.page,
+                        quote = anchor.sourceText,
+                        quoteSha512 = anchor.quoteSha512,
+                        constitutionalState = finding.states.constitutionalState
+                    ))
                 }
-            } else {
-                output.append(ch.lowercaseChar())
-                offsets += index
             }
         }
-        while (output.isNotEmpty() && output.last() == ' ') {
-            output.deleteCharAt(output.lastIndex)
-            offsets.removeAt(offsets.lastIndex)
-        }
-        return NormalizedText(output.toString(), offsets)
+        return entries.values.sortedBy { it.sortKey }
     }
+
+    private fun sortKeyForDate(value: String): String = runCatching {
+        when {
+            value.matches(Regex("""\d{4}-\d{2}-\d{2}""")) -> LocalDate.parse(value).toString()
+            "/" in value -> {
+                val parts = value.split("/")
+                LocalDate(parts[2].toInt(), parts[1].toInt(), parts[0].toInt()).toString()
+            }
+            else -> LocalDate.parse(value, DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.ENGLISH)).toString()
+        }
+    }.getOrDefault(value)
+
+    private fun buildDecisionTrail(findings: List<Finding>): List<DecisionTrailRecord> =
+        findings.map { f ->
+            DecisionTrailRecord(
+                candidateKey = ConstitutionalReviewStore.candidateKey(f.candidate),
+                title = f.candidate.title,
+                track = f.candidate.track,
+                gateA = "PASS",
+                tamperStatus = f.candidate.tamperStatus,
+                antithesisVerdict = f.antithesis.verdict,
+                antithesisResponseSha512 = f.antithesis.rawResponseSha512,
+                reviewVerdict = f.review?.verdict ?: "INSUFFICIENT",
+                reviewReviewer = f.review?.reviewer.orEmpty(),
+                reviewTimestamp = f.review?.reviewedAt.orEmpty(),
+                consensus = f.verification.consensus,
+                constitutionalState = f.states.constitutionalState,
+                materialityState = f.states.materialityState
+            )
+        }
+
+    private fun decisionTrailHash(trail: List<DecisionTrailRecord>): String =
+        Sha512.hash(trail.joinToString("\n") { r ->
+            listOf(r.candidateKey, r.title, r.track, r.gateA, r.tamperStatus,
+                r.antithesisVerdict, r.antithesisResponseSha512, r.reviewVerdict,
+                r.reviewReviewer, r.reviewTimestamp, r.consensus, r.constitutionalState,
+                r.materialityState).joinToString("|")
+        })
 
     private fun windowsFor(doc: SealedDocumentInput, page: SealedPageText): List<SourceWindow> {
         if (page.text.isEmpty()) return listOf(SourceWindow(doc.id, page.page, 0, 0, ""))
@@ -475,20 +571,19 @@ object ConstitutionalExtractionEngine {
             reasons = review.reasons.filter(String::isNotBlank),
             reviewer = review.reviewer.trim(),
             reviewedAt = review.reviewedAt,
-            legalReferences = review.legalReferences
+            legalReferences = review.legalReferences,
+            legallyMaterial = review.legallyMaterial && review.verdict == "PASS"
         )
     }
 
     private fun synthesise(attack: AntithesisResult, review: String): TripleVerificationRecord {
         val lanes = listOf("PASS", attack.verdict, review)
-        val pass = lanes.count { it == "PASS" }
-        val insufficient = lanes.count { it == "INSUFFICIENT" }
         val antithesisCompleted = attack.failure == null && attack.rawResponseSha512.matches(sha512Pattern)
         val consensus = when {
             lanes.any { it == "FAIL" } -> "REJECTED"
-            pass == 3 && antithesisCompleted -> "ACCEPTED"
-            pass == 2 && insufficient == 1 && antithesisCompleted -> "ACCEPTED"
-            else -> "DISCLOSED_SIGNAL"
+            !antithesisCompleted -> "DISCLOSED_SIGNAL"
+            review == "PASS" && attack.verdict == "PASS" -> "ACCEPTED"
+            else -> "PENDING"
         }
         return TripleVerificationRecord(
             thesis = "PASS",
@@ -500,24 +595,51 @@ object ConstitutionalExtractionEngine {
         )
     }
 
+    private fun completeLegalReference(law: VerifiedLegalReference): Boolean =
+        law.citation.isNotBlank() && law.section.isNotBlank() && law.jurisdiction.isNotBlank() &&
+            law.authoritativeUrl.startsWith("https://") && law.verifiedBy.isNotBlank() &&
+            strictIso(law.verifiedAt)
+
     private fun composeReport(manifest: RunManifest, documents: List<SealedDocumentInput>): String = buildString {
-        val docs = documents.associateBy { it.id }
-        appendLine("VERUM OMNIS — CONSTITUTIONAL DOCUMENTARY REPORT")
-        appendLine("STATUS: ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING")
-        appendLine("Constitution SHA-512: ${manifest.constitutionSha512}")
+        appendLine("VERUM OMNIS FORENSIC REPORT — HYBRID PROTOCOL CONSTITUTIONAL RECORD")
+        appendLine("STATUS: $STATUS_PENDING")
+        appendLine("Constitution: v${manifest.constitutionVersion} (sealed) — SHA-512 ${manifest.constitutionSha512}")
+        appendLine("LEGAL TRACK: ${manifest.track} — civil and criminal tracks stay separate; no content is borrowed across tracks.")
         appendLine("Sealed corpus SHA-512: ${manifest.corpusSha512}")
-        appendLine("Model: ${manifest.modelId}")
+        appendLine("Seal IDs: ${manifest.sourceSealIds.values.distinct().joinToString(", ")}")
+        appendLine("On-device AI provenance ID: ${manifest.modelId}")
         appendLine("Seals establish integrity and sealing time; they do not establish truth or a verdict on a person.")
-        appendLine("No vocabulary filter is applied. Source quotations, model attack reasons, and reviewer reasons remain part of the decision trail.")
+        appendLine("No court has endorsed, validated, or approved the platform, the Constitution, or the method.")
+        appendLine("Three states are reported separately on every item: engine-accepted, constitutionally verified, legally material.")
+        appendLine("Constitutionally verified: ${manifest.findings.count { !it.disclosedSignal }} | " +
+            "Awaiting constitutional review: ${manifest.findings.count { it.disclosedSignal }} | " +
+            "Legally material: ${manifest.findings.count { it.states.materialityState == STATUS_MATERIAL }}")
         appendLine()
-        appendLine("DOCUMENTED FINDINGS — PRESENCE IN SEALED BUNDLE VERIFIED (${manifest.findings.count { !it.disclosedSignal }})")
+        appendLine("CONSTITUTIONALLY VERIFIED — DOCUMENTED FINDINGS — PRESENCE IN SEALED BUNDLE VERIFIED (${manifest.findings.count { !it.disclosedSignal }})")
         val released = manifest.findings.filterNot { it.disclosedSignal }
-        if (released.isEmpty()) appendLine("No finding survived the complete review protocol.")
-        released.forEachIndexed { index, finding -> append(guidedFinding(index + 1, finding, docs)) }
+        if (released.isEmpty()) appendLine("No finding has completed constitutional verification.")
+        released.forEachIndexed { index, finding -> append(guidedFinding(index + 1, finding, documents.associateBy { it.id })) }
         appendLine()
-        appendLine("DISCLOSED SIGNALS — NOT RELEASED AS DOCUMENTARY FINDINGS (${manifest.findings.count { it.disclosedSignal }})")
+        appendLine("$STATUS_PENDING — DISCLOSED SIGNALS — NOT RELEASED AS VERIFIED FINDINGS (${manifest.findings.count { it.disclosedSignal }})")
         manifest.findings.filter { it.disclosedSignal }.forEachIndexed { index, finding ->
-            append(guidedFinding(index + 1, finding, docs))
+            append(guidedFinding(index + 1, finding, documents.associateBy { it.id }))
+        }
+        appendLine()
+        appendLine("CHRONOLOGY — DATES RELOCATED IN SEALED QUOTATIONS (${manifest.chronology.size})")
+        if (manifest.chronology.isEmpty()) appendLine("No explicit calendar date occurs inside the anchored quotations.")
+        manifest.chronology.forEach { entry ->
+            appendLine("- ${entry.dateText} | ${entry.actor} | ${entry.documentId} sealed page ${entry.page} | ${entry.constitutionalState}")
+            appendLine("  Quote: \"${entry.quote}\"")
+            appendLine("  Quote SHA-512: ${entry.quoteSha512}")
+        }
+        appendLine()
+        val leads = manifest.findings.flatMap { it.candidate.legalProposals }
+            .distinctBy { "${it.citation}|${it.section}|${it.jurisdiction}|${it.authoritativeUrl}" }
+        appendLine("STATUTE MAPPING — UNVERIFIED AI LEGAL LEADS (${leads.size})")
+        if (leads.isEmpty()) appendLine("None.")
+        leads.forEach { lead ->
+            appendLine("- ${lead.citation} ${lead.section} (${lead.jurisdiction}) ${lead.authoritativeUrl}".trim() +
+                " — UNVERIFIED LEAD ONLY; human verification is required before legal reliance.")
         }
         appendLine()
         appendLine("NOT FOUND, REJECTED, OR NOT READ (${manifest.rejections.size})")
@@ -534,8 +656,18 @@ object ConstitutionalExtractionEngine {
         if (manifest.coverageWarnings.isEmpty()) appendLine("No extraction gaps declared.")
         manifest.coverageWarnings.forEach { appendLine("- $it") }
         appendLine()
+        appendLine("PERSISTED DECISION TRAIL — SHA-512 ${manifest.decisionTrailSha512}")
+        manifest.decisionTrail.forEach { r ->
+            appendLine("- ${r.title} | track ${r.track} | Gate A ${r.gateA} | tamper ${r.tamperStatus} | " +
+                "antithesis ${r.antithesisVerdict} | review ${r.reviewVerdict} | consensus ${r.consensus} | " +
+                "constitutional ${r.constitutionalState} | materiality ${r.materialityState}")
+        }
+        appendLine()
         appendLine("MODEL RESPONSE SHA-512 LEDGER")
         manifest.modelResponseSha512.forEach { appendLine("- $it") }
+        appendLine()
+        appendLine("The verdict on any named person is for the court.")
+        appendLine("These findings are sealed under SHA-512. They cannot be changed.")
     }
 
     private fun guidedFinding(
@@ -547,39 +679,53 @@ object ConstitutionalExtractionEngine {
         val docA = docs.getValue(c.sideA.documentId)
         val sideB = c.sideB
         appendLine("[${c.classification}] $number. ${c.title}")
+        appendLine("Engine state: ${finding.states.engineState} (Gate A byte-for-byte relocation passed).")
+        appendLine("Constitutional state: ${finding.states.constitutionalState}")
+        appendLine("Materiality state: ${finding.states.materialityState}")
+        appendLine("Legal track: ${c.track}.")
         if (sideB == null) {
             appendLine("Person or account anchored to this standalone finding: ${c.actorA}.")
         } else {
             appendLine("People or accounts anchored to this comparison: ${c.actorA} and ${c.actorB}.")
         }
-        appendLine("Step 1 — Read ${c.actorA}'s statement in ${docA.title}, sealed page ${c.sideA.page}, seal ${docA.sealId}:")
+        appendLine("Step 1 — Statement A in ${docA.title}, sealed page ${c.sideA.page}, seal ${docA.sealId}:")
         appendLine("\"${c.sideA.sourceText}\"")
         appendLine("Quote SHA-512: ${c.sideA.quoteSha512}")
         if (sideB != null) {
             val docB = docs.getValue(sideB.documentId)
-            appendLine("Step 2 — Read ${c.actorB}'s statement in ${docB.title}, sealed page ${sideB.page}, seal ${docB.sealId}:")
+            appendLine("Step 2 — Statement B in ${docB.title}, sealed page ${sideB.page}, seal ${docB.sealId}:")
             appendLine("\"${sideB.sourceText}\"")
             appendLine("Quote SHA-512: ${sideB.quoteSha512}")
-            appendLine("Step 3 — Compare the propositions: ${c.contradiction}")
+            appendLine("Step 3 — Documented conflict: ${c.contradiction}")
         } else {
             appendLine("Step 2 — Record the material finding without requiring a contradiction: ${c.contradiction}")
         }
-        if (c.tamperStatus != "NOT_CLAIMED") appendLine("Structural status: ${c.tamperStatus}")
-        appendLine("Step ${if (sideB == null) 3 else 4} — Apply the reviewed local legal reference(s):")
-        finding.review?.legalReferences.orEmpty().forEach { law ->
-            appendLine("- ${law.citation}, ${law.section} — ${law.jurisdiction}")
-            appendLine("  Authoritative source: ${law.authoritativeUrl}")
-            appendLine("  Verified by ${law.verifiedBy} at ${law.verifiedAt}")
+        if (c.allegedTampering != null || c.tamperStatus != "NOT_CLAIMED") {
+            c.allegedTampering?.let { claim ->
+                appendLine("AI integrity claim: ${claim.anomalyType} — ${claim.description}")
+            }
+            appendLine("Tamper status: ${c.tamperStatus} — ${c.tamperSignalNote}")
+            c.structuralProof?.let { proof ->
+                appendLine("Structural proof: ${proof.method} by ${proof.inspector} at ${proof.inspectedAt}; SHA-512 ${proof.proofSha512}")
+            }
         }
-        if (finding.review?.legalReferences.isNullOrEmpty()) {
-            appendLine("- No complete verified legal reference was supplied; release must fail.")
+        val laws = finding.review?.legalReferences.orEmpty()
+        appendLine("Step ${if (sideB == null) 3 else 4} — Reviewed legal references:")
+        if (laws.isEmpty()) {
+            appendLine("- No human-verified statutory reference is attested for this item.")
+        } else {
+            laws.forEach { law ->
+                appendLine("- ${law.citation}, ${law.section} — ${law.jurisdiction}")
+                appendLine("  Authoritative source: ${law.authoritativeUrl}")
+                appendLine("  Verified by ${law.verifiedBy} at ${law.verifiedAt}")
+            }
         }
         appendLine("Step ${if (sideB == null) 4 else 5} — Decision trail:")
-        appendLine("Thesis: ${finding.verification.thesis} (every supplied anchor relocated in sealed text).")
+        appendLine("Thesis: ${finding.verification.thesis} (every anchor relocated byte-for-byte in sealed text).")
         appendLine("Antithesis: ${finding.verification.antithesis} — ${finding.antithesis.reasons.joinToString(" ")}")
-        appendLine("Independent review: ${finding.review?.verdict ?: "INVALID_OR_MISSING"} — ${finding.review?.reasons?.joinToString(" ").orEmpty()}")
+        appendLine("Independent review: ${finding.review?.verdict ?: "MISSING_OR_INVALID"} — ${finding.review?.reasons?.joinToString(" ").orEmpty()}")
         appendLine("Reviewer: ${finding.review?.reviewer.orEmpty()} | Reviewed at: ${finding.review?.reviewedAt.orEmpty()}")
-        appendLine("Synthesis: ${finding.verification.synthesis}. This walks the reader through the evidence; the court decides any verdict on a person.")
+        appendLine("Synthesis: ${finding.verification.synthesis}. Findings are stated as fact within the sealed documentary record. The verdict on any named person is for the court.")
         appendLine()
     }
 
@@ -589,26 +735,27 @@ object ConstitutionalExtractionEngine {
         rawCount: Int
     ): List<ReleaseCheck> {
         val docs = documents.associateBy { it.id }
-        val anchorResults = manifest.findings.flatMap { finding ->
+        val verifiedFindings = manifest.findings.filterNot { it.disclosedSignal }
+        val anchorResults = verifiedFindings.flatMap { finding ->
             anchorsOf(finding.candidate).map { anchor ->
                 anchor to relocate(Anchor(anchor.documentId, anchor.page, anchor.sourceText), docs)
             }
         }
-        val sealedMembership = manifest.findings.all { finding ->
-            anchorsOf(finding.candidate).map { it.documentId }.toSet().all { docId ->
-                docs[docId]?.originalSha512 == manifest.sourceDocumentSha512[docId]
-            }
-        } && anchorResults.all { (expected, relocated) ->
-            relocated != null && anchorLocation(expected) == anchorLocation(relocated)
+        val sealedMembership = anchorResults.all { (expected, relocated) ->
+            relocated != null && anchorLocation(expected) == anchorLocation(relocated) &&
+                expected.quoteSha512 == relocated.quoteSha512
         }
         val noOutsideDocuments = manifest.sourceDocumentSha512.all { (id, hash) ->
             docs[id]?.originalSha512 == hash && Sha512.hash(docs.getValue(id).originalBytes) == hash
-        } && manifest.findings.all { finding ->
-            anchorsOf(finding.candidate).all { anchor ->
-                manifest.pageTextSha512["${anchor.documentId}:${anchor.page}"] ==
-                    docs[anchor.documentId]?.pages?.firstOrNull { it.page == anchor.page }?.textSha512
+        } && documents.all { it.track == manifest.track } &&
+            manifest.sourceSealIds.all { (id, sealId) -> docs[id]?.sealId == sealId } &&
+            manifest.findings.all { finding ->
+                finding.candidate.track == manifest.track &&
+                anchorsOf(finding.candidate).all { anchor ->
+                    manifest.pageTextSha512["${anchor.documentId}:${anchor.page}"] ==
+                        docs[anchor.documentId]?.pages?.firstOrNull { it.page == anchor.page }?.textSha512
+                }
             }
-        }
         val candidateRejections = manifest.rejections.count {
             it.stage !in setOf("MODEL_EXTRACTION", "MODEL_COMPARISON")
         }
@@ -617,11 +764,16 @@ object ConstitutionalExtractionEngine {
         val tripleComplete = manifest.findings.all { finding ->
             val v = finding.verification
             val attack = finding.antithesis
-            v.thesis == "PASS" && v.antithesis in verdicts && v.independentReview in verdicts &&
+            val baseValid = v.thesis == "PASS" && v.antithesis in verdicts && v.independentReview in verdicts &&
                 v.antithesisReasons.any(String::isNotBlank) && attack.failure == null &&
                 attack.rawResponseSha512.matches(sha512Pattern) &&
                 attack.rawResponseSha512 in manifest.modelResponseSha512 &&
-                v.consensus == synthesise(attack, finding.review?.verdict ?: "INSUFFICIENT").consensus
+                v.consensus == synthesise(attack, finding.review?.verdict ?: "INSUFFICIENT").consensus &&
+                finding.states.constitutionalState == (if (finding.disclosedSignal) STATUS_PENDING else STATUS_VERIFIED) &&
+                finding.states.engineState == STATUS_ENGINE_ACCEPTED
+            if (!baseValid) false
+            else if (finding.disclosedSignal) v.consensus in setOf("PENDING", "DISCLOSED_SIGNAL")
+            else v.consensus == "ACCEPTED" && v.antithesis == "PASS" && v.independentReview == "PASS"
         }
         val corpusMatches = manifest.corpusSha512 == corpusHash(documents) && documents.all {
             Sha512.hash(it.originalBytes) == it.originalSha512 &&
@@ -630,31 +782,39 @@ object ConstitutionalExtractionEngine {
         val reviewsComplete = manifest.findings.all { finding ->
             val review = finding.review ?: return@all false
             review.reviewer.isNotBlank() && strictIso(review.reviewedAt) &&
-                review.verdict in verdicts && review.reasons.any(String::isNotBlank)
-        }
+                review.verdict in verdicts && review.reasons.any(String::isNotBlank) &&
+                (finding.disclosedSignal || review.verdict == "PASS")
+        } && manifest.decisionTrail.size == manifest.findings.size &&
+            manifest.decisionTrailSha512 == decisionTrailHash(manifest.decisionTrail) &&
+            manifest.decisionTrail.zip(manifest.findings).all { (record, finding) ->
+                record.candidateKey == ConstitutionalReviewStore.candidateKey(finding.candidate) &&
+                    record.consensus == finding.verification.consensus &&
+                    record.constitutionalState == finding.states.constitutionalState &&
+                    record.materialityState == finding.states.materialityState
+            }
         val lawsComplete = manifest.findings.all { finding ->
             val laws = finding.review?.legalReferences.orEmpty()
-            laws.isNotEmpty() && laws.all { law ->
-                law.citation.isNotBlank() && law.section.isNotBlank() && law.jurisdiction.isNotBlank() &&
-                    law.authoritativeUrl.startsWith("https://") && law.verifiedBy.isNotBlank() &&
-                    strictIso(law.verifiedAt)
+            if (finding.states.materialityState == STATUS_MATERIAL) {
+                finding.review?.legallyMaterial == true && laws.isNotEmpty() && laws.all(::completeLegalReference)
+            } else {
+                finding.review?.legallyMaterial != true || laws.isEmpty() || !laws.all(::completeLegalReference)
             }
         }
         return listOf(
             ReleaseCheck("ALL_FINDINGS_IN_SEALED_BUNDLE", sealedMembership,
-                if (sealedMembership) "Every released anchor relocated uniquely." else "An anchor or source hash failed relocation."),
+                if (sealedMembership) "Every constitutionally verified anchor relocated byte-for-byte." else "A verified anchor failed byte-for-byte relocation."),
             ReleaseCheck("NO_DOCUMENTS_OUTSIDE_THE_SEAL", noOutsideDocuments,
-                if (noOutsideDocuments) "Only hash-bound sealed documents and pages were used." else "An outside or altered source was detected."),
+                if (noOutsideDocuments) "Only hash-bound sealed documents, page texts and the selected legal track were used." else "An outside source, altered hash, seal mismatch, or cross-track item was detected."),
             ReleaseCheck("ZERO_SILENT_DROPS", zeroDrops,
-                "Raw candidates $rawCount; findings ${manifest.findings.size}; candidate rejections $candidateRejections."),
+                "Raw candidates $rawCount; review outcomes ${manifest.findings.size}; candidate rejections $candidateRejections."),
             ReleaseCheck("TRIPLE_VERIFICATION_COMPLETE", tripleComplete,
-                if (tripleComplete) "Thesis, antithesis, independent review, and computed synthesis are complete." else "A verification lane or reason is incomplete."),
+                if (tripleComplete) "Verified items have thesis, antithesis and human PASS; pending items stay pending." else "A verification lane is incomplete or a pending item was promoted."),
             ReleaseCheck("CORPUS_MATCHES_SEAL", corpusMatches,
                 if (corpusMatches) "Original-file and page-text hashes match the run manifest." else "Corpus or page hash mismatch."),
             ReleaseCheck("REVIEW_RECORD_AND_DECISION_TRAIL", reviewsComplete,
-                if (reviewsComplete) "Every finding and signal has an identifiable reviewer, strict timestamp, verdict, and reasons." else "Missing or invalid human review record."),
+                if (reviewsComplete) "The review record and decision trail are complete and hash-consistent." else "Missing review record or inconsistent decision trail."),
             ReleaseCheck("VERIFIED_LEGAL_REFERENCES", lawsComplete,
-                if (lawsComplete) "Every finding has a complete, human-verified local legal reference." else "Missing legal citation, section, jurisdiction, authoritative source, reviewer, or timestamp.")
+                if (lawsComplete) "Every item attested as LEGALLY MATERIAL has complete human-verified legal references." else "Legal materiality was attested without complete verified legal references.")
         )
     }
 

@@ -97,8 +97,9 @@ class ConstitutionalExtractionEngineTest {
     private fun review(
         verdict: String = "PASS",
         reasons: List<String> = listOf("Both quotations and the attribution checked against the source."),
-        laws: List<VerifiedLegalReference> = listOf(law)
-    ) = ReviewResult(verdict, reasons, "Reviewer", now, laws)
+        laws: List<VerifiedLegalReference> = listOf(law),
+        material: Boolean = laws.isNotEmpty()
+    ) = ReviewResult(verdict, reasons, "Reviewer", now, laws, legallyMaterial = material)
 
     private class FakeReviewer(private val result: ReviewResult) : HumanReviewer {
         override fun review(candidate: Candidate): ReviewResult = result
@@ -329,17 +330,14 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun normalizedQuote_recoversPristineSpanAndOffsets() {
+    fun nonByteExactQuote_isRejectedByGateA() {
         val curly = "Alice: “Payment was   made in full.”"
         val normalized = "payment was made in full."
         val text = "$curly\n$quoteB"
         val raw = candidate(textA = normalized)
         val result = run(raw = listOf(raw), document = document(text))
-        val anchor = result.manifest.findings.single().candidate.sideA
-        assertEquals("Payment was   made in full.", anchor.sourceText)
-        assertEquals(text.indexOf("Payment"), anchor.startOffset)
-        assertEquals(text.indexOf("Payment") + "Payment was   made in full.".length, anchor.endOffset)
-        assertEquals(Sha512.hash(anchor.sourceText), anchor.quoteSha512)
+        assertTrue(result.manifest.findings.isEmpty())
+        assertEquals("GATE_A", result.manifest.rejections.single().stage)
     }
 
     @Test
@@ -368,10 +366,20 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun missingVerifiedLaw_withholdsFinding() {
-        val result = run(review = review(laws = emptyList()))
+    fun missingVerifiedLaw_whenMaterialityAttested_withholdsRelease() {
+        val result = run(review = review(laws = emptyList(), material = true))
         assertFalse(result.release.authorized)
         assertTrue(result.withholdingReasons.any { it.startsWith("VERIFIED_LEGAL_REFERENCES") })
+    }
+
+    @Test
+    fun verifiedFindingWithoutStatute_remainsConstitutionallyVerifiedButNotMaterial() {
+        val result = run(review = review(laws = emptyList(), material = false))
+        assertTrue(result.release.authorized)
+        val finding = result.manifest.findings.single()
+        assertEquals(ConstitutionalExtractionEngine.STATUS_VERIFIED, finding.states.constitutionalState)
+        assertEquals(ConstitutionalExtractionEngine.MATERIALITY_NOT_ATTESTED, finding.states.materialityState)
+        assertEquals("ENGINE-ACCEPTED", finding.states.engineState)
     }
 
     @Test
@@ -383,12 +391,24 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun twoPassAndOneInsufficient_isAccepted() {
+    fun antithesisInsufficient_staysEngineAcceptedPendingNeverVerified() {
         val result = run(
             attack = AntithesisResult("INSUFFICIENT", listOf("Context outside the window is unavailable."), "a".repeat(128))
         )
-        assertTrue(result.release.authorized)
-        assertEquals("ACCEPTED", result.manifest.findings.single().verification.consensus)
+        val finding = result.manifest.findings.single()
+        assertEquals("PENDING", finding.verification.consensus)
+        assertTrue(finding.disclosedSignal)
+        assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, finding.states.constitutionalState)
+        assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, result.status)
+    }
+
+    @Test
+    fun humanReviewInsufficient_neverPromotesToConstitutionallyVerified() {
+        val result = run(review = review(verdict = "INSUFFICIENT"))
+        val finding = result.manifest.findings.single()
+        assertEquals("PENDING", finding.verification.consensus)
+        assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, finding.states.constitutionalState)
+        assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, result.status)
     }
 
     @Test

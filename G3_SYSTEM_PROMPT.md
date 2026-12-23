@@ -29,7 +29,7 @@ Never supply structuralProof.
 Declare extraction failures instead of concealing them.
 ```
 
-The deterministic adapter rejects malformed JSON, unknown keys, and AI-supplied structural proof. Gate A then performs exact-first unique source relocation; model compliance with the prompt is not itself verification.
+The deterministic adapter rejects malformed JSON, unknown keys, and AI-supplied structural proof. Gate A then performs **byte-for-byte unique source relocation** (no normalized fallback, no silent normalisation per PD4) and relocates every figure and page reference in the proposition against the quoted text. Model compliance with the prompt is not itself verification. Human review `PASS` and antithesis `PASS` are both required for `CONSTITUTIONALLY VERIFIED`; `LEGALLY MATERIAL` additionally requires explicit human materiality attestation and verified legal references.
 
 ## Antithesis contract
 

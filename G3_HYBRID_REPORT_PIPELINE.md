@@ -4,10 +4,21 @@
 
 - **System**: Verum Omnis Constitutional Forensic Platform
 - **Successor to**: G3 Hybrid Report Pipeline 1.0
-- **Updated**: 2026-12-21
-- **Implementation**: `engine/ai/ConstitutionalExtractionEngine.kt` and `engine/G3ReviewPass.kt`
+- **Updated**: 2026-12-24 (aligned to sealed Hybrid Protocol v1, seal `VO-6AB34363A676`)
+- **Implementation**: `engine/ai/ConstitutionalExtractionEngine.kt`, `engine/ai/SourceStructuralInspector.kt`, and `engine/G3ReviewPass.kt`
 
-The deterministic Nine-Brain screening engine remains separate. The Fifth Edition path adds AI-first candidate extraction over authenticated sealed text, deterministic source controls, antithesis, identifiable human review, and release gating. AI output is never promoted merely because the model wrote it.
+The deterministic Nine-Brain screening engine is the verification layer, not the primary contradiction source. AI acts as paralegal under Constitution v8.0 (sealed, SHA-512 `1170e37a9bd30530658774f6e4150ad4cff0d3146fca3cc89341c9a6d5d41880de053d1db2dfffd1d9da370ca34eeeee8a58f910436e52232b133db5daa05f9e`) over human-collected, human-sealed inputs, and proposes candidate findings and chronologies anchored to exact quotes and pages. AI output is never promoted merely because the model wrote it.
+
+### Three independent finding states (never collapsed into one)
+- `ENGINE-ACCEPTED`: Gate A relocation and Gate B status handling passed, and no lane returned `FAIL`.
+- `CONSTITUTIONALLY VERIFIED`: antithesis `PASS` **and** identifiable human review `PASS` (never `INSUFFICIENT`). Until then the run displays `ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING`.
+- `LEGALLY MATERIAL`: only an explicit human materiality attestation plus complete, human-verified legal references. AI-proposed statutes (`legalProposals`) are unverified leads and never establish materiality on their own.
+
+### Civil / criminal track separation
+`CIVIL` and `CRIMINAL` tracks are selected by the human before sealing and extraction and propagate through documents, candidates, `candidateKey`, run manifests, review records, and worker inputs. Cross-track comparisons are never run, cross-track candidates are rejected (`TRACK_SEPARATION`), and mixed-track corpora are refused.
+
+### Seal meaning and document verification
+SHA-512 plus OpenTimestamps/Bitcoin anchoring establishes integrity and a time record, not truth and not a verdict. Document authenticity verification for readers is only via `https://verumglobal.foundation/verify.html`.
 
 ## 1. Division of responsibility
 
@@ -46,33 +57,31 @@ Strict JSON candidates contain:
 - identified speaker, author, or exported account for every supplied side;
 - optional tampering allegation and unverified legal leads.
 
-Gate A relocates each quote in the declared sealed page. Exact source matching has priority. Offset-mapped normalization is only a fallback when exact matching finds nothing. Zero matches and repeated or ambiguous matches fail. The engine never takes the first ambiguous match.
+Gate A relocates each quote **byte-for-byte** in the declared sealed page (`matchMethod = "EXACT"`). There is no normalized fallback and no silent normalisation (PD4). Zero matches and repeated or ambiguous matches fail; the engine never takes the first ambiguous match. Gate A also relocates every numeric figure (two or more digits) and every explicit page reference (`page N`) stated in the title or contradiction text against the anchored quotes; any unrelocated proposition figure or page reference fails Gate A. Every finding's `track` must match the run track (`TRACK_SEPARATION`).
 
 A resolved anchor preserves original text, start/end offsets, match method, and quote SHA-512. Each anchor must lie wholly inside one of the exact windows supplied to the model; relocation elsewhere in the corpus cannot manufacture visibility. Anchors are capped at 1,500 characters so they cannot bypass the bounded antithesis context. A paired contradiction's two sides must resolve to different source occurrences. A paired comparison response that omits side B is rejected rather than downgraded to a standalone finding. Deduplication uses canonical document/page/offset locations plus quote hashes, so identical wording on different pages or files remains independently auditable. Prose, malformed JSON, unknown fields, and AI-supplied `structuralProof` are rejected by the adapter.
 
 ## 4. Gate B, antithesis, and human review
 
-An alleged integrity issue remains `INTEGRITY_SIGNAL` unless an independent `StructuralInspector` examines the original bytes and returns identified, timestamped, reasoned, hashed proof. Only then may the status be `TAMPER_ESTABLISHED`.
+An alleged integrity issue remains `INTEGRITY_SIGNAL` unless an independent `StructuralInspector` examines the original bytes and returns identified, timestamped, reasoned, hashed proof. Only then may the status be `TAMPER_ESTABLISHED`. `SourceStructuralInspector` provides the production VO-SEAL2 self-integrity recomputation check; an `INTEGRITY_SIGNAL` directs the reviewer to examine the original directly (metadata, internal file structure, and visual appearance) and never accuses a person of forgery.
 
 Each Gate A survivor receives an antithesis pass with bounded authenticated context around every resolved anchor. A standalone finding receives exactly one authenticated context and is attacked for missing context, misattribution, alternative meaning, or extraction error. A paired contradiction receives both contexts and is attacked for reconciliation, exception, missing context, or misreading. A transport, native, empty-response, or strict-JSON failure is not a valid model `INSUFFICIENT`: it cannot participate in an accepted consensus and blocks release. A successful response hash and reasons enter the decision trail.
 
-The report screen exposes a real human review form. An identifiable reviewer must supply a strict ISO timestamp, verdict, nonblank reasons, and verified local legal references. `ConstitutionalReviewStore` retains append-only attestations keyed to the ordered semantic candidate (both actor/anchor sides, classification, title, and contradiction), original-file hashes, and page-text hashes. Changed propositions, actors, side order, evidence, or extraction cannot silently reuse an earlier review. Monotonic revisions select the latest corrective decision even if its wall-clock timestamp is earlier. Applying saved reviews reruns the AI checks without synthesizing reviewer or legal fields.
+The report screen exposes a real human review form (Step 4 of the Hybrid Protocol). An identifiable reviewer must supply a strict ISO timestamp, verdict (`PASS`, `FAIL`, or `INSUFFICIENT`), and nonblank reasons; verified local legal references are mandatory only when the reviewer explicitly attests `legallyMaterial = true`. `ConstitutionalReviewStore` retains append-only attestations keyed to the ordered semantic candidate (track, both actor/anchor sides, classification, title, and contradiction; derived tamper fields excluded), original-file hashes, and page-text hashes. Monotonic revisions select the latest corrective decision. Applying saved reviews reruns the AI checks without synthesizing reviewer or legal fields.
 
-Synthesis is deterministic:
+Synthesis is deterministic (`CONSTITUTIONALLY VERIFIED` requires both independent reviews to pass):
 
 | Thesis | Antithesis | Human review | Result |
 |---|---|---|---|
-| PASS | PASS | PASS | Accepted |
-| PASS | PASS | INSUFFICIENT | Accepted |
-| PASS | INSUFFICIENT | PASS | Accepted |
+| PASS | PASS | PASS | `CONSTITUTIONALLY VERIFIED` (and `LEGALLY MATERIAL` only with valid materiality attestation + complete verified laws) |
 | Any FAIL lane | — | — | Rejected |
-| Other combinations | — | — | Disclosed signal, not a verified documentary finding |
+| Other combinations (including any `INSUFFICIENT`) | — | — | Disclosed signal: `ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING`, never verified |
 
 A missing or invalid review cannot be presented as a completed human review.
 
 ## 5. Legal-reference discipline
 
-AI-proposed statutes are unverified leads. Released findings require all of:
+AI-proposed statutes are unverified leads and are printed under an explicit `UNVERIFIED LEAD ONLY` label. A finding is `LEGALLY MATERIAL` only when the human reviewer explicitly attests materiality and supplies complete verified references, each with all of:
 
 - citation;
 - exact section;
@@ -105,7 +114,7 @@ Disclosed signals are labelled separately. Rejected, not-found, and unread items
 6. `REVIEW_RECORD_AND_DECISION_TRAIL`
 7. `VERIFIED_LEGAL_REFERENCES`
 
-Every check must pass before the constitutional report body is released. If any check fails, the ordinary report may disclose status, withholding reasons, warnings, and accounting, but it must not print withheld AI findings as released findings.
+Every check must pass before the constitutional report body is released, and release additionally requires a **verified persisted decision trail**: `ForensicService` re-reads the stored `constitutional_ai_*.json` record from the vault and verifies its SHA-512 hashes (`completeReportSha512`, `reportPrefixSha512`, `decisionTrailSha512`) and release authorization. If persistence verification fails, a withheld copy of the report is retained (`releasedReport = ""`, `authorized = false`, reason recorded in `PERSISTED_VERIFICATION_RECORD`). Even when authorized, the constitutional report body states each finding's three states separately, lists chronology from anchored quotes, lists unverified statute leads separately, ends with `"The verdict on any named person is for the court."`, and prints the report SHA-512 seal line.
 
 ## 8. Hash boundaries
 

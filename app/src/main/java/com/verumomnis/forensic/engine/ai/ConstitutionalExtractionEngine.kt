@@ -499,7 +499,7 @@ object ConstitutionalExtractionEngine {
             value.matches(Regex("""\d{4}-\d{2}-\d{2}""")) -> LocalDate.parse(value).toString()
             "/" in value -> {
                 val parts = value.split("/")
-                LocalDate(parts[2].toInt(), parts[1].toInt(), parts[0].toInt()).toString()
+                LocalDate.of(parts[2].toInt(), parts[1].toInt(), parts[0].toInt()).toString()
             }
             else -> LocalDate.parse(value, DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.ENGLISH)).toString()
         }

@@ -27,7 +27,7 @@ object ConstitutionalReviewStore {
      * tamper status/proof and the transport candidate id do not change review identity.
      */
     fun candidateKey(candidate: Candidate): String {
-        val semantic = candidate.copy(id = "", tamperStatus = "NOT_CLAIMED", structuralProof = null)
+        val semantic = candidate.copy(id = "", tamperStatus = "NOT_CLAIMED", structuralProof = null, tamperSignalNote = "")
         return Sha512.hash(json.encodeToString(Candidate.serializer(), semantic))
     }
 

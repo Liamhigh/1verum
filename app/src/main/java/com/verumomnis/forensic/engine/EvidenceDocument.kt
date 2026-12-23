@@ -18,5 +18,8 @@ data class EvidenceDocument(
     val documentKind: String? = null,
     val extractionCoverage: com.verumomnis.forensic.model.PdfExtractionCoverage? = null,
     /** Original uploaded bytes retained for sealed-source AI extraction and independent inspection. */
-    val originalBytes: ByteArray? = null
+    val originalBytes: ByteArray? = null,
+    val sealId: String? = null,
+    /** Null inherits the run's legal track explicitly; non-null tracks are enforced. */
+    val track: String? = null
 )

@@ -23,7 +23,8 @@ object ForensicReportWorkScheduler {
         sourceName: String,
         linkId: String,
         selectedVenueCode: String?,
-        gps: GpsRecord?
+        gps: GpsRecord?,
+        legalTrack: String = com.verumomnis.forensic.engine.ai.LegalTrackSelection.current
     ): UUID {
         val request = OneTimeWorkRequestBuilder<ForensicReportWorker>()
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -33,6 +34,7 @@ object ForensicReportWorkScheduler {
                     .putString(ForensicReportWorker.INPUT_SOURCE_NAME, sourceName)
                     .putString(ForensicReportWorker.INPUT_LINK_ID, linkId)
                     .putString(ForensicReportWorker.INPUT_VENUE_CODE, selectedVenueCode)
+                    .putString(ForensicReportWorker.INPUT_LEGAL_TRACK, legalTrack)
                     .putDouble(ForensicReportWorker.INPUT_GPS_LATITUDE, gps?.latitude ?: Double.NaN)
                     .putDouble(ForensicReportWorker.INPUT_GPS_LONGITUDE, gps?.longitude ?: Double.NaN)
                     .putDouble(ForensicReportWorker.INPUT_GPS_ACCURACY, gps?.accuracy ?: 0.0)

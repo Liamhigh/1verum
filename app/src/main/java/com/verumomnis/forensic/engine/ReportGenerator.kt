@@ -116,7 +116,7 @@ object ReportGenerator {
                 appendLine("   Claim B: \"${c.claimB.text}\"")
                 appendLine("            (${c.claimB.source})")
                 appendLine("   Legal significance: ${c.legalSignificance}")
-                appendLine("   Applicable law: ${c.legalReferences.joinToString("; ")}")
+                appendLine("   Applicable law: ${c.applicableLaw.joinToString("; ")}")
                 appendLine("   Confidence: ${c.confidence}")
                 appendLine()
             }

@@ -155,8 +155,8 @@ private fun VerifyHeader() {
         Spacer(Modifier.height(8.dp))
         Text(
             "Every Verum Omnis seal is verified in one place: the Verification Hub on " +
-                "verumglobal.foundation. Open it in your browser, then paste the SHA-512 " +
-                "fingerprint or upload the sealed PDF there.",
+                "verumglobal.foundation. Open it in your browser and upload the sealed PDF " +
+                "there. No fingerprint needs to be pasted when the file is uploaded.",
             fontFamily = SourceSans,
             fontSize = 15.sp,
             color = VoTextMuted,

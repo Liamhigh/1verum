@@ -50,6 +50,9 @@ import java.util.TimeZone
  * Interoperable with the website and the Firewall outputs.
  */
 object DocumentSealer {
+    /** Subject marker: the OTS digest is the SHA-256 of the exact delivered file (website parity). */
+    const val OTS_DELIVERED_FILE_MARKER = "|OTS:DELIVERED-FILE-SHA256"
+
 
     private const val WATERMARK_OPACITY = 0.2f
 
@@ -148,7 +151,27 @@ object DocumentSealer {
         val sealedBytes = PDDocument.load(originalPdfBytes).use { orig ->
             PDDocument().use { sealed ->
                 val wmImg = watermarkPng?.let { LosslessFactory.createFromImage(sealed, it) }
-                val qrImg = LosslessFactory.createFromImage(sealed, qrBitmap(verifyUrl, 400))
+                // QR codes carry the plain-text seal record (same form as the
+                // website front-cover QR), with the verification link inside it.
+                val coverPages = orig.numberOfPages + if (password != null) 1 else 0
+                val qrPublic = publicQrInput(options, password != null)
+                val qrRecord = CoverSealRecord.build(
+                    CoverSealRecord.Input(
+                        sealId = sealId,
+                        timestampMs = options.timestampMs,
+                        pages = coverPages,
+                        hasCover = password != null,
+                        sha512 = sha512,
+                        sealType = options.sealType,
+                        org = options.org,
+                        verifyUrl = verifyUrl,
+                        gps = qrPublic.gpsLat?.let { lat -> qrPublic.gpsLng?.let { lng -> "$lat,$lng" } },
+                        gpsAccuracyM = qrPublic.gpsAccuracyM,
+                        device = qrPublic.device,
+                        identity = qrPublic.identity
+                    )
+                )
+                val qrImg = LosslessFactory.createFromImage(sealed, qrBitmap(qrRecord, 400))
 
                 val ts = formatUtc(options.timestampMs)
                 val short512 = sha512.substring(0, 16)
@@ -273,7 +296,7 @@ object DocumentSealer {
                         previousChain = priorChain,
                         scheme = "v2",
                         origHash = sha512
-                    )
+                    ) + OTS_DELIVERED_FILE_MARKER
                     val cosSubject = COSString(
                         byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + subject.toByteArray(Charsets.UTF_16BE)
                     )
@@ -464,8 +487,9 @@ object DocumentSealer {
 
     /** QR code bitmap: error correction H, quiet-zone margin 2 — no border, no box. */
     private fun qrBitmap(content: String, size: Int): Bitmap {
+        // The text record is longer than the old link; M keeps the symbol scannable.
         val hints = mapOf(
-            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H,
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
             EncodeHintType.MARGIN to 2
         )
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints)

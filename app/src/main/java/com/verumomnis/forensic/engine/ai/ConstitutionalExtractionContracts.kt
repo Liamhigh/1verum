@@ -3,6 +3,22 @@ package com.verumomnis.forensic.engine.ai
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
+/** Legal track separation (Hybrid Protocol): civil and criminal tracks never mix. */
+object LegalTrack {
+    const val CIVIL = "CIVIL"
+    const val CRIMINAL = "CRIMINAL"
+    fun isValid(value: String): Boolean = value == CIVIL || value == CRIMINAL
+}
+
+/** Selected legal track shared by sealing UI, worker scheduler and scan defaults. */
+object LegalTrackSelection {
+    @Volatile var current: String = LegalTrack.CIVIL
+    fun set(track: String) {
+        require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
+        current = track
+    }
+}
+
 /** The exact governing text supplied to the model before any sealed source text. */
 @Serializable
 data class ConstitutionSnapshot(
@@ -51,7 +67,8 @@ data class RawCandidate(
     /** A standalone finding's material proposition, or the conflict for a paired candidate. */
     val contradiction: String,
     val allegedTampering: AllegedTampering? = null,
-    val legalProposals: List<LegalProposal> = emptyList()
+    val legalProposals: List<LegalProposal> = emptyList(),
+    val track: String? = null
 )
 
 @Serializable
@@ -75,7 +92,8 @@ data class SealedDocumentInput(
     val originalSha512: String,
     val pages: List<SealedPageText>,
     val gaps: List<ExtractionGap> = emptyList(),
-    @Transient val originalBytes: ByteArray = ByteArray(0)
+    @Transient val originalBytes: ByteArray = ByteArray(0),
+    val track: String = LegalTrack.CIVIL
 )
 
 @Serializable
@@ -152,7 +170,8 @@ data class ReviewResult(
     val reasons: List<String>,
     val reviewer: String,
     val reviewedAt: String,
-    val legalReferences: List<VerifiedLegalReference> = emptyList()
+    val legalReferences: List<VerifiedLegalReference> = emptyList(),
+    val legallyMaterial: Boolean = false
 )
 
 interface ConstitutionalAiModel {
@@ -195,7 +214,9 @@ data class Candidate(
     val allegedTampering: AllegedTampering? = null,
     val tamperStatus: String = "NOT_CLAIMED",
     val structuralProof: StructuralProof? = null,
-    val legalProposals: List<LegalProposal> = emptyList()
+    val legalProposals: List<LegalProposal> = emptyList(),
+    val track: String = LegalTrack.CIVIL,
+    val tamperSignalNote: String = ""
 )
 
 @Serializable
@@ -204,7 +225,8 @@ data class IndependentReviewRecord(
     val reasons: List<String>,
     val reviewer: String,
     val reviewedAt: String,
-    val legalReferences: List<VerifiedLegalReference> = emptyList()
+    val legalReferences: List<VerifiedLegalReference> = emptyList(),
+    val legallyMaterial: Boolean = false
 )
 
 @Serializable
@@ -218,12 +240,20 @@ data class TripleVerificationRecord(
 )
 
 @Serializable
+data class FindingStates(
+    val engineState: String,
+    val constitutionalState: String,
+    val materialityState: String
+)
+
+@Serializable
 data class Finding(
     val candidate: Candidate,
     val antithesis: AntithesisResult,
     val review: IndependentReviewRecord?,
     val verification: TripleVerificationRecord,
-    val disclosedSignal: Boolean = false
+    val disclosedSignal: Boolean = false,
+    val states: FindingStates = FindingStates("", "", "")
 )
 
 @Serializable
@@ -253,6 +283,35 @@ data class ReleaseAuthorization(
 )
 
 @Serializable
+data class DecisionTrailRecord(
+    val candidateKey: String,
+    val title: String,
+    val track: String,
+    val gateA: String,
+    val tamperStatus: String,
+    val antithesisVerdict: String,
+    val antithesisResponseSha512: String,
+    val reviewVerdict: String,
+    val reviewReviewer: String,
+    val reviewTimestamp: String,
+    val consensus: String,
+    val constitutionalState: String,
+    val materialityState: String
+)
+
+@Serializable
+data class ChronologyEntry(
+    val dateText: String,
+    val sortKey: String,
+    val actor: String,
+    val documentId: String,
+    val page: Int,
+    val quote: String,
+    val quoteSha512: String,
+    val constitutionalState: String
+)
+
+@Serializable
 data class RunManifest(
     val constitutionSha512: String,
     val corpusSha512: String,
@@ -266,7 +325,13 @@ data class RunManifest(
     val rejections: List<RejectionRecord>,
     val coverageWarnings: List<String>,
     val reportPrefixSha512: String = "",
-    val completeReportSha512: String = ""
+    val completeReportSha512: String = "",
+    val constitutionVersion: String = "8.0",
+    val track: String = LegalTrack.CIVIL,
+    val sourceSealIds: Map<String, String> = emptyMap(),
+    val decisionTrail: List<DecisionTrailRecord> = emptyList(),
+    val decisionTrailSha512: String = "",
+    val chronology: List<ChronologyEntry> = emptyList()
 )
 
 @Serializable

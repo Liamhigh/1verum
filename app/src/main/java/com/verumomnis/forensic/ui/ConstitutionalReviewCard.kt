@@ -2,12 +2,12 @@ package com.verumomnis.forensic.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,7 +25,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.engine.ai.Candidate
+import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine
 import com.verumomnis.forensic.engine.ai.ConstitutionalReviewStore
+import com.verumomnis.forensic.engine.ai.Finding
 import com.verumomnis.forensic.engine.ai.ReviewResult
 import com.verumomnis.forensic.engine.ai.VerifiedLegalReference
 import com.verumomnis.forensic.ui.theme.VoAccentBlue
@@ -40,26 +42,27 @@ import java.time.Instant
 @Composable
 fun ConstitutionalReviewCard(state: UiState, viewModel: VerumViewModel) {
     val result = state.scanResult?.constitutionalAiResult ?: return
-    val candidates = result.manifest.findings.map { it.candidate }
-    if (candidates.isEmpty()) return
+    if (result.manifest.findings.isEmpty()) return
 
-    VoCard(title = "FIFTH EDITION HUMAN REVIEW", icon = Icons.Filled.Description) {
+    VoCard(title = "HYBRID PROTOCOL — HUMAN REVIEW", icon = Icons.Filled.Description) {
         Text(
-            "The AI report stays withheld until every surviving finding has an identifiable human " +
-                "review and a complete verified legal reference. Read every supplied sealed context before attesting.",
+            "Step 4 of the Hybrid Protocol: the investigator of record reviews the paralegal AI's anchored " +
+                "candidates and takes responsibility for the review. CONSTITUTIONALLY VERIFIED requires both " +
+                "antithesis PASS and human review PASS (never INSUFFICIENT). LEGALLY MATERIAL additionally " +
+                "requires explicit human materiality attestation and complete verified legal references.",
             color = VoTextMuted,
             fontSize = 11.sp,
             lineHeight = 17.sp
         )
-        Text("Status: ${result.status}", color = VoAccentBlue, fontSize = 11.sp)
+        Text("Run status: ${result.status}", color = VoAccentBlue, fontSize = 11.sp)
         result.withholdingReasons.forEach { reason ->
             Text(reason, color = VoRed, fontSize = 10.sp, lineHeight = 15.sp)
         }
-        candidates.forEachIndexed { index, candidate ->
+        result.manifest.findings.forEachIndexed { index, finding ->
             HumanReviewForm(
                 number = index + 1,
-                candidate = candidate,
-                onSave = { review -> viewModel.saveConstitutionalReview(candidate, review) }
+                finding = finding,
+                onSave = { review -> viewModel.saveConstitutionalReview(finding.candidate, review) }
             )
         }
         VerumPrimaryButton(
@@ -73,21 +76,25 @@ fun ConstitutionalReviewCard(state: UiState, viewModel: VerumViewModel) {
 @Composable
 private fun HumanReviewForm(
     number: Int,
-    candidate: Candidate,
+    finding: Finding,
     onSave: (ReviewResult) -> Unit
 ) {
+    val candidate: Candidate = finding.candidate
     val key = ConstitutionalReviewStore.candidateKey(candidate)
-    var verdict by remember(key) { mutableStateOf("") }
-    var reviewer by remember(key) { mutableStateOf("") }
-    var reasons by remember(key) { mutableStateOf("") }
-    var citation by remember(key) { mutableStateOf("") }
-    var section by remember(key) { mutableStateOf("") }
-    var jurisdiction by remember(key) { mutableStateOf("") }
-    var authoritativeUrl by remember(key) { mutableStateOf("") }
-    var verifiedBy by remember(key) { mutableStateOf("") }
-    val complete = verdict.isNotBlank() && reviewer.isNotBlank() && reasons.isNotBlank() &&
-        citation.isNotBlank() && section.isNotBlank() && jurisdiction.isNotBlank() &&
+    val existing = finding.review
+    var verdict by remember(key) { mutableStateOf(existing?.verdict ?: "") }
+    var reviewer by remember(key) { mutableStateOf(existing?.reviewer ?: "") }
+    var reasons by remember(key) { mutableStateOf(existing?.reasons?.joinToString("\n") ?: "") }
+    var legallyMaterial by remember(key) { mutableStateOf(existing?.legallyMaterial ?: false) }
+    var citation by remember(key) { mutableStateOf(existing?.legalReferences?.firstOrNull()?.citation ?: "") }
+    var section by remember(key) { mutableStateOf(existing?.legalReferences?.firstOrNull()?.section ?: "") }
+    var jurisdiction by remember(key) { mutableStateOf(existing?.legalReferences?.firstOrNull()?.jurisdiction ?: "") }
+    var authoritativeUrl by remember(key) { mutableStateOf(existing?.legalReferences?.firstOrNull()?.authoritativeUrl ?: "") }
+    var verifiedBy by remember(key) { mutableStateOf(existing?.legalReferences?.firstOrNull()?.verifiedBy ?: "") }
+    val lawComplete = citation.isNotBlank() && section.isNotBlank() && jurisdiction.isNotBlank() &&
         authoritativeUrl.trim().startsWith("https://") && verifiedBy.isNotBlank()
+    val complete = verdict in setOf("PASS", "FAIL", "INSUFFICIENT") && reviewer.isNotBlank() && reasons.isNotBlank() &&
+        (!legallyMaterial || lawComplete)
 
     Column(
         modifier = Modifier
@@ -98,25 +105,49 @@ private fun HumanReviewForm(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Text("[${candidate.classification}] $number. ${candidate.title}", color = VoTextPrimary,
+        Text("[${candidate.classification}] $number. ${candidate.title} (${candidate.track})", color = VoTextPrimary,
             fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text("Engine state: ${finding.states.engineState}", color = VoTextPrimary, fontSize = 11.sp)
+        Text("Constitutional state: ${finding.states.constitutionalState}", color = VoGold, fontSize = 11.sp)
+        Text("Materiality state: ${finding.states.materialityState}", color = VoTextPrimary, fontSize = 11.sp)
         Text("A — ${candidate.actorA}, ${candidate.sideA.documentId} page ${candidate.sideA.page}:\n\"${candidate.sideA.sourceText}\"",
             color = VoTextPrimary, fontSize = 11.sp, lineHeight = 17.sp)
         candidate.sideB?.let { sideB ->
             Text("B — ${candidate.actorB}, ${sideB.documentId} page ${sideB.page}:\n\"${sideB.sourceText}\"",
                 color = VoTextPrimary, fontSize = 11.sp, lineHeight = 17.sp)
         }
-        Text("Review verdict — required", color = VoTextMuted, fontSize = 10.sp)
+        if (candidate.tamperStatus != "NOT_CLAIMED") {
+            Text("Tamper status: ${candidate.tamperStatus} — ${candidate.tamperSignalNote}",
+                color = VoAccentBlue, fontSize = 10.sp, lineHeight = 15.sp)
+        }
+        Text("Antithesis: ${finding.antithesis.verdict} — ${finding.antithesis.reasons.joinToString(" ")}",
+            color = VoTextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        Text("Review verdict — required (INSUFFICIENT never promotes to verified)", color = VoTextMuted, fontSize = 10.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("PASS", "FAIL", "INSUFFICIENT").forEach { option ->
-                TextButton(onClick = { verdict = option }) {
+                TextButton(
+                    onClick = { verdict = option },
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
                     Text(option, color = if (verdict == option) VoGold else VoAccentBlue,
                         fontSize = 10.sp, fontWeight = if (verdict == option) FontWeight.Bold else FontWeight.Normal)
                 }
             }
         }
-        ReviewField(reviewer, { reviewer = it }, "Reviewer identity")
+        ReviewField(reviewer, { reviewer = it }, "Reviewer identity (investigator of record)")
         ReviewField(reasons, { reasons = it }, "Context and decision reasons")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clickable { legallyMaterial = !legallyMaterial }
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(if (legallyMaterial) "[X]" else "[  ]", color = VoGold, fontWeight = FontWeight.Bold)
+            Text("Attest LEGALLY MATERIAL (requires complete verified legal references below)",
+                color = VoTextPrimary, fontSize = 11.sp)
+        }
         ReviewField(citation, { citation = it }, "Verified Act / citation")
         ReviewField(section, { section = it }, "Exact section")
         ReviewField(jurisdiction, { jurisdiction = it }, "Jurisdiction")
@@ -131,21 +162,22 @@ private fun HumanReviewForm(
                     reasons = listOf(reasons.trim()),
                     reviewer = reviewer.trim(),
                     reviewedAt = timestamp,
-                    legalReferences = listOf(VerifiedLegalReference(
+                    legalReferences = if (lawComplete) listOf(VerifiedLegalReference(
                         citation = citation.trim(),
                         section = section.trim(),
                         jurisdiction = jurisdiction.trim(),
                         authoritativeUrl = authoritativeUrl.trim(),
                         verifiedBy = verifiedBy.trim(),
                         verifiedAt = timestamp
-                    ))
+                    )) else emptyList(),
+                    legallyMaterial = legallyMaterial && verdict == "PASS"
                 ))
             },
             enabled = complete,
             modifier = Modifier.fillMaxWidth()
         )
         if (!complete) {
-            Text("All review and legal-attestation fields are required. No field is completed by AI.",
+            Text("Reviewer identity, reasons and verdict are required. Legal fields are mandatory only when LEGALLY MATERIAL is attested.",
                 color = VoTextMuted, fontSize = 9.sp, lineHeight = 14.sp)
         }
     }

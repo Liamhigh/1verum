@@ -254,7 +254,13 @@ object ForensicService {
                     "constitutional_ai_$manifestName", sealJson.encodeToString(aiResult)
                 )
                 constitutionalAiJsonPath = file.absolutePath
-                // Release gate (Hybrid Protocol): membership alone never releases.
+                // Hybrid Protocol v2 §09: persist the two documents (Report and Ledger).
+                runCatching {
+                    val stem = manifestName.removeSuffix(".json")
+                    v.storeFindingUnique("constitutional_report_$stem.txt", aiResult.releasedReport)
+                    v.storeFindingUnique("constitutional_ledger_$stem.txt", aiResult.ledgerReport)
+                }
+                // Release gate (Hybrid Protocol v2 §10): membership alone never releases.
                 // Re-read the persisted decision trail and review record from the
                 // vault and require exact hash identity before releasing findings.
                 val persistedOk = runCatching {
@@ -268,9 +274,10 @@ object ForensicService {
                         reloaded.manifest.decisionTrailSha512.isNotBlank() &&
                         reloaded.release.authorized == aiResult.release.authorized
                 }.getOrDefault(false)
+                // v2: readable Report and Ledger stay readable; release authorization
+                // stays CLOSED when the persisted review record cannot be verified.
                 verifiedAiResult = if (persistedOk) aiResult else aiResult.copy(
                     status = com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.STATUS_PENDING,
-                    releasedReport = "",
                     release = aiResult.release.copy(
                         authorized = false,
                         withholdingReasons = aiResult.withholdingReasons +

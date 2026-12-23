@@ -360,6 +360,32 @@ fun SealDocumentScreen(
                     onVerifyClick = { openWebsiteVerify(context) }
                 )
             }
+            if (state.sealSourceAlreadySealed && !state.sealBusy && state.sealPdfBytes != null) {
+                Spacer(Modifier.height(16.dp))
+                if (state.laterAnchorStatus != "SUBMITTED") {
+                    OutlinedButton(
+                        onClick = { viewModel.anchorSealedOriginalLater() },
+                        enabled = !state.laterAnchorBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (state.laterAnchorBusy) "Submitting digest to OpenTimestamps…" else "Anchor this sealed file to Bitcoin now", color = VoAccentBlue)
+                    }
+                }
+                if (state.laterAnchorMessage.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.laterAnchorMessage, color = VoAccentBlue, fontSize = 13.sp, lineHeight = 19.sp,
+                        modifier = Modifier.fillMaxWidth())
+                }
+                if (state.laterAnchorReceiptFile?.isFile == true) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.shareLaterAnchorReceipt(context) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save / share anchor receipt (.ots)", color = VoAccentBlue)
+                    }
+                }
+            }
             if (state.sealResult == null && state.websiteSealedFile?.isFile == true) {
                 Spacer(Modifier.height(16.dp))
                 OutlinedButton(

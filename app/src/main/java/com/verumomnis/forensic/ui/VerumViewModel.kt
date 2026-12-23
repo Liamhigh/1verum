@@ -298,6 +298,14 @@ data class UiState(
     val sealNotice: String = "",
     /** The selected PDF was a verified sealed original; it is analysed without resealing. */
     val sealSourceAlreadySealed: Boolean = false,
+    /** Later Bitcoin anchor of a verified sealed original: SUBMITTED, OFFLINE or "" (not tried). */
+    val laterAnchorStatus: String = "",
+    val laterAnchorBusy: Boolean = false,
+    /** When a calendar accepted the digest (this device's clock, UTC ISO-8601). */
+    val laterAnchorSubmittedAtUtc: String = "",
+    val laterAnchorMessage: String = "",
+    /** The .ots receipt written for sharing; the sealed PDF itself is never rewritten. */
+    val laterAnchorReceiptFile: java.io.File? = null,
     val sealReportReference: String = "",
     val forensicWorkStage: String = "",
     val forensicWorkDetail: String = "",
@@ -856,6 +864,10 @@ class VerumViewModel(
         sealError = "",
         sealNotice = "",
         sealSourceAlreadySealed = false,
+        laterAnchorStatus = "",
+        laterAnchorSubmittedAtUtc = "",
+        laterAnchorMessage = "",
+        laterAnchorReceiptFile = null,
         sealPipeline = UiState.defaultSealPipeline(),
         sealBusy = false,
         sealForensicRequested = false,
@@ -1790,6 +1802,69 @@ class VerumViewModel(
     }
 
     /** Share the last website-format sealed PDF via the system's PDF chooser. */
+
+    /**
+     * Later Bitcoin anchoring for a verified sealed original (for example one
+     * sealed offline). Only when PresealedDocumentCheck says VERIFIED_ORIGINAL.
+     * The PDF is read only: never sealed again, never re-watermarked, bytes
+     * unchanged. Only SHA-256 of the exact file goes to the calendars, and the
+     * .ots receipt is written as a separate file.
+     */
+    fun anchorSealedOriginalLater() {
+        val st = _state.value
+        val bytes = st.sealPdfBytes ?: return
+        if (!st.sealSourceAlreadySealed || st.laterAnchorBusy || st.laterAnchorStatus == "SUBMITTED") return
+        _state.update { it.copy(laterAnchorBusy = true, laterAnchorMessage = "") }
+        com.verumomnis.forensic.work.DocumentSealScope.scope.launch {
+            val before = com.verumomnis.forensic.seal.SealHasher.sha512Hex(bytes)
+            val check = com.verumomnis.forensic.seal.PresealedDocumentCheck.classify(
+                bytes, knownSealedSha512(bytes.size.toLong())
+            )
+            if (check.status != com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.VERIFIED_ORIGINAL) {
+                _state.update {
+                    it.copy(laterAnchorBusy = false, laterAnchorStatus = "",
+                        laterAnchorMessage = "This file is not a verified sealed original, so it was not anchored.")
+                }
+                return@launch
+            }
+            val result = com.verumomnis.forensic.seal.OpenTimestampsClient.submitDeliveredFile(bytes)
+            val unchanged = com.verumomnis.forensic.seal.SealHasher.sha512Hex(bytes) == before
+            when (result) {
+                is com.verumomnis.forensic.seal.OpenTimestampsClient.OtsResult.Success -> {
+                    val submittedAt = java.time.Instant.now().toString()
+                    val sealId = check.sealId ?: "verum-omnis-seal"
+                    val dir = java.io.File(getApplication<Application>().filesDir, "vault/reports/sealed").apply { mkdirs() }
+                    val file = java.io.File(dir, "$sealId-later-anchor.ots").apply { writeBytes(result.proof) }
+                    _state.update {
+                        it.copy(
+                            laterAnchorBusy = false,
+                            laterAnchorStatus = "SUBMITTED",
+                            laterAnchorSubmittedAtUtc = submittedAt,
+                            laterAnchorReceiptFile = file,
+                            laterAnchorMessage = "Bitcoin anchor: SUBMITTED — an OpenTimestamps calendar accepted this sealed file's digest at " +
+                                submittedAt + " (UTC); Bitcoin confirmation outstanding. The existing seal was kept: the file was not sealed again " +
+                                "and no watermark was added" + (if (unchanged) ", so its bytes are unchanged." else ".") +
+                                " The seal time is the sealing device's clock; the anchor submission time is when the calendar accepted the digest, " +
+                                "which can be later when a file sealed offline is anchored afterwards. Once confirmed, the Bitcoin block proves the fingerprint existed no later than that block."
+                        )
+                    }
+                }
+                is com.verumomnis.forensic.seal.OpenTimestampsClient.OtsResult.Failure -> {
+                    _state.update {
+                        it.copy(laterAnchorBusy = false, laterAnchorStatus = "OFFLINE",
+                            laterAnchorMessage = "Bitcoin anchor: not submitted — " + result.error + " The sealed file was not changed.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun shareLaterAnchorReceipt(context: Context) {
+        _state.value.laterAnchorReceiptFile?.takeIf { it.isFile }?.let {
+            com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(it)
+        }
+    }
+
     fun shareWebsiteSealedFile(context: Context) {
         _state.value.websiteSealedFile?.let { SealedPdfExporter(context).share(it) }
     }
@@ -1827,6 +1902,10 @@ class VerumViewModel(
                 sealForensicError = "",
                 sealNotice = "",
                 sealSourceAlreadySealed = false,
+        laterAnchorStatus = "",
+        laterAnchorSubmittedAtUtc = "",
+        laterAnchorMessage = "",
+        laterAnchorReceiptFile = null,
                 sealReportReference = "",
                 forensicWorkStage = "",
                 forensicWorkDetail = "",
@@ -1922,6 +2001,10 @@ class VerumViewModel(
                             sealForensicRunning = false,
                             sealForensicError = "",
                             sealSourceAlreadySealed = false,
+        laterAnchorStatus = "",
+        laterAnchorSubmittedAtUtc = "",
+        laterAnchorMessage = "",
+        laterAnchorReceiptFile = null,
                             sealReportReference = "",
                             forensicWorkStage = "",
                             forensicWorkDetail = "",
@@ -2004,6 +2087,10 @@ class VerumViewModel(
                 sealForensicError = "",
                 sealNotice = "",
                 sealSourceAlreadySealed = false,
+        laterAnchorStatus = "",
+        laterAnchorSubmittedAtUtc = "",
+        laterAnchorMessage = "",
+        laterAnchorReceiptFile = null,
                 sealReportReference = "",
                 forensicWorkStage = "",
                 forensicWorkDetail = "",

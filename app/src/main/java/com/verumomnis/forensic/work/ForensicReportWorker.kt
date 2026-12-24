@@ -46,7 +46,9 @@ class ForensicReportWorker @JvmOverloads constructor(
     private val writeReport: (com.verumomnis.forensic.model.ForensicReport, String) -> File =
         { report, sourceName -> SealedPdfExporter(context).exportReport(report, sourceName) },
     private val anchorReport: (String) -> com.verumomnis.forensic.model.OtsAnchorResult =
-        { hash -> com.verumomnis.forensic.blockchain.OpenTimestampsService.anchor(hash) }
+        { hash -> com.verumomnis.forensic.blockchain.OpenTimestampsService.anchor(hash) },
+    private val ensureAiModel: suspend (Context) -> com.verumomnis.forensic.engine.llm.ModelProvisionOutcome =
+        { ctx -> com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.ensureForReport(ctx) }
 ) : CoroutineWorker(context, params) {
     companion object {
         const val INPUT_SOURCE_SHA512 = "source_sha512"
@@ -166,12 +168,49 @@ class ForensicReportWorker @JvmOverloads constructor(
                     progress.totalPages
                 )
             }
-            vault.storePdfExtraction("DOC001", sourceName, sha512, extraction.coverage)
-            require(extraction.text.isNotBlank()) {
+            publish("Visual B2 check", "Inspecting PDF structure, page pixels and running OCR cross-checks", 71)
+            val visual = runCatching {
+                com.verumomnis.forensic.engine.PdfVisualForensics(applicationContext).inspectPdf(
+                    sourceFile, extraction.coverage, sourceName = sourceName,
+                    onProgress = { stage, done, total -> publish(stage, "Visual B2 screening page $done of $total", 71, done, total) }
+                )
+            }.getOrNull()
+            val baseCoverage = extraction.coverage
+            var mergedAny = false
+            val mergedPages = baseCoverage.pages.map { pe ->
+                val ocr = visual?.ocrTextByPage?.get(pe.page)
+                if (!ocr.isNullOrBlank() && pe.extractedText.isNullOrBlank() &&
+                    pe.status in setOf(com.verumomnis.forensic.model.PageReadStatus.UNREAD,
+                        com.verumomnis.forensic.model.PageReadStatus.FAILED,
+                        com.verumomnis.forensic.model.PageReadStatus.SKIPPED)
+                ) {
+                    mergedAny = true
+                    pe.copy(
+                        status = com.verumomnis.forensic.model.PageReadStatus.OCR,
+                        reason = "visual B2 OCR cross-check",
+                        extractedText = ocr,
+                        extractedChars = ocr.length,
+                        ocrAttempted = true
+                    )
+                } else pe
+            }
+            val effectiveCoverage = if (mergedAny) baseCoverage.copy(pages = mergedPages) else baseCoverage
+            val effectiveText = if (mergedAny) {
+                mergedPages.sortedBy { it.page }.mapNotNull { it.extractedText?.takeIf { t -> t.isNotBlank() } }.joinToString("\n\n")
+            } else extraction.text
+            vault.storePdfExtraction("DOC001", sourceName, sha512, effectiveCoverage)
+            require(effectiveText.isNotBlank()) {
                 "No readable text was extracted. No report was created. ${extraction.coverage.summary()}"
             }
 
-            publish("Analysing evidence", "Running the on-device forensic checks", 73)
+            var aiProvisionDetail: String? = null
+            if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
+                publish("On-device AI", "Checking and automatically downloading the verified forensic AI model if needed", 72)
+                val outcome = runCatching { ensureAiModel(applicationContext) }.getOrNull()
+                aiProvisionDetail = outcome?.status?.detail
+                if (aiProvisionDetail != null) publish("On-device AI", aiProvisionDetail, 72)
+            }
+            publish("Analysing evidence", "Running the on-device forensic checks${aiProvisionDetail?.let { " · $it" } ?: ""}".take(180), 73)
             // Workers may restart before an Activity exists. Use the same verified
             // local rules and already-installed runtime as an interactive scan.
             val ruleRegistry = com.verumomnis.forensic.update.RuleRegistry.getInstance(applicationContext)
@@ -213,10 +252,13 @@ class ForensicReportWorker @JvmOverloads constructor(
                 evidenceId = "DOC001",
                 fileName = sourceName,
                 type = "pdf",
-                text = extraction.text,
+                text = effectiveText,
                 sha512 = sha512,
                 gps = gps,
-                extractionCoverage = extraction.coverage,
+                creatorTool = visual?.creatorTool,
+                extractionCoverage = effectiveCoverage,
+                visualForensicSignals = visual?.signals.orEmpty(),
+                visualForensicSummary = visual?.summaryLines.orEmpty(),
                 originalBytes = linkForReport.sourcePath?.let { path ->
                     runCatching { vault.readDocumentBytes(path) }.getOrNull()
                 },
@@ -227,7 +269,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                 documents = listOf(document),
                 now = now,
                 vault = vault,
-                caseName = sourceName.removeSuffix(".pdf"),
+                caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
                 selectedVenueCode = venueCode,
                 constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext),
                 track = legalTrack
@@ -238,18 +280,19 @@ class ForensicReportWorker @JvmOverloads constructor(
             snapshotFile.writeText(Json.encodeToString(
                 ReportWorkSnapshot(
                     scan.findings, signedScanSeal, scan.g3Registry?.allRecords().orEmpty(),
-                    scan.constitutionalAiResult, scan.constitutionalAiStatus, scan.constitutionalAiJsonPath
+                    scan.constitutionalAiResult ?: scan.protocolExtractionResult, scan.constitutionalAiStatus, scan.constitutionalAiJsonPath
                 )
             ))
             savedScanPath = snapshotFile.absolutePath
 
             publish("Writing report", "Preparing the sealed forensic PDF", 86)
             val device = identity.deviceIdentity() ?: identity.initializeDevice()
-            val findingsName = FindingsJsonEmitter.findingsFileName(sourceName.removeSuffix(".pdf"), now)
+            val caseStem = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName)
+            val findingsName = FindingsJsonEmitter.findingsFileName(caseStem, now)
             val findingsPath = File(vault.findings, findingsName).absolutePath
             val unsigned = ReportGenerator.generate(
                 findings = scan.findings,
-                caseName = sourceName.removeSuffix(".pdf"),
+                caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
                 now = now,
                 deviceId = device.deviceId,
                 publicKeyFingerprint = device.publicKeyFingerprint,
@@ -260,7 +303,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     gemma3RuntimeAvailable = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()
                 ),
                 sourceProvenance = provenance,
-                constitutionalAi = scan.constitutionalAiResult,
+                constitutionalAi = scan.constitutionalAiResult ?: scan.protocolExtractionResult,
                 constitutionalAiStatus = scan.constitutionalAiStatus
             )
             val signedReport = identity.signSeal(unsigned.seal)?.let { proof ->
@@ -279,13 +322,113 @@ class ForensicReportWorker @JvmOverloads constructor(
                 "${signedReport.reference}_${now.toEpochMilli()}_report.txt",
                 signedReport.body
             )
-            val pdf = vault.retainReportPdf(writeReport(signedReport, sourceName))
+            val legacyPdf = vault.retainReportPdf(writeReport(signedReport, sourceName))
+
+            // Primary forensic report PDF: AI Rules v5.2.7 (v3-4 aligned) navy-and-gold memo report,
+            // composed from the v3-4 extraction manifest, B2 visual/OCR/structural audit and v5.2.7
+            // integrity detectors, acceptance-verified (T1–T14) and VO-SEAL2 sealed.
+            publish("Writing report", "Composing and sealing v5.2.7 forensic report PDF", 87)
+            val pageTextsMap = effectiveCoverage.pages.mapNotNull { pe ->
+                pe.extractedText?.takeIf { it.isNotBlank() }?.let { pe.page to it }
+            }.toMap()
+            val v527SealId = "VO-" + com.verumomnis.forensic.crypto.Sha512.hash("v527-${sha512}-${now.toEpochMilli()}").take(12).uppercase()
+            val zdtSast = java.time.ZonedDateTime.ofInstant(now, java.time.ZoneId.of("Africa/Johannesburg"))
+            val dateLineV527 = zdtSast.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH)) + " (SAST, UTC+2)"
+            val textLayerCount = effectiveCoverage.pages.count { it.textLayerChars > 0 || it.status == com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER }
+            val ocrCount = effectiveCoverage.pages.count { it.status == com.verumomnis.forensic.model.PageReadStatus.OCR }
+            val unreadPages = effectiveCoverage.pages.filter { it.status == com.verumomnis.forensic.model.PageReadStatus.UNREAD || it.status == com.verumomnis.forensic.model.PageReadStatus.FAILED }.map { it.page }
+            val jurText = (effectiveCoverage.pages.mapNotNull { it.extractedText }.joinToString(" ").take(20000)).let { sample ->
+                listOfNotNull(
+                    if (listOf("RAKEZ", "UAE", "Dubai", "Sharjah").any { sample.contains(it, ignoreCase = true) }) "United Arab Emirates" else null,
+                    if (listOf("South Africa", "SAPS", "Rand", "R0").any { sample.contains(it, ignoreCase = true) }) "South Africa" else null
+                ).joinToString(" and ")
+            }
+            val v527Composed = com.verumomnis.forensic.engine.V527ReportComposer.build(
+                com.verumomnis.forensic.engine.V527ReportInput(
+                    sourceName = sourceName,
+                    sourceSha512 = sha512,
+                    sourceSizeBytes = runCatching { linkForReport.sourcePath?.let { vault.resolveDocumentPath(it) }?.takeIf { it.isFile }?.length() }.getOrNull() ?: 0L,
+                    totalPages = effectiveCoverage.totalPages ?: pageTextsMap.size,
+                    outerSealId = visual?.outerSealId ?: linkForReport.sealId,
+                    creatorTool = visual?.creatorTool,
+                    producerTool = visual?.producerTool,
+                    creationDateText = visual?.creationDateText,
+                    modificationDateText = visual?.modificationDateText,
+                    sealRanges = visual?.sealRanges.orEmpty(),
+                    textLayerPages = textLayerCount,
+                    ocrPages = ocrCount,
+                    pagesPixelScreened = visual?.pagesVisuallyScreened ?: 0,
+                    pagesOcrCrossChecked = visual?.pagesOcrCrossChecked ?: 0,
+                    pagesStructurallyInspected = visual?.pagesStructurallyInspected ?: (effectiveCoverage.totalPages ?: pageTextsMap.size),
+                    unreadPageNumbers = unreadPages,
+                    extractionCoverageSummary = effectiveCoverage.summary(),
+                    integrityIndicators = visual?.signals ?: document.visualForensicSignals,
+                    b2SummaryLines = visual?.summaryLines ?: scan.b2VisualSummary,
+                    pageTexts = pageTextsMap,
+                    constitutional = scan.constitutionalAiResult ?: scan.protocolExtractionResult,
+                    legacyFindings = scan.findings,
+                    sourceSealId = linkForReport.sealId,
+                    reportReference = signedReport.reference,
+                    reportSealId = v527SealId,
+                    ledgerSealId = scan.protocolLedgerSealId ?: (scan.constitutionalAiResult ?: scan.protocolExtractionResult)?.manifest?.ledgerSealId.orEmpty(),
+                    jurisdictionLabel = jurText,
+                    now = zdtSast
+                )
+            )
+            val v527Sealed = com.verumomnis.forensic.pdf.V527PdfSealer.buildAndSeal(
+                applicationContext, v527Composed, v527SealId, dateLineV527,
+                "https://verumglobal.foundation/verify.html?seal=$v527SealId",
+                sourcePages = pageTextsMap
+            )
+            val v527ReportFile: File? = if (v527Sealed.pdfBytes.isNotEmpty()) {
+                val targetName = com.verumomnis.forensic.pdf.SealedOutputNames.forensicReport(sourceName, v527SealId)
+                val dst = com.verumomnis.forensic.pdf.SealedOutputNames.createUniqueFile(vault.reportsSealed, targetName)
+                dst.outputStream().use { it.write(v527Sealed.pdfBytes) }
+                vault.storeSeal(
+                    "seal_${v527SealId}.json",
+                    org.json.JSONObject()
+                        .put("sealId", v527SealId)
+                        .put("kind", "REPORT_V527")
+                        .put("voSeal2Hash", v527Sealed.voSeal2Hash)
+                        .put("sha512", v527Sealed.sha512)
+                        .put("origTextSha512", v527Sealed.origTextSha512)
+                        .put("pageCount", v527Sealed.pageCount)
+                        .put("layoutVerified", v527Sealed.layoutVerified)
+                        .put("protocolSealId", "VO-33126E9986AC")
+                        .put("rulesVersion", "v5.2.7 (v3-4 aligned)")
+                        .put("rulesHandoverSealId", "VO-6AE3D1034652")
+                        .put("promotedDCount", v527Composed.promotedDCount)
+                        .put("contextICount", v527Composed.contextICount)
+                        .put("indicatorCount", v527Composed.indicatorCount)
+                        .put("anchoring", "not performed")
+                        .put("verifyUrl", "https://verumglobal.foundation/verify.html")
+                        .toString()
+                )
+                dst
+            } else {
+                android.util.Log.e("ForensicReportWorker", "v5.2.7 PDF seal did not pass verification: layout=${v527Sealed.layoutViolations} acceptance=${v527Sealed.acceptanceFailures}")
+                null
+            }
+            // Primary report link and UI output open the v3-4 sealed Report PDF (layout-verified,
+            // VO-SEAL2 sealed); legacy companion export stays retained in reportsSealed as well.
+            val reportPdfToLink: File = runCatching {
+                val protoPath = if (v527ReportFile != null && v527ReportFile.isFile && v527ReportFile.length() > 0L) v527ReportFile.absolutePath else scan.protocolReportPdfPath
+                val src = protoPath?.let { File(it) }
+                if (src != null && src.isFile && src.length() > 0L) {
+                    val targetName = if (v527ReportFile != null && src.absolutePath == v527ReportFile.absolutePath) src.name else com.verumomnis.forensic.pdf.SealedOutputNames.forensicReport(
+                        sourceName, scan.protocolReportSealId ?: src.nameWithoutExtension
+                    )
+                    val dst = com.verumomnis.forensic.pdf.SealedOutputNames.createUniqueFile(vault.reportsSealed, targetName)
+                    src.inputStream().use { input -> dst.outputStream().use { output -> input.copyTo(output) } }
+                    dst
+                } else legacyPdf
+            }.getOrDefault(legacyPdf)
             val link = vault.listDocumentLinks().singleOrNull { it.id == linkId }
                 ?: error("The source document's vault record is missing.")
             vault.saveDocumentLink(
                 link.copy(
                     reportReference = signedReport.reference,
-                    reportPdfPath = vault.documentPath(pdf)
+                    reportPdfPath = vault.documentPath(reportPdfToLink)
                 )
             )
 
@@ -304,7 +447,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     .putString(OUTPUT_REPORT_PATH, savedReportPath)
                     .putString(OUTPUT_OTS_PATH, anchorFile.absolutePath)
                     .putString(OUTPUT_SCAN_PATH, savedScanPath)
-                    .putString(OUTPUT_PDF_PATH, pdf.absolutePath)
+                    .putString(OUTPUT_PDF_PATH, reportPdfToLink.absolutePath)
                     .putString(OUTPUT_SOURCE_NAME, sourceName)
                     .putString(OUTPUT_LINK_ID, linkId)
                     .build()
@@ -312,6 +455,7 @@ class ForensicReportWorker @JvmOverloads constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            android.util.Log.e("ForensicReportWorker", "Report generation failed", error)
             val message = error.message?.takeIf { it.isNotBlank() }
                 ?: "The report could not be completed. The sealed source PDF remains in the vault."
             postFailureNotification(sourceName, message)

@@ -1,501 +1,406 @@
 package com.verumomnis.forensic.engine
 
-import android.content.Context
-import com.verumomnis.forensic.data.EvidenceDocument
-import com.verumomnis.forensic.data.ScanFinding
-import com.verumomnis.forensic.data.PerjuryFlag
-import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine
-import com.verumomnis.forensic.engine.ai.ModelAutoProvisioner
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.withContext
-import java.security.MessageDigest
-import java.text.SimpleDateFormat
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.sqrt
+import com.verumomnis.forensic.model.BehavioralAnalysis
+import com.verumomnis.forensic.model.Confidence
+import com.verumomnis.forensic.model.Contradiction
+import com.verumomnis.forensic.model.ContradictionCategory
+import com.verumomnis.forensic.model.EvidenceAtom
+import com.verumomnis.forensic.model.FinancialAnalysis
+import com.verumomnis.forensic.model.ForensicFindings
+import com.verumomnis.forensic.model.GuardianAssessment
+import com.verumomnis.forensic.model.Severity
+import com.verumomnis.forensic.model.TimelineEvent
+import com.verumomnis.forensic.engine.contradiction.ContradictionToForensicAdapter
+import com.verumomnis.forensic.engine.contradiction.VerumContradictionEngine
+import java.time.Instant
 
 /**
- * Nine-brain deterministic + AI forensic fusion pipeline.
+ * The 9-Brain forensic engine (build spec Sections 5, 8). Deterministic and
+ * always-on — it validates every finding after the B1–B8 council vote.
  *
- * Brain 1: Text / Linguistic consistency
- * Brain 2: Visual / Pixel / OCR forgery screening (PdfVisualForensics)
- * Brain 3: Metadata & XMP chronology
- * Brain 4: Document structure & object graph anomalies
- * Brain 5: Cross-document contradiction & statement tension
- * Brain 6: Financial / numeric flow consistency
- * Brain 7: Entity network & relationship mapping
- * Brain 8: Seal, hash chain and provenance verification
- * Brain 9: Constitutional AI extraction and review synthesis
- *
- * Constitution boundary: brains emit indicators and source-anchored observations.
- * None of them declare guilt, dishonesty, or prove forgery. The court decides.
+ *  - B1 Contradiction   -> [VerumContradictionEngine] + [ContradictionExtractor] booster
+ *  - B2 Document         -> creator-tool / metadata tamper signals
+ *  - B3 Communications   -> timeline-gap analysis across dated statements
+ *  - B4 Behavioral       -> [BehavioralBrain]
+ *  - B5 Timeline         -> date extraction + ordering
+ *  - B6 Financial        -> fraud amount / tax detection
+ *  - B7 Legal Mapping    -> jurisdiction + statute mapping
+ *  - B8 Audio            -> transcript/metadata-based (best-effort off-device)
+ *  - B9 R&D              -> validation / coverage (no verdicts)
  */
 object NineBrainEngine {
 
-    data class BrainResult(
-        val brainId: Int,
-        val name: String,
-        val status: String,
-        val findings: List<ScanFinding>,
-        val metrics: Map<String, String>,
-        val durationMs: Long,
-        val note: String = ""
-    )
+    private val DATE_REGEX =
+        Regex("""\b(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b""")
+    private val MONEY_REGEX =
+        Regex("""\bR\s?([\d][\d,\s]{2,})(?:\.\d+)?\b""")
 
-    data class NineBrainReport(
-        val protocolVersion: String,
-        val startedAtIso: String,
-        val durationMs: Long,
-        val brains: List<BrainResult>,
-        val consolidatedFindings: List<ScanFinding>,
-        val crossBrainContradictions: List<PerjuryFlag>,
-        val visualSummary: String,
-        val aiStatus: String,
-        val deterministicHash: String
-    )
-
-    const val BRAIN_COUNT = 9
-    const val BRAIN_2_NAME = "Visual, Pixel & OCR Forgery Screening"
-
-    private fun isoNow(): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(java.util.Date())
-
-    fun brainNames(): List<String> = listOf(
-        "Linguistic & Statement Consistency",
-        BRAIN_2_NAME,
-        "Metadata & Chronology",
-        "PDF Structure & Object Graph",
-        "Cross-Document Tension",
-        "Numeric & Financial Flow",
-        "Entity Network",
-        "Seal & Provenance Chain",
-        "Constitutional AI Synthesis"
-    )
-
-    suspend fun runAll(
-        context: Context,
+    fun analyze(
         documents: List<EvidenceDocument>,
-        aiModel: com.verumomnis.forensic.engine.ai.ConstitutionalAiModel? = null,
-        enableVisual: Boolean = true,
-        pixelPageCap: Int = 180,
-        ocrPageCap: Int = 120,
-        onProgress: suspend (Int, String) -> Unit = { _, _ -> }
-    ): NineBrainReport = withContext(Dispatchers.Default) {
-        val startWall = System.currentTimeMillis()
-        val startedIso = isoNow()
-        onProgress(0, "Nine-brain fusion starting")
+        audio: List<AudioEvidence> = emptyList(),
+        media: List<MediaEvidence> = emptyList(),
+        now: Instant,
+        selectedVenueCode: String? = null
+    ): ForensicFindings {
+        val timestamp = now.toString()
 
-        val brains = supervisorScope {
-            val deferred = mutableListOf<kotlinx.coroutines.Deferred<BrainResult>>()
-            // Brain 1
-            deferred += async { runTimed(1, brainNames()[0]) { b1Linguistic(documents) } }
-            // Brain 2 — always run visual/OCR screening (B2), even when other brains are AI-bound
-            deferred += async {
-                runTimed(2, brainNames()[1]) {
-                    if (enableVisual) {
-                        b2Visual(context, documents, pixelPageCap, ocrPageCap)
-                    } else {
-                        BrainPayload(emptyList(), mapOf("enabled" to "false"), "Visual screening disabled by caller")
-                    }
-                }
+        // B8 audio: tamper/voice-stress + diarised transcript, which is folded into
+        // the document set so B1/B4 can cross-reference what was said.
+        val audioAnalysis = AudioBrain.analyze(audio)
+        val audioDocs = audio.mapNotNull { a ->
+            a.transcript?.takeIf { it.isNotBlank() }?.let {
+                EvidenceDocument(
+                    evidenceId = a.id, fileName = a.fileName, type = "audio_transcript",
+                    text = it, sha512 = a.sha512, gps = a.gps, documentKind = "audio_transcript"
+                )
             }
-            deferred += async { runTimed(3, brainNames()[2]) { b3MetadataChronology(documents) } }
-            deferred += async { runTimed(4, brainNames()[3]) { b4Structure(documents) } }
-            deferred += async { runTimed(5, brainNames()[4]) { b5CrossDocument(documents) } }
-            deferred += async { runTimed(6, brainNames()[5]) { b6NumericFlow(documents) } }
-            deferred += async { runTimed(7, brainNames()[6]) { b7EntityNetwork(documents) } }
-            deferred += async { runTimed(8, brainNames()[7]) { b8SealChain(documents) } }
-            deferred += async {
-                runTimed(9, brainNames()[8]) {
-                    b9ConstitutionalAi(context, documents, aiModel, onProgress)
-                }
+        }
+        val allDocs = documents + audioDocs
+        val gps = documents.firstNotNullOfOrNull { it.gps }
+        val jurisdictionSource = JurisdictionService.resolve(gps, selectedVenueCode)
+        val jurisdiction = jurisdictionSource.jurisdiction
+        val extractedPersons = EntityExtractor.extractPersons(allDocs)
+
+        val atoms = buildEvidenceAtoms(allDocs, jurisdiction, timestamp)
+        val hybridContradictions = runHybridEngine(allDocs, now)                      // B1 primary (hybrid v5.3.1c)
+        val legacyContradictions = ContradictionExtractor.extract(allDocs, now)       // B1 legacy rule booster
+        val rawContradictions = mergeAndRankContradictions(hybridContradictions, legacyContradictions)
+        val contradictions = attachPersonsAndStatutes(rawContradictions, extractedPersons, jurisdictionSource, allDocs)
+        val b2Forensics = DocumentForensicsBrain.analyze(allDocs, media) // B2
+        val documentForensics = b2Forensics.signals
+        val timeline = reconstructTimeline(allDocs)                                   // B5
+        val communications = communicationsBrain(timeline)                            // B3
+        val behavioral = BehavioralBrain.analyze(allDocs)                             // B4
+        val financial = analyzeFinancials(allDocs)                                    // B6
+        val legalMappings = mapLegalFramework(allDocs, jurisdiction) // B7
+        val guardianAssessment = GuardianBrain.analyze(                               // B9
+            documents = allDocs,
+            audioTranscripts = audio.mapNotNull { it.transcript },
+            contradictions = contradictions,
+            financial = financial,
+            behavioral = behavioral,
+            now = now
+        )
+        val mediaExhibits = buildMediaExhibits(media, jurisdiction)                   // photographic/video evidence
+
+        val brainVerdicts = linkedMapOf(
+            "B1-Contradiction" to if (contradictions.isEmpty()) "NO INDICATORS IN EXTRACTED TEXT" else "${contradictions.size} FOUND",
+            "B2-Document" to (if (documentForensics.isEmpty()) "B2 VISUAL+STRUCTURAL SCREENING: 0 INTEGRITY SIGNALS IN AVAILABLE INPUT" else "B2 VISUAL+STRUCTURAL SCREENING: ${documentForensics.size} SIGNALS (EXAMINE ORIGINAL)"),
+            "B3-Communications" to if (communications.isEmpty()) "NO GAPS DETECTED IN EXTRACTED TEXT" else "${communications.size} GAPS",
+            "B4-Behavioral" to if (behavioral.isEmpty()) "NO INDICATORS IN EXTRACTED TEXT" else "${behavioral.manipulation.size + behavioral.gaslighting.size + behavioral.stress.size} BEHAVIOURAL KEYWORD INDICATORS",
+            "B5-Timeline" to "${timeline.size} EVENTS",
+            "B6-Financial" to "${financial?.flaggedAnomalies?.size ?: 0} ANOMALY INDICATORS · ${financial?.reviewObservations?.size ?: 0} REVIEW OBSERVATIONS",
+            "B7-LegalMapping" to "${legalMappings.count { it.contains(" — Official source: ") }} OFFICIAL-SOURCE MAPPINGS · ${legalMappings.count { it.startsWith("Source-cited law") }} UNVERIFIED SOURCE CITATIONS",
+            "B8-Audio" to audioVerdict(audio, audioAnalysis),
+            "B9-Guardian" to when {
+                guardianAssessment.hardStopRequired -> "HARD STOP"
+                guardianAssessment.violations.isNotEmpty() -> "${guardianAssessment.violations.size} VIOLATIONS"
+                else -> "${guardianAssessment.notes.size} NOTES"
             }
-            deferred.awaitAll()
-        }
+        )
 
-        onProgress(90, "Consolidating nine-brain findings")
-        val allFindings = brains.flatMap { it.findings }
-        val contradictions = ForensicService.buildPerjuryFlags(documents, allFindings)
-        val visualBrain = brains.firstOrNull { it.brainId == 2 }
-        val visualSummary = buildString {
-            append(visualBrain?.metrics?.get("summary") ?: "B2 not executed")
-            visualBrain?.metrics?.get("pagesScreened")?.let { append(" | pagesScreened=$it") }
-            visualBrain?.metrics?.get("pagesOcr")?.let { append(" | pagesOcr=$it") }
-            visualBrain?.metrics?.get("indicatorCount")?.let { append(" | indicators=$it") }
-        }
-        val aiBrain = brains.firstOrNull { it.brainId == 9 }
-        val aiStatus = aiBrain?.status + ": " + (aiBrain?.note ?: "")
-
-        val digestInput = buildString {
-            append(ProtocolV34.PROTOCOL_ID).append('|')
-            documents.sortedBy { it.sha512 }.forEach { append(it.sha512).append(',') }
-            brains.sortedBy { it.brainId }.forEach { b ->
-                append('|').append(b.brainId).append(':').append(b.status).append(':').append(b.findings.size)
-            }
-            append("|C=").append(contradictions.size)
-        }
-        val digest = sha512(digestInput)
-
-        onProgress(100, "Nine-brain fusion complete")
-        NineBrainReport(
-            protocolVersion = ProtocolV34.PROTOCOL_ID,
-            startedAtIso = startedIso,
-            durationMs = System.currentTimeMillis() - startWall,
-            brains = brains.sortedBy { it.brainId },
-            consolidatedFindings = allFindings.sortedWith(compareByDescending<ScanFinding> { it.severity }.thenBy { it.sourceFile }),
-            crossBrainContradictions = contradictions,
-            visualSummary = visualSummary,
-            aiStatus = aiStatus,
-            deterministicHash = digest
+        return ForensicFindings(
+            documentsAnalyzed = allDocs.size,
+            evidenceAtoms = atoms,
+            contradictions = contradictions,
+            timeline = timeline,
+            legalMappings = legalMappings,
+            jurisdiction = jurisdiction,
+            jurisdictionSource = jurisdictionSource,
+            extractedPersons = extractedPersons,
+            contractEvidence = ContractEvidenceReview.collect(allDocs),
+            financial = financial,
+            behavioral = behavioral.takeUnless { it.isEmpty() },
+            audio = audioAnalysis.takeUnless { it.isEmpty() },
+            documentForensics = documentForensics,
+            documentForensicsSummary = b2Forensics.summary,
+            communications = communications,
+            rndValidation = guardianAssessment.notes,
+            mediaExhibits = mediaExhibits,
+            brainVerdicts = brainVerdicts,
+            guardian = guardianAssessment
         )
     }
 
-    private class BrainPayload(
-        val findings: List<ScanFinding>,
-        val metrics: Map<String, String> = emptyMap(),
-        val note: String = ""
-    )
-
-    private suspend fun runTimed(id: Int, name: String, block: suspend () -> BrainPayload): BrainResult {
-        val t0 = System.currentTimeMillis()
-        return try {
-            val p = block()
-            BrainResult(
-                brainId = id,
-                name = name,
-                status = if (p.findings.isEmpty()) "CLEAR" else "INDICATORS_RAISED",
-                findings = p.findings,
-                metrics = p.metrics,
-                durationMs = System.currentTimeMillis() - t0,
-                note = p.note
-            )
-        } catch (t: Throwable) {
-            BrainResult(
-                brainId = id,
-                name = name,
-                status = "ERROR",
-                findings = emptyList(),
-                metrics = mapOf("error" to (t.message ?: t.javaClass.simpleName)),
-                durationMs = System.currentTimeMillis() - t0,
-                note = "Brain $id failed safely; other brains continued."
-            )
-        }
-    }
-
-    private fun b1Linguistic(docs: List<EvidenceDocument>): BrainPayload {
-        val findings = mutableListOf<ScanFinding>()
-        var hedges = 0
-        var absoluteClaims = 0
-        val hedgeWords = listOf("perhaps", "maybe", "not sure", "vague", "approximately", "roughly", "uncertain")
-        val absoluteWords = listOf("never", "always", "impossible", "categorically", "100% certain", "without a doubt")
-        for (d in docs) {
-            val lower = d.extractedText.lowercase()
-            val h = hedgeWords.count { lower.contains(it) }
-            val a = absoluteWords.count { lower.contains(it) }
-            hedges += h
-            absoluteClaims += a
-            if (h >= 2 && a >= 1) {
-                findings += ScanFinding(
-                    id = "B1-${d.id.take(8)}",
-                    title = "Mixed hedged and absolute language in ${d.fileName}",
-                    detail = "Document uses both hedging ($h) and absolute ($a) phrasing. Indicator only — examiner review required.",
-                    severity = "LOW",
-                    category = "Linguistic consistency",
-                    sourceFile = d.fileName,
-                    evidenceQuote = d.extractedText.take(160),
-                    pageNumber = 1,
-                    confidence = 0.55
-                )
-            }
-        }
-        return BrainPayload(findings, mapOf("hedges" to "$hedges", "absoluteClaims" to "$absoluteClaims"))
-    }
-
-    private suspend fun b2Visual(
-        context: Context,
-        docs: List<EvidenceDocument>,
-        pixelPageCap: Int,
-        ocrPageCap: Int
-    ): BrainPayload {
-        val all = mutableListOf<ScanFinding>()
-        var pagesScreened = 0
-        var pagesOcr = 0
-        val perDoc = mutableListOf<String>()
-        val pdfFiles = docs.filter { it.mimeType.contains("pdf", ignoreCase = true) || it.originalFileName.endsWith(".pdf", true) }
-        for (d in pdfFiles) {
-            val file = ForensicService.resolveDocumentFile(context, d) ?: continue
-            val report = PdfVisualForensics.analyzeDocument(
-                context = context,
-                file = file,
-                maxPixelPages = pixelPageCap,
-                maxOcrPages = ocrPageCap
-            )
-            pagesScreened += report.pagesPixelScreened
-            pagesOcr += report.pagesOcrProcessed
-            for (ind in report.indicators) {
-                all += ScanFinding(
-                    id = "B2-${ind.pageNumber}-${all.size}",
-                    title = "Visual/OCR indicator (page ${ind.pageNumber})",
-                    detail = "${ind.description} [B2 screening indicator — does not prove forgery or wrongdoing]",
-                    severity = ind.severity,
-                    category = "B2 Visual Forensics",
-                    sourceFile = d.fileName,
-                    evidenceQuote = "Page ${ind.pageNumber}: ${ind.code}",
-                    pageNumber = ind.pageNumber,
-                    confidence = 0.6
-                )
-            }
-            perDoc += "${d.fileName}: px=${report.pagesPixelScreened}, ocr=${report.pagesOcrProcessed}, imgXObjects=${report.imageXObjectCount}, ind=${report.indicators.size}"
-        }
-        val summary = "B2 STRUCTURAL COVERAGE: docs=${pdfFiles.size}, pixelPages=$pagesScreened (cap $pixelPageCap), ocrPages=$pagesOcr (cap $ocrPageCap)"
-        val metrics = mutableMapOf(
-            "summary" to summary,
-            "pagesScreened" to "$pagesScreened",
-            "pagesOcr" to "$pagesOcr",
-            "pixelCap" to "$pixelPageCap",
-            "ocrCap" to "$ocrPageCap",
-            "indicatorCount" to "${all.size}",
-            "perDocument" to perDoc.joinToString(" | ")
+    /** Anchor each photograph/video to GPS + timestamp + SHA-512 (chain of custody). */
+    private fun buildMediaExhibits(
+        media: List<MediaEvidence>,
+        fallbackJurisdiction: String
+    ): List<com.verumomnis.forensic.model.MediaExhibit> = media.mapIndexed { i, m ->
+        val gps = m.exifGps ?: m.deviceGps
+        val gpsSource = if (m.exifGps != null) "exif" else "device"
+        com.verumomnis.forensic.model.MediaExhibit(
+            exhibitId = "EX-%03d".format(i + 1),
+            evidenceId = m.id,
+            fileName = m.fileName,
+            kind = m.kind,
+            mimeType = m.mimeType,
+            sha512 = m.sha512,
+            capturedAt = m.capturedAt,
+            exifTimestamp = m.exifTimestamp,
+            gps = gps,
+            gpsSource = gpsSource,
+            jurisdiction = gps?.let { jurisdictionFor(it) } ?: fallbackJurisdiction,
+            width = m.width,
+            height = m.height,
+            durationMs = m.durationMs
         )
-        return BrainPayload(all, metrics, summary)
     }
 
-    private fun b3MetadataChronology(docs: List<EvidenceDocument>): BrainPayload {
-        val findings = mutableListOf<ScanFinding>()
-        var datedCount = 0
-        for (d in docs) {
-            val dates = ForensicService.extractChronologyDates(listOf(d))
-            datedCount += dates.size
-            if (d.dateCreated.isNotBlank() && d.dateSealed.isNotBlank() && d.dateSealed < d.dateCreated) {
-                findings += ScanFinding(
-                    id = "B3-${d.id.take(8)}",
-                    title = "Seal timestamp precedes stated creation date in ${d.fileName}",
-                    detail = "Created ${d.dateCreated}, sealed ${d.dateSealed}. Verify clock settings and source timezone.",
-                    severity = "MEDIUM",
-                    category = "Metadata chronology",
-                    sourceFile = d.fileName,
-                    evidenceQuote = "created=${d.dateCreated} sealed=${d.dateSealed}",
-                    pageNumber = 1,
-                    confidence = 0.7
-                )
+    private fun jurisdictionFor(gps: com.verumomnis.forensic.model.GpsRecord): String =
+        JurisdictionService.resolve(gps).jurisdiction
+
+    private fun audioVerdict(audio: List<AudioEvidence>, a: com.verumomnis.forensic.model.AudioAnalysis): String = when {
+        audio.isEmpty() -> "N/A (no audio)"
+        a.tamperSignals.isNotEmpty() -> "${a.tamperSignals.size} TAMPER · ${a.segments.size} utterances"
+        a.transcriptionAvailable -> "${a.speakerCount} speakers · ${a.segments.size} utterances"
+        else -> "INSUFFICIENT (no transcript)"
+    }
+
+    private fun buildEvidenceAtoms(
+        documents: List<EvidenceDocument>,
+        jurisdiction: String,
+        timestamp: String
+    ): List<EvidenceAtom> = documents.mapIndexed { index, doc ->
+        EvidenceAtom(
+            atomId = "EA-%03d".format(index + 1),
+            evidenceId = doc.evidenceId,
+            type = doc.type,
+            sourceFile = doc.fileName,
+            sha512 = doc.sha512,
+            content = doc.text.take(240),
+            jurisdiction = jurisdiction,
+            confidence = Confidence.VERY_HIGH,
+            extractedBy = "B2-DocumentBrain",
+            gps = doc.gps,
+            timestamp = timestamp
+        )
+    }
+
+    /** B3 — communications: unexplained gaps between dated events (>30 days). */
+    private fun communicationsBrain(timeline: List<TimelineEvent>): List<String> {
+        val dated = timeline.mapNotNull { ev -> EntityExtractor.extractDate(ev.dateTime)?.let { it to ev } }
+            .sortedBy { it.first }
+        val gaps = mutableListOf<String>()
+        for (i in 1 until dated.size) {
+            val days = dated[i - 1].first.until(dated[i].first).days +
+                dated[i - 1].first.until(dated[i].first).months * 30 +
+                dated[i - 1].first.until(dated[i].first).years * 365
+            if (days > 30) {
+                gaps += "GAP ${days}d between ${dated[i - 1].second.dateTime} and ${dated[i].second.dateTime}"
             }
         }
-        return BrainPayload(findings, mapOf("distinctDates" to "$datedCount"))
+        return gaps
     }
 
-    private fun b4Structure(docs: List<EvidenceDocument>): BrainPayload {
-        val findings = mutableListOf<ScanFinding>()
-        var failedChecks = 0
-        var totalChecks = 0
-        for (d in docs) {
-            totalChecks += d.integrityChecks.size
-            val failed = d.integrityChecks.filter { !it.passed }
-            failedChecks += failed.size
-            for (fc in failed.take(4)) {
-                findings += ScanFinding(
-                    id = "B4-${d.id.take(8)}-${fc.name.hashCode().toUInt()}",
-                    title = "Structural check flagged: ${fc.name}",
-                    detail = "${fc.detail} (Structural indicator — not proof of alteration.)",
-                    severity = "MEDIUM",
-                    category = "Document structure",
-                    sourceFile = d.fileName,
-                    evidenceQuote = fc.name,
-                    pageNumber = 1,
-                    confidence = 0.65
-                )
-            }
-        }
-        return BrainPayload(findings, mapOf("checksRun" to "$totalChecks", "checksFlagged" to "$failedChecks"))
-    }
-
-    private fun b5CrossDocument(docs: List<EvidenceDocument>): BrainPayload {
-        val findings = mutableListOf<ScanFinding>()
-        var pairsCompared = 0
-        for (i in docs.indices) {
-            for (j in i + 1 until docs.size) {
-                pairsCompared++
-                val a = docs[i]
-                val b = docs[j]
-                if (a.sha512.isNotBlank() && a.sha512 == b.sha512) continue
-                val numsA = Regex("""\b\d{4,6}\b""").findAll(a.extractedText).map { it.value }.toSet()
-                val numsB = Regex("""\b\d{4,6}\b""").findAll(b.extractedText).map { it.value }.toSet()
-                val sharedRefs = numsA.intersect(numsB)
-                if (sharedRefs.isNotEmpty() && a.findings.isNotEmpty() && b.findings.isNotEmpty()) {
-                    val fa = a.findings.first()
-                    val fb = b.findings.first()
-                    if (fa.evidenceQuote.isNotBlank() && fb.evidenceQuote.isNotBlank() && fa.evidenceQuote != fb.evidenceQuote) {
-                        findings += ScanFinding(
-                            id = "B5-${i}-${j}",
-                            title = "Cross-source tension on shared reference ${sharedRefs.first()}",
-                            detail = "${a.fileName} and ${b.fileName} share reference $sharedRefs.first() but carry differing statements. Examiner comparison advised.",
-                            severity = "MEDIUM",
-                            category = "Cross-document tension",
-                            sourceFile = a.fileName,
-                            evidenceQuote = fa.evidenceQuote.take(120),
-                            pageNumber = fa.pageNumber,
-                            confidence = 0.6
-                        )
-                    }
+    private fun reconstructTimeline(documents: List<EvidenceDocument>): List<TimelineEvent> {
+        val events = mutableListOf<TimelineEvent>()
+        var counter = 1
+        documents.forEach { doc ->
+            sourcePageLines(doc).forEach { (page, line) ->
+                DATE_REGEX.find(line)?.let { m ->
+                    events += TimelineEvent(
+                        eventId = "T-%03d".format(counter++),
+                        dateTime = m.value,
+                        description = line.trim().take(160),
+                        evidenceId = doc.evidenceId,
+                        page = page,
+                        sha512 = doc.sha512,
+                        gps = doc.gps,
+                        severity = Severity.MODERATE
+                    )
                 }
             }
         }
-        return BrainPayload(findings, mapOf("pairsCompared" to "$pairsCompared"))
+        return events
     }
 
-    private fun b6NumericFlow(docs: List<EvidenceDocument>): BrainPayload {
-        val findings = mutableListOf<ScanFinding>()
-        val amounts = mutableListOf<Double>()
-        val moneyRegex = Regex("""(?:R|ZAR|\$|USD)\s?([\d,]+(?:\.\d{2})?)""")
-        for (d in docs) {
-            for (m in moneyRegex.findAll(d.extractedText)) {
-                val v = m.groupValues[1].replace(",", "").toDoubleOrNull()
-                if (v != null) amounts += v
+    private fun mapLegalFramework(documents: List<EvidenceDocument>, jurisdiction: String): List<String> {
+        val supported = documents.flatMap { doc ->
+            val text = doc.text.lowercase()
+            buildList {
+                if (jurisdiction.startsWith("ZA") && Regex("""section\s*12b|s\.?\s*12b""").containsMatchIn(text)) {
+                    addAll(JurisdictionService.legalReferencesFor(jurisdiction, ContradictionCategory.SECTION_12B, text))
+                }
+                if (jurisdiction.startsWith("ZA") && Regex("""electronic|e-sign|signature|signed|unsigned""").containsMatchIn(text)) {
+                    addAll(JurisdictionService.legalReferencesFor(jurisdiction, ContradictionCategory.SIGNATURE_STATUS, text))
+                }
             }
+        }.distinctBy { it.citation }
+        val validated = if (supported.isEmpty()) {
+            listOf("No authoritative statute mapping was validated for jurisdiction $jurisdiction; human legal review required.")
+        } else {
+            supported.map { "${it.citation} — Official source: ${it.authoritativeUrl}" }
         }
-        if (amounts.size >= 3) {
-            val mean = amounts.average()
-            val variance = amounts.map { (it - mean) * (it - mean) }.average()
-            val sd = sqrt(variance)
-            if (sd > mean * 2 && mean > 0) {
-                findings += ScanFinding(
-                    id = "B6-dispersion",
-                    title = "High dispersion across monetary values",
-                    detail = "Observed ${amounts.size} monetary figures with wide spread relative to mean. Indicator only; verify source currency and context.",
-                    severity = "LOW",
-                    category = "Numeric flow",
-                    sourceFile = docs.firstOrNull()?.fileName ?: "",
-                    evidenceQuote = "amounts=${amounts.take(5).joinToString()}",
-                    pageNumber = 1,
-                    confidence = 0.45
-                )
+        return validated + SourceLegalCitations.discover(documents, jurisdiction)
+    }
+
+    private fun analyzeFinancials(documents: List<EvidenceDocument>): FinancialAnalysis? {
+        val arithmetic = FinancialPatternDetector.analyze(documents)
+        val observations = arithmetic.observations.toMutableList()
+        val amounts = documents.flatMap { doc ->
+            MONEY_REGEX.findAll(doc.text).map { it.groupValues[1].replace(Regex("[,\\s]"), "").toDoubleOrNull() ?: 0.0 }
+        }.filter { it > 0 }
+        amounts.groupBy { it }.filter { it.value.size > 1 }.forEach { (amount, occ) ->
+            observations += "Repeated amount R%,.2f appears %d times in extracted text. Requoted correspondence may repeat the same demand; this does not establish duplicate transactions or wrongdoing.".format(amount, occ.size)
+        }
+        val financialDoc = documents.firstOrNull { it.revenue != null && it.expenses != null }
+        val companyTax = financialDoc?.let { TaxModule.calculateCompanyTaxZA(it.revenue!!, it.expenses!!) }
+        if (arithmetic.anomalies.isEmpty() && observations.isEmpty() && companyTax == null) return null
+        return FinancialAnalysis(companyTax = companyTax, flaggedAnomalies = arithmetic.anomalies, reviewObservations = observations)
+    }
+
+    private fun attachPersonsAndStatutes(
+        contradictions: List<Contradiction>,
+        persons: List<com.verumomnis.forensic.model.ExtractedPerson>,
+        jurisdictionSource: com.verumomnis.forensic.model.JurisdictionSource,
+        documents: List<EvidenceDocument>
+    ): List<Contradiction> = contradictions.map { c ->
+        val claimA = anchorClaim(c.claimA, documents)
+        val claimB = anchorClaim(c.claimB, documents)
+        val explicitAuthors = listOf(claimA, claimB).mapNotNull { claim ->
+            documentsForSource(claim.source, claim.evidenceId, documents)?.let { doc ->
+                EntityExtractor.authorOfClaim(doc, claim.text, claim.page, claim.line)
             }
-        }
-        return BrainPayload(findings, mapOf("monetaryFigures" to "${amounts.size}"))
-    }
-
-    private fun b7EntityNetwork(docs: List<EvidenceDocument>): BrainPayload {
-        val entityCounts = mutableMapOf<String, Int>()
-        for (d in docs) {
-            for (e in d.entities) {
-                if (e.isNotBlank()) entityCounts[e] = (entityCounts[e] ?: 0) + 1
+        }.distinctBy { it.lowercase() }
+        // The detector's proposed actor must agree with an explicit source
+        // attribution; merely being the only named speaker in a file is not enough.
+        fun resolveName(name: String): com.verumomnis.forensic.model.ExtractedPerson? =
+            persons.firstOrNull { it.name.equals(name, true) }
+                ?: persons.filter { it.name.substringBefore(' ').equals(name, true) }.singleOrNull()
+        val attributed = explicitAuthors.mapNotNull(::resolveName).distinctBy { it.name.lowercase() }
+        val person = attributed.firstOrNull { it.name.equals(c.respondent, true) }
+            ?: attributed.singleOrNull()?.takeIf {
+                c.respondent.equals("UNKNOWN", true) || c.respondent.startsWith("Unidentified person", true) ||
+                    it.name.substringBefore(' ').equals(c.respondent, true)
             }
-        }
-        val hubs = entityCounts.filterValues { it >= 2 }.entries.sortedByDescending { it.value }.take(10)
-        val findings = mutableListOf<ScanFinding>()
-        if (hubs.size >= 4) {
-            findings += ScanFinding(
-                id = "B7-network-hub",
-                title = "Dense recurring entity cluster (${hubs.size} recurring entities)",
-                detail = "Entities appearing across multiple sources: ${hubs.joinToString { "${it.key} (${it.value})" }}. Relationship context requires human review.",
-                severity = "LOW",
-                category = "Entity network",
-                sourceFile = docs.firstOrNull()?.fileName ?: "",
-                evidenceQuote = hubs.take(3).joinToString { it.key },
-                pageNumber = 1,
-                confidence = 0.5
-            )
-        }
-        return BrainPayload(findings, mapOf("uniqueEntities" to "${entityCounts.size}", "recurringEntities" to "${entityCounts.count { it.value >= 2 }}"))
-    }
-
-    private fun b8SealChain(docs: List<EvidenceDocument>): BrainPayload {
-        val findings = mutableListOf<ScanFinding>()
-        var verified = 0
-        var unverified = 0
-        for (d in docs) {
-            if (d.sealVerified) verified++ else unverified++
-            if (d.sealId.isNotBlank() && !d.sealVerified) {
-                findings += ScanFinding(
-                    id = "B8-${d.id.take(8)}",
-                    title = "Seal present but not re-verified in this session: ${d.sealId}",
-                    detail = "Verify at https://verumglobal.foundation/verify.html. A seal proves integrity of the record bytes, never the truth of an allegation.",
-                    severity = "LOW",
-                    category = "Seal & provenance",
-                    sourceFile = d.fileName,
-                    evidenceQuote = "Seal: ${d.sealId}",
-                    pageNumber = 1,
-                    confidence = 0.8
-                )
+        val mentioned = persons.filter { candidate ->
+            listOf(claimA.text, claimB.text).any { text ->
+                Regex("""(?<![\p{L}\p{N}])${Regex.escape(candidate.name)}(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(text)
             }
-        }
-        return BrainPayload(findings, mapOf("verifiedSeals" to "$verified", "unverifiedSeals" to "$unverified"))
-    }
-
-    private suspend fun b9ConstitutionalAi(
-        context: Context,
-        docs: List<EvidenceDocument>,
-        aiModel: com.verumomnis.forensic.engine.ai.ConstitutionalAiModel?,
-        onProgress: suspend (Int, String) -> Unit
-    ): BrainPayload {
-        if (aiModel == null) {
-            return BrainPayload(
-                emptyList(),
-                mapOf("ai" to "unavailable", "fallback" to "deterministic rules applied"),
-                "NO_AI_MODEL_ACTIVE: constitutional AI not loaded; deterministic extraction used (no report failure)."
-            )
-        }
-        val provisioner = ModelAutoProvisioner(context)
-        val statusBefore = provisioner.status()
-        if (!statusBefore.isReady) {
-            return BrainPayload(
-                emptyList(),
-                mapOf("ai" to "model-not-ready", "detail" to statusBefore.detail),
-                "Model status: ${statusBefore.detail}. Deterministic pipeline remains active."
-            )
-        }
-        return try {
-            val engine = ConstitutionalExtractionEngine(context, aiModel)
-            val out = engine.extractFromDocuments(docs.take(12)) { p -> onProgress(60 + (p * 25 / 100), "AI synthesis $p%") }
-            val findings = out.findings.mapIndexed { idx, f ->
-                ScanFinding(
-                    id = "B9-AI-$idx",
-                    title = f.title,
-                    detail = "${f.detail} [AI candidate finding — requires human verification against cited source page]",
-                    severity = f.severity,
-                    category = "Constitutional AI",
-                    sourceFile = f.sourceFile,
-                    evidenceQuote = f.evidenceQuote,
-                    pageNumber = f.pageNumber,
-                    confidence = f.confidence
-                )
+        }.singleOrNull()
+        val legalReferences = JurisdictionService.legalReferencesFor(
+            jurisdictionSource.jurisdiction,
+            c.category,
+            "${claimA.text}\n${claimB.text}"
+        )
+        c.copy(
+            anchoredPerson = person,
+            respondent = person?.name ?: if (mentioned != null) "Unidentified person (possible reference: ${mentioned.name})" else "Unidentified person",
+            claimA = claimA,
+            claimB = claimB,
+            jurisdiction = jurisdictionSource.jurisdiction,
+            applicableLaw = legalReferences.map { it.citation },
+            legalReferences = legalReferences,
+            personLinkStatus = when {
+                person != null -> "IDENTIFIED_FROM_EXPLICIT_SOURCE_ATTRIBUTION"
+                mentioned != null -> "UNCERTAIN_MENTION_ONLY"
+                else -> "UNIDENTIFIED"
             }
-            BrainPayload(findings, mapOf("ai" to "used", "candidates" to "${findings.size}"), "Constitutional AI extraction completed")
-        } catch (t: Throwable) {
-            BrainPayload(
-                emptyList(),
-                mapOf("ai" to "failed", "error" to (t.message ?: t.javaClass.simpleName)),
-                "AI extraction failed safely; deterministic brains preserved."
-            )
+        )
+    }
+
+    private fun documentsForSource(
+        source: String,
+        evidenceId: String,
+        docs: List<EvidenceDocument>
+    ): EvidenceDocument? = docs.firstOrNull {
+        it.evidenceId == evidenceId || it.evidenceId == source || it.fileName == source
+    }
+
+    private fun anchorClaim(
+        claim: com.verumomnis.forensic.model.ContradictionClaim,
+        documents: List<EvidenceDocument>
+    ): com.verumomnis.forensic.model.ContradictionClaim {
+        val preferred = documentsForSource(claim.source, claim.evidenceId, documents)
+        val candidates = if (preferred != null) listOf(preferred) else documents
+        val match = candidates.firstNotNullOfOrNull { doc ->
+            val pageTexts = doc.extractionCoverage?.pages.orEmpty().mapNotNull { page ->
+                page.extractedText?.let { Triple(page.page, it, page.status) }
+            }
+            val spans = if (pageTexts.isNotEmpty()) {
+                pageTexts.flatMap { (page, text, _) -> SourceStatements.spans(text).map { Triple(page, it.line, it.text) } }
+            } else {
+                SourceStatements.spans(doc.text).map { Triple(0, it.line, it.text) }
+            }
+            val normalizedQuote = claim.text.replace(Regex("\\s+"), " ").trim()
+            spans.firstOrNull { (_, _, line) ->
+                normalizedQuote.isNotBlank() &&
+                    line.replace(Regex("\\s+"), " ").trim().contains(normalizedQuote, ignoreCase = true)
+            }?.let { span -> doc to span }
         }
+        if (match == null) return claim.copy(page = 0, line = 0)
+        val (doc, span) = match
+        return claim.copy(
+            source = doc.fileName,
+            evidenceId = doc.evidenceId,
+            page = span.first,
+            line = span.second,
+            sha512 = doc.sha512
+        )
     }
 
-    private fun sha512(text: String): String {
-        val md = MessageDigest.getInstance("SHA-512")
-        return md.digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-    }
-
-    fun fusionSummary(report: NineBrainReport): String {
-        val sb = StringBuilder()
-        sb.appendLine("Nine-Brain Fusion Summary (${report.protocolVersion})")
-        sb.appendLine("Deterministic digest: ${report.deterministicHash}")
-        sb.appendLine("Brain 2 B2 coverage: ${report.visualSummary}")
-        sb.appendLine("AI status: ${report.aiStatus}")
-        for (b in report.brains) {
-            sb.appendLine("Brain ${b.brainId} (${b.name}): ${b.status} — ${b.findings.size} findings [${b.durationMs} ms]")
+    private fun sourcePageLines(doc: EvidenceDocument): List<Pair<Int, String>> {
+        val pages = doc.extractionCoverage?.pages.orEmpty().mapNotNull { page ->
+            page.extractedText?.let { page.page to it }
         }
-        return sb.toString()
+        if (pages.isNotEmpty()) return pages.flatMap { (number, text) -> text.lines().map { number to it } }
+        return doc.text.lines().map { 0 to it }
     }
 
-    internal fun normalizeScore(raw: Double): Double {
-        if (raw.isNaN() || raw.isInfinite()) return 0.0
+    /** Primary B1 contradiction path: hybrid v5.3.1c engine over raw text evidence. */
+    private fun runHybridEngine(documents: List<EvidenceDocument>, now: Instant): List<Contradiction> {
+        val caseName = detectCaseName(documents)
+        val texts = documents.map { it.text }
+        val sources = documents.map { it.evidenceId }
+        val engine = VerumContradictionEngine(caseId = "VO-NINE-BRAIN", caseName = caseName)
+        val report = engine.processFromTexts(texts, sources)
+        return ContradictionToForensicAdapter.toContradictions(report, now)
+    }
+
+    private fun detectCaseName(documents: List<EvidenceDocument>): String {
+        val corpus = documents.joinToString("\n") { it.text }.lowercase()
         return when {
-            raw < 0.0 -> 0.0
-            raw > 1.0 -> 1.0
-            else -> raw
+            "greensky" in corpus || "rakez" in corpus -> "greensky"
+            "southbridge" in corpus || "vo-hr-2025" in corpus -> "southbridge"
+            "louw" in corpus && "moolla" in corpus -> "louw v moolla"
+            "louw" in corpus && "olivier" in corpus -> "louw v olivier"
+            "liebenberg" in corpus || "standard bank" in corpus -> "liebenberg v standard bank"
+            "mostert" in corpus || "digsim" in corpus || "pha 2026" in corpus -> "mostert v digsim"
+            else -> "allfuels"
         }
     }
 
-    internal fun boundedAbs(value: Int): Int = if (value == Int.MIN_VALUE) Int.MAX_VALUE else abs(value)
+    /**
+ * Merges contradictions from the hybrid primary engine and legacy rule booster.
+ * Results are deduplicated, severity-ranked, and renumbered into the canonical
+ * C-001, C-002, ... identifier space.
+ */
+    private fun mergeAndRankContradictions(
+        hybrid: List<Contradiction>,
+        legacy: List<Contradiction>
+    ): List<Contradiction> {
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<Contradiction>()
+        val addIfUnique: (Contradiction) -> Unit = { c ->
+            val pair = listOf(
+                EvidenceTextQuality.comparisonKey(c.claimA.text),
+                EvidenceTextQuality.comparisonKey(c.claimB.text)
+            ).sorted()
+            val key = "${pair[0]}|${pair[1]}"
+            if (EvidenceTextQuality.isDistinctUsablePair(c.claimA.text, c.claimB.text) &&
+                EvidenceTextQuality.isAssertedProposition(c.claimA.text) &&
+                EvidenceTextQuality.isAssertedProposition(c.claimB.text) && key !in seen) {
+                seen += key
+                out += c
+            }
+        }
+        // Legacy explicit rules have highest priority for stable C-001 sequencing.
+        legacy.forEach(addIfUnique)
+        hybrid.forEach(addIfUnique)
+        return out
+            .sortedWith(compareBy({ it.severity.ordinal }, { it.claimA.text }))
+            .mapIndexed { i, c -> c.copy(contradictionId = "C-%03d".format(i + 1)) }
+    }
 }

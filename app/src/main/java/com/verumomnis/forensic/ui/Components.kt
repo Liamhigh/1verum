@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.core.Constitution
 import com.verumomnis.forensic.ui.theme.Cormorant
 import com.verumomnis.forensic.ui.theme.JetBrainsMono
+import com.verumomnis.forensic.ui.theme.SourceSans
 import com.verumomnis.forensic.ui.theme.MonoKicker
 import com.verumomnis.forensic.ui.theme.MonoLabel
 import com.verumomnis.forensic.ui.theme.VoAccentBlue
@@ -56,6 +57,7 @@ import com.verumomnis.forensic.ui.theme.VoBackground
 import com.verumomnis.forensic.ui.theme.VoBorder
 import com.verumomnis.forensic.ui.theme.VoBorderRow
 import com.verumomnis.forensic.ui.theme.VoGold
+import com.verumomnis.forensic.ui.theme.VoGoldDark
 import com.verumomnis.forensic.ui.theme.VoGoldGradient
 import com.verumomnis.forensic.ui.theme.VoGoldWash
 import com.verumomnis.forensic.ui.theme.VoGreen
@@ -89,7 +91,7 @@ fun VoCard(title: String, icon: ImageVector? = null, content: @Composable () -> 
                 title,
                 fontFamily = Cormorant,
                 fontWeight = FontWeight.Medium,
-                fontSize = 20.sp,
+                fontSize = 19.sp,
                 color = VoHeading,
                 modifier = Modifier.weight(1f)
             )
@@ -210,30 +212,27 @@ fun VerumPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp).alpha(if (enabled) 1f else 0.4f),
+        modifier = modifier.heightIn(min = 46.dp).alpha(if (enabled) 1f else 0.45f),
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
+            containerColor = VoGold,
             contentColor = VoBackground,
-            disabledContainerColor = Color.Transparent,
+            disabledContainerColor = VoGoldDark,
             disabledContentColor = VoBackground
         ),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).background(VoGoldGradient),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                label.uppercase(),
-                fontFamily = JetBrainsMono,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                letterSpacing = 1.sp,
-                color = VoBackground,
-                textAlign = TextAlign.Center
-            )
-        }
+        Text(
+            label.uppercase(),
+            fontFamily = JetBrainsMono,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            letterSpacing = 0.6.sp,
+            color = VoBackground,
+            textAlign = TextAlign.Center,
+            softWrap = true
+        )
     }
 }
 
@@ -248,22 +247,24 @@ fun VerumSecondaryButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 46.dp),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, if (enabled) VoAccentBlue else VoAccentBlue.copy(alpha = 0.4f)),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = VoAccentBlue,
             disabledContentColor = VoAccentBlue.copy(alpha = 0.4f)
-        )
+        ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
     ) {
         Text(
             label.uppercase(),
             fontFamily = JetBrainsMono,
             fontWeight = FontWeight.Medium,
-            fontSize = 13.sp,
-            letterSpacing = 1.sp,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            letterSpacing = 0.6.sp,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(vertical = 4.dp)
+            softWrap = true
         )
     }
 }
@@ -311,7 +312,7 @@ fun VoSealFooter(modifier: Modifier = Modifier) {
                 style = MonoLabel, color = VoAccentBlue, textAlign = TextAlign.Center
             )
             Text(
-                "CONSTITUTION V${Constitution.VERSION} FINAL — ARTICLE X NON-WEAPONIZATION DOCTRINE",
+                "CONSTITUTION v8.0 FINAL GOVERNS THE PLATFORM",
                 style = MonoLabel, color = VoAccentBlue, textAlign = TextAlign.Center
             )
         }

@@ -1,3 +1,5 @@
+import java.net.URL
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.Properties
 
@@ -166,8 +168,8 @@ android {
         }
     }
 
-    // The in-app Constitution reads the generated copy of the repo's
-    // CONSTITUTION.md — see syncConstitution below.
+    // Both Constitution formats are generated into one asset directory. The
+    // obsolete bundled PDF is removed so only the verified v8.0 file is packaged.
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/constitution"))
 }
 
@@ -192,19 +194,30 @@ tasks.configureEach {
 }
 
 /**
- * Copies the repo's CONSTITUTION.md into the APK's assets on every build, so the
- * governing document has exactly one source of truth.
- *
- * The app previously showed only `assets/constitution.pdf`, a separately sealed
- * artifact that drifted from the repo: the markdown sat at v5.2.7 while the
- * bundled PDF was v6.0. Generating the asset means the text a user reads in the
- * app is the text in the repository, always.
+ * Copies the repo's v8.0 CONSTITUTION.md into the APK and installs the exact
+ * sealed PDF published at verumglobal.foundation. The pinned SHA-512 makes a
+ * changed, truncated, or substituted download a hard build failure.
  */
 val syncConstitution by tasks.registering(Copy::class) {
-    description = "Copies CONSTITUTION.md into assets so the app and repo cannot drift."
+    description = "Installs matching Constitution v8.0 text and sealed PDF assets."
     from(rootProject.file("CONSTITUTION.md"))
     into(layout.buildDirectory.dir("generated/constitution"))
     rename { "constitution.md" }
+
+    doLast {
+        val expectedSha512 =
+            "3360e3844641ec889b9718dfc645831a16a58802388a68086ca106ae45a598170ef9a74e64301385cf22061236beaebb22637d2c82f0a18c0fd16728df341b4b"
+        val pdfBytes = URL("https://verumglobal.foundation/constitution-v8.pdf").readBytes()
+        val actualSha512 = MessageDigest.getInstance("SHA-512")
+            .digest(pdfBytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        check(actualSha512 == expectedSha512) {
+            "Constitution v8.0 PDF SHA-512 mismatch: expected $expectedSha512, got $actualSha512"
+        }
+        layout.buildDirectory.dir("generated/constitution").get().asFile
+            .resolve("constitution.pdf")
+            .writeBytes(pdfBytes)
+    }
 }
 
 val syncConstitutionV8 by tasks.registering(Copy::class) {

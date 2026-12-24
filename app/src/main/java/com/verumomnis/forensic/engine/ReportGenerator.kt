@@ -206,9 +206,9 @@ object ReportGenerator {
             sourceProvenance.forEach { appendLine("- $it") }
             appendLine()
         }
-        appendLine("HYBRID PROTOCOL v2 (SEAL VO-AD96C92E8278) — PRIMARY CONSTITUTIONAL FINDINGS (AI AS PARALEGAL; ENGINE AS VERIFIER)")
+        appendLine("HYBRID PROTOCOL v3-4 (SEAL ${constitutionalAi?.manifest?.protocolSealId ?: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.PROTOCOL_SEAL_ID}) — PRIMARY CONSTITUTIONAL FINDINGS (AI AS PARALEGAL; ENGINE AS VERIFIER)")
         if (constitutionalAi != null) {
-            appendLine("Governing method: Hybrid Protocol v2 (seal ${constitutionalAi.manifest.protocolSealId}), replacing Hybrid Protocol v1 (VO-6AB34363A676).")
+            appendLine("Governing method: Hybrid Protocol v3-4 (seal ${constitutionalAi.manifest.protocolSealId}, carrying forward v3-3), superseding v3-2 (VO-725B972CDB5B), with v2 (VO-AD96C92E8278) and v1 (VO-6AB34363A676) lineage. Constitution v8.0 FINAL governs the platform.")
             appendLine("Track: ${constitutionalAi.manifest.track} | Run status: $constitutionalAiStatus")
             appendLine("Anchoring: not performed")
             appendLine("Verify at verumglobal.foundation/verify.html")
@@ -306,7 +306,7 @@ object ReportGenerator {
             appendLine("   No council-confirmed contradictions detected in extracted text only. This is not assurance about unread material.")
         } else {
             acceptedContradictions.forEach { c ->
-                appendLine("   ${c.contradictionId} [${c.severity}] ${c.category} / ${c.type} — Respondent: ${c.respondent}")
+                appendLine("   ${c.contradictionId} ${c.category} / ${c.type} — Respondent: ${c.respondent}")
                 appendLine("      Person link: ${c.personLinkStatus}")
                 appendLine("      Claim A evidence: \"${c.claimA.text}\"")
                 appendLine("               (${formatClaimLocation(c.claimA.source, c.claimA.page, c.claimA.line)}, SHA-512 ${c.claimA.sha512.take(12)}…)")
@@ -334,8 +334,8 @@ object ReportGenerator {
         if (categoryTable.isEmpty()) {
             appendLine("   No contradictions to summarise.")
         } else {
-            categoryTable.forEach { (category, count, maxSeverity, persons) ->
-                appendLine("   ${category.name.replace("_", " ")}: $count · Max severity $maxSeverity · Persons: ${persons.joinToString(", ")}")
+            categoryTable.forEach { (category, count, _, persons) ->
+                appendLine("   ${category.name.replace("_", " ")}: $count recorded · Persons: ${persons.joinToString(", ")}")
             }
         }
         appendLine()
@@ -347,7 +347,7 @@ object ReportGenerator {
             notConfirmed.forEach { c ->
                 appendLine("   ${c.contradictionId} — Unconfirmed source comparison — Person attribution: ${c.respondent}")
                 appendLine("      Proposed screening category (not an offence finding): ${c.category} / ${c.type}")
-                appendLine("      Unvalidated engine priority: ${c.severity} · Council status: ${c.councilStatus}")
+                appendLine("      Unvalidated engine screening candidate · Council status: ${c.councilStatus}")
                 appendLine("      Person link: ${c.personLinkStatus} · Jurisdiction: ${c.jurisdiction}")
                 appendLine("      Claim A evidence: \"${c.claimA.text}\" (${formatClaimLocation(c.claimA.source, c.claimA.page, c.claimA.line)})")
                 appendLine("      Claim B evidence: \"${c.claimB.text}\" (${formatClaimLocation(c.claimB.source, c.claimB.page, c.claimB.line)})")
@@ -387,7 +387,7 @@ object ReportGenerator {
         findings.behavioral?.let { b ->
             appendLine("8. BEHAVIOURAL ANALYSIS (B4)")
             (b.gaslighting + b.manipulation + b.stress).forEach {
-                appendLine("   [${it.severity}] ${it.type}: \"${it.trigger}\" — ${it.evidenceId}")
+                appendLine("   Behavioural screening indicator ${it.type}: \"${it.trigger}\" — ${it.evidenceId}")
             }
             appendLine("   Behavioural signals above are keyword/category matches only; no behavioural score is stated (Hybrid Protocol v2 §10).")
             appendLine()
@@ -395,7 +395,7 @@ object ReportGenerator {
         findings.audio?.let { a ->
             appendLine("8b. AUDIO FORENSICS (B8)")
             appendLine("   Files: ${a.filesAnalyzed} · Speakers: ${a.speakerCount} · Utterances: ${a.segments.size} · Transcript: ${if (a.transcriptionAvailable) "available" else "INSUFFICIENT"}")
-            a.tamperSignals.forEach { appendLine("   [${it.severity}] ${it.type}: ${it.description}") }
+            a.tamperSignals.forEach { appendLine("   Audio screening indicator ${it.type}: ${it.description}") }
             a.voiceStress.forEach { appendLine("   Voice stress (${it.speaker}) @${it.timestamp}: ${it.description}") }
             if (a.fullTranscript.isNotBlank()) {
                 appendLine("   Transcript:")
@@ -403,12 +403,16 @@ object ReportGenerator {
             }
             appendLine()
         }
-        if (findings.documentForensics.isNotEmpty() || findings.communications.isNotEmpty()) {
-            appendLine("9. DOCUMENT & COMMUNICATIONS FORENSICS (B2/B3)")
+        appendLine("9. DOCUMENT & COMMUNICATIONS FORENSICS (B2/B3)")
+        if (findings.documentForensics.isEmpty() && findings.communications.isEmpty()) {
+            appendLine("   No B2 document or B3 communications integrity signals were recorded in the available input; this is not assurance that unread pages are authentic.")
+        } else {
             findings.documentForensics.forEach { appendLine("   $it") }
             findings.communications.forEach { appendLine("   $it") }
-            appendLine()
         }
+        findings.documentForensicsSummary.forEach { appendLine("   $it") }
+        appendLine("   B2 visual, OCR and structural screening indicators direct examination of the original document; they never by themselves establish forgery.")
+        appendLine()
         findings.guardian?.let { g ->
             appendLine("9a. B9 GUARDIAN ASSESSMENT")
             appendLine("   Safety screening indicators are keyword matches only; they do not establish intent, wrongdoing, or a legal finding.")
@@ -419,7 +423,7 @@ object ReportGenerator {
                 appendLine("   No constitutional violations detected.")
             } else {
                 g.violations.forEach { v ->
-                    appendLine("   [${v.severity}] ${v.type}: ${v.description}" + (v.evidenceId.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""))
+                    appendLine("   ${v.type}: ${v.description}" + (v.evidenceId.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""))
                 }
             }
             if (g.notes.isNotEmpty()) {
@@ -530,7 +534,7 @@ object ReportGenerator {
                 .size * 0.5
             val score = minOf(10.0, contradictionScore + behavioralScore)
             val flags = buildList {
-                if (findings.contradictions.any { it.respondent.equals(name, ignoreCase = true) && it.severity == Severity.CRITICAL }) add("CRITICAL contradiction")
+                if (findings.contradictions.any { it.respondent.equals(name, ignoreCase = true) }) add("Statement conflict recorded for review")
                 if (findings.contradictions.any { it.respondent.equals(name, ignoreCase = true) && it.category.name.contains("COERCION") }) add("Coercion")
                 if (findings.contradictions.any { it.respondent.equals(name, ignoreCase = true) && it.category.name.contains("PERJURY") }) add("Perjury indicator")
             }

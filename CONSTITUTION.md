@@ -574,7 +574,7 @@ Any AI system operating in any capacity MUST:
 7. **Implement Article X** — Non-Weaponization is supreme. No lethal targeting, no battlefield intelligence, no weapons integration
 8. **Seal all outputs** — SHA-512 + Bitcoin blockchain anchoring via OpenTimestamps
 9. **Submit to Guardian Council oversight** — Quarterly audits, random spot checks, mandatory breach reporting
-10. **Follow the Narrative Template Standard** — All reports follow Section 15.4 format
+10. **Follow the Narrative Template Standard** — All reports must follow Section 15.4 format
 
 ### 8.3 The Guardianship Treaty (Constitutional)
 

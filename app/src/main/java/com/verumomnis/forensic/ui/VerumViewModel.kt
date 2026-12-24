@@ -27,6 +27,8 @@ import com.verumomnis.forensic.engine.ai.ReviewResult
 import com.verumomnis.forensic.engine.llm.Gemma3NativeReportWriter
 import com.verumomnis.forensic.engine.llm.LlamaModel
 import com.verumomnis.forensic.engine.llm.ModelCatalog
+import com.verumomnis.forensic.engine.llm.SharedModelHolder
+import com.verumomnis.forensic.engine.llm.ModelAutoProvisioner
 import com.verumomnis.forensic.engine.llm.ModelDownloadManager
 import com.verumomnis.forensic.llm.Gemma3RuntimeProvider
 import com.verumomnis.forensic.llm.LlamaCppGemma3Runtime
@@ -85,6 +87,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -301,6 +304,14 @@ data class UiState(
     val sealNotice: String = "",
     /** The selected PDF was a verified sealed original; it is analysed without resealing. */
     val sealSourceAlreadySealed: Boolean = false,
+    /** Later Bitcoin anchor of a verified sealed original: SUBMITTED, OFFLINE or "" (not tried). */
+    val laterAnchorStatus: String = "",
+    val laterAnchorBusy: Boolean = false,
+    /** When a calendar accepted the digest (this device's clock, UTC ISO-8601). */
+    val laterAnchorSubmittedAtUtc: String = "",
+    val laterAnchorMessage: String = "",
+    /** The .ots receipt written for sharing; the sealed PDF itself is never rewritten. */
+    val laterAnchorReceiptFile: java.io.File? = null,
     val sealReportReference: String = "",
     val forensicWorkStage: String = "",
     val forensicWorkDetail: String = "",
@@ -405,7 +416,7 @@ class VerumViewModel(
                 // Whichever variant is on disk — the slot may hold either size.
                 val spec = ModelCatalog.variantsForName(llm.name)
                     .firstOrNull { modelDownloadManager.isVerified(it) } ?: continue
-                val loaded = LlamaModel.load(modelDownloadManager.modelFile(spec), llm.name) ?: continue
+                val loaded = SharedModelHolder.getOrLoad(modelDownloadManager.modelFile(spec), nCtx = 24576) ?: continue
                 if (llm.role == LlmRole.REPORT_WRITER) reportWriterModel = loaded
                 if (llm.name == communicatorName) communicatorModel = loaded
                 _state.update {
@@ -456,9 +467,46 @@ class VerumViewModel(
      * forensic work); the communicator is used when it is the only one loaded.
      * The SAME loaded instance is wrapped — never a second copy of the weights.
      */
+    private var autoReadyAnnounced = false
+
+    /**
+     * Installing/opening the APK automatically provisions the one on-device AI model via
+     * WorkManager (network-constrained, SHA-256 verified) and adopts the shared loaded
+     * instance into this ViewModel without loading a second copy of the weights.
+     */
+    private fun observeAutoModelProvisioning() {
+        runCatching { ModelAutoProvisioner.enqueueAutoDownload(getApplication<Application>()) }
+        viewModelScope.launch {
+            ModelAutoProvisioner.status.collect { st ->
+                val spec = ModelCatalog.forName("LFM3") ?: return@collect
+                val llmName = spec.displayName
+                if (st.state == com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.RUNNING) {
+                    _state.update { it.copy(modelDownloadProgress = it.modelDownloadProgress + (llmName to st.progress)) }
+                } else if (st.isReady) {
+                    SharedModelHolder.currentModel()?.let { shared ->
+                        if (reportWriterModel == null) reportWriterModel = shared
+                        if (communicatorModel == null) communicatorModel = shared
+                    }
+                    _state.update {
+                        it.copy(
+                            modelsLoaded = it.modelsLoaded + llmName,
+                            modelDownloadProgress = it.modelDownloadProgress + (llmName to 1f)
+                        )
+                    }
+                    adoptFallbackCommunicator()
+                    installHybridEngineRuntime()
+                    if (!autoReadyAnnounced) {
+                        autoReadyAnnounced = true
+                        postAi("Verum Omnis is loaded and ready.")
+                    }
+                }
+            }
+        }
+    }
+
     private fun installHybridEngineRuntime() {
-        val model = reportWriterModel ?: communicatorModel ?: return
-        Gemma3RuntimeProvider.runtime = LlamaCppGemma3Runtime.wrap(model)
+        val model = reportWriterModel ?: communicatorModel ?: SharedModelHolder.currentModel() ?: return
+        Gemma3RuntimeProvider.runtime = LlamaCppGemma3Runtime.wrap(model, SharedModelHolder.MODEL_PUBLIC_NAME)
     }
 
     fun downloadAndLoadModels() {
@@ -473,7 +521,7 @@ class VerumViewModel(
                 val file = modelDownloadManager.download(spec) { progress ->
                     _state.update { it.copy(modelDownloadProgress = it.modelDownloadProgress + (llm.name to progress)) }
                 }
-                val loaded = file?.let { LlamaModel.load(it, llm.name) }
+                val loaded = file?.let { SharedModelHolder.getOrLoad(it, nCtx = 24576) }
                 if (loaded == null) {
                     postAi(
                         "The on-device forensic model failed to download or verify. " +
@@ -581,6 +629,7 @@ class VerumViewModel(
         initializeIdentity()
         configureDevice(detectDeviceRamGb())
         loadInstalledModels()
+        observeAutoModelProvisioning()
         if (seedSampleCase) seedSampleCase()
 
         // The case record persists. A matter runs for months, so the thread of
@@ -870,6 +919,10 @@ class VerumViewModel(
         sealError = "",
         sealNotice = "",
         sealSourceAlreadySealed = false,
+        laterAnchorStatus = "",
+        laterAnchorSubmittedAtUtc = "",
+        laterAnchorMessage = "",
+        laterAnchorReceiptFile = null,
         sealPipeline = UiState.defaultSealPipeline(),
         sealBusy = false,
         sealForensicRequested = false,
@@ -1801,6 +1854,69 @@ class VerumViewModel(
     }
 
     /** Share the last website-format sealed PDF via the system's PDF chooser. */
+
+    /**
+     * Later Bitcoin anchoring for a verified sealed original (for example one
+     * sealed offline). Only when PresealedDocumentCheck says VERIFIED_ORIGINAL.
+     * The PDF is read only: never sealed again, never re-watermarked, bytes
+     * unchanged. Only SHA-256 of the exact file goes to the calendars, and the
+     * .ots receipt is written as a separate file.
+     */
+    fun anchorSealedOriginalLater() {
+        val st = _state.value
+        val bytes = st.sealPdfBytes ?: return
+        if (!st.sealSourceAlreadySealed || st.laterAnchorBusy || st.laterAnchorStatus == "SUBMITTED") return
+        _state.update { it.copy(laterAnchorBusy = true, laterAnchorMessage = "") }
+        com.verumomnis.forensic.work.DocumentSealScope.scope.launch {
+            val before = com.verumomnis.forensic.seal.SealHasher.sha512Hex(bytes)
+            val check = com.verumomnis.forensic.seal.PresealedDocumentCheck.classify(
+                bytes, knownSealedSha512(bytes.size.toLong())
+            )
+            if (check.status != com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.VERIFIED_ORIGINAL) {
+                _state.update {
+                    it.copy(laterAnchorBusy = false, laterAnchorStatus = "",
+                        laterAnchorMessage = "This file is not a verified sealed original, so it was not anchored.")
+                }
+                return@launch
+            }
+            val result = com.verumomnis.forensic.seal.OpenTimestampsClient.submitDeliveredFile(bytes)
+            val unchanged = com.verumomnis.forensic.seal.SealHasher.sha512Hex(bytes) == before
+            when (result) {
+                is com.verumomnis.forensic.seal.OpenTimestampsClient.OtsResult.Success -> {
+                    val submittedAt = java.time.Instant.now().toString()
+                    val sealId = check.sealId ?: "verum-omnis-seal"
+                    val dir = java.io.File(getApplication<Application>().filesDir, "vault/reports/sealed").apply { mkdirs() }
+                    val file = java.io.File(dir, "$sealId-later-anchor.ots").apply { writeBytes(result.proof) }
+                    _state.update {
+                        it.copy(
+                            laterAnchorBusy = false,
+                            laterAnchorStatus = "SUBMITTED",
+                            laterAnchorSubmittedAtUtc = submittedAt,
+                            laterAnchorReceiptFile = file,
+                            laterAnchorMessage = "Bitcoin anchor: SUBMITTED — an OpenTimestamps calendar accepted this sealed file's digest at " +
+                                submittedAt + " (UTC); Bitcoin confirmation outstanding. The existing seal was kept: the file was not sealed again " +
+                                "and no watermark was added" + (if (unchanged) ", so its bytes are unchanged." else ".") +
+                                " The seal time is the sealing device's clock; the anchor submission time is when the calendar accepted the digest, " +
+                                "which can be later when a file sealed offline is anchored afterwards. Once confirmed, the Bitcoin block proves the fingerprint existed no later than that block."
+                        )
+                    }
+                }
+                is com.verumomnis.forensic.seal.OpenTimestampsClient.OtsResult.Failure -> {
+                    _state.update {
+                        it.copy(laterAnchorBusy = false, laterAnchorStatus = "OFFLINE",
+                            laterAnchorMessage = "Bitcoin anchor: not submitted — " + result.error + " The sealed file was not changed.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun shareLaterAnchorReceipt(context: Context) {
+        _state.value.laterAnchorReceiptFile?.takeIf { it.isFile }?.let {
+            com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(it)
+        }
+    }
+
     fun shareWebsiteSealedFile(context: Context) {
         _state.value.websiteSealedFile?.let { SealedPdfExporter(context).share(it) }
     }
@@ -1838,6 +1954,10 @@ class VerumViewModel(
                 sealForensicError = "",
                 sealNotice = "",
                 sealSourceAlreadySealed = false,
+        laterAnchorStatus = "",
+        laterAnchorSubmittedAtUtc = "",
+        laterAnchorMessage = "",
+        laterAnchorReceiptFile = null,
                 sealReportReference = "",
                 forensicWorkStage = "",
                 forensicWorkDetail = "",
@@ -1933,6 +2053,10 @@ class VerumViewModel(
                             sealForensicRunning = false,
                             sealForensicError = "",
                             sealSourceAlreadySealed = false,
+        laterAnchorStatus = "",
+        laterAnchorSubmittedAtUtc = "",
+        laterAnchorMessage = "",
+        laterAnchorReceiptFile = null,
                             sealReportReference = "",
                             forensicWorkStage = "",
                             forensicWorkDetail = "",
@@ -2015,6 +2139,10 @@ class VerumViewModel(
                 sealForensicError = "",
                 sealNotice = "",
                 sealSourceAlreadySealed = false,
+        laterAnchorStatus = "",
+        laterAnchorSubmittedAtUtc = "",
+        laterAnchorMessage = "",
+        laterAnchorReceiptFile = null,
                 sealReportReference = "",
                 forensicWorkStage = "",
                 forensicWorkDetail = "",
@@ -2868,9 +2996,9 @@ class VerumViewModel(
             }
             HarassmentVerdict.WARN -> {
                 openEmailDraft(sealed)
-                "Draft ready with WARNING (${sealed.assessment.reasons.joinToString("; ")}) — choose your mail app."
+                "Draft ready with WARNING (${sealed.assessment.reasons.joinToString(";")}) — choose your mail app."
             }
-            HarassmentVerdict.BLOCK -> "BLOCKED (not shared): ${sealed.assessment.reasons.joinToString("; ")}. Sealed for audit."
+            HarassmentVerdict.BLOCK -> "BLOCKED (not shared): ${sealed.assessment.reasons.joinToString(";")}. Sealed for audit."
         }
         _state.update { it.copy(emails = it.emails + sealed, emailStatus = status) }
     }

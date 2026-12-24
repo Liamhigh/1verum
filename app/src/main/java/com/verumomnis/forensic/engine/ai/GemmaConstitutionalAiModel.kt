@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** Strict JSON-only adapter for the one shared on-device model (Hybrid Protocol v2). */
+/** JSON adapter for the one shared on-device model (Hybrid Protocol v3-4). */
 class GemmaConstitutionalAiModel(
     private val runtime: Gemma3Runtime
 ) : ConstitutionalAiModel {
@@ -21,12 +21,12 @@ class GemmaConstitutionalAiModel(
     override fun extract(request: ExtractionRequest): ModelExtractionBatch {
         if (!runtime.isAvailable()) return ModelExtractionBatch(failure = "NO_AI_MODEL")
         val prompt = buildExtractionPrompt(request)
-        val response = runtime.generate(prompt, maxTokens = 3072)
+        val response = runtime.generate(prompt, maxTokens = 2048)
             ?: return ModelExtractionBatch(failure = "MODEL_RETURNED_NO_RESPONSE")
         val responseHash = Sha512.hash(response)
         if (response.isBlank()) return ModelExtractionBatch(rawResponseSha512 = responseHash, failure = "EMPTY_MODEL_RESPONSE")
         return try {
-            val envelope = json.decodeFromString<ExtractionEnvelope>(response)
+            val envelope = decodeLenientEnvelope(response)
             ModelExtractionBatch(
                 candidates = envelope.candidates,
                 rawResponseSha512 = responseHash,
@@ -65,10 +65,10 @@ class GemmaConstitutionalAiModel(
             appendLine(request.constitution.text)
             appendLine("END GOVERNING CONSTITUTION")
             if (paired) {
-                appendLine("Attack this paired contradiction under Hybrid Protocol v2 §06. Search for false pairing: reconciliation, exception, different occasion, different document or subject, or one passage merely adding context so both quotations can be true.")
+                appendLine("Attack this paired contradiction under Hybrid Protocol v3-4 (seal VO-33126E9986AC, carrying forward v3-3; §06). Search for false pairing: reconciliation, exception, different occasion, different document or subject, or one passage merely adding context so both quotations can be true.")
                 appendLine("Also search for missing context, misattribution, or misreading. A mechanical byte-for-byte quote match never validates the substance of a contradiction.")
             } else {
-                appendLine("Attack this standalone source finding. Search for missing context, misattribution, alternative meaning, or extraction error. A contradiction is not required.")
+                appendLine("Attack this standalone source finding under Hybrid Protocol v3-4 (seal VO-33126E9986AC). Search for missing context, misattribution, alternative meaning, or extraction error. A contradiction is not required.")
             }
             appendLine("PASS means the candidate survives your attack as framed; FAIL means it is defeated or falsely paired; INSUFFICIENT means the attack cannot decide.")
             appendLine("Do not supply structural proof, scores, percentages or confidence ratings, and do not verify law. Give plain reasons.")
@@ -88,7 +88,7 @@ class GemmaConstitutionalAiModel(
             )
         val responseHash = Sha512.hash(response)
         return try {
-            val attack = json.decodeFromString<AntithesisEnvelope>(response)
+            val attack = decodeLenientAttack(response)
             AntithesisResult(attack.verdict, attack.reasons, responseHash)
         } catch (error: Exception) {
             AntithesisResult(
@@ -107,10 +107,10 @@ class GemmaConstitutionalAiModel(
         appendLine(request.constitution.text)
         appendLine("END GOVERNING CONSTITUTION")
         appendLine("INSTRUCTION: ${request.instruction}")
-        appendLine("GOVERNING METHOD: Hybrid Protocol v2 (seal VO-AD96C92E8278). You are the paralegal reading the sealed record; the deterministic engine only confirms that quotes exist in the sealed source and never adjudicates meaning.")
+        appendLine("GOVERNING METHOD: Hybrid Protocol v3-4 (seal VO-33126E9986AC, carrying forward v3-3). You are the paralegal reading the sealed record; the deterministic engine only confirms that quotes exist in the sealed source and never adjudicates meaning.")
         appendLine("LEGAL TRACK: ${request.document.track} — extract only ${request.document.track}-track material; never borrow content across civil and criminal tracks.")
         appendLine("Gate A is byte-for-byte: every quote must be an exact unique substring of a sealed page (no paraphrase, no ellipses, no normalisation, no invented text). Cite the PDF page you read it on.")
-        appendLine("The [D] test (§06): label a pair a contradiction only where B negates A and you can state that explicitly as 'These cannot both be true because ...' in contradiction. Never force a [D] label where two passages merely concern different occasions, documents or subjects, or where one adds context: for those, put a plain reconciliationReason so the entry is held as [I] context (never cut).")
+        appendLine("The [D] test (v3-4): label a pair a [D] candidate only where the quotes are on different PDF pages (or different documents), B negates A and you can state that explicitly as 'These cannot both be true because ...' in contradiction. Never force a [D] label where quotes share a page, concern different occasions, documents or subjects, or where one adds context: for those, put a plain reconciliationReason so the entry is held as [I] context (never cut).")
         appendLine("Findings (§02, §07): a standalone finding does not require a contradiction (Master Prompt v3 §4 applies to general documentary findings, never merged into the [D] register). Background charter or contract clauses go in entryType BACKGROUND_CLAUSE with clause and a one-line effect — not separate court questions.")
         appendLine("Every date, figure (amount/number) and page reference in title and contradiction MUST appear inside the quoted text (and page references must match anchored page numbers); an unsupported line will be removed and logged while the finding is kept and flagged.")
         appendLine("Anchoring (§08): name actor (sender/author/speaker), recipient, anchorDate, subject, documentType and clause only when actually present in the supplied source. Leave unknown fields as empty strings — never guess or invent a field.")
@@ -131,6 +131,7 @@ class GemmaConstitutionalAiModel(
         }
         appendLine("classification: D for direct documentary content, I for clearly labelled inference, E for extraction/integrity observation.")
         appendLine("Legal proposals are unverified leads only. Never include structuralProof. Never invent a quotation, speaker, account, page, or statute.")
+        append(com.verumomnis.forensic.core.V527Prompt.extractionRulesBlock())
         appendLine("OUTPUT ONLY ONE JSON OBJECT with this shape (sideB and optional anchor fields omitted when absent or blank):")
         val sideBDocument = secondDocument ?: request.document
         val sideBWindow = secondWindow ?: request.window
@@ -148,6 +149,48 @@ class GemmaConstitutionalAiModel(
         appendLine("BEGIN $label")
         appendLine(window.text)
         appendLine("END $label")
+    }
+
+    private fun cleanJsonCandidate(raw: String): String {
+        var t = raw.trim()
+        if (t.startsWith("```")) {
+            t = t.removePrefix("```json").removePrefix("```JSON").removePrefix("```").trim()
+            if (t.endsWith("```")) t = t.dropLast(3).trim()
+        }
+        return t
+    }
+
+    private fun decodeLenientEnvelope(raw: String): ExtractionEnvelope {
+        val cleaned = cleanJsonCandidate(raw)
+        val first = cleaned.indexOf('{')
+        val last = cleaned.lastIndexOf('}')
+        val candidates = buildList {
+            add(cleaned)
+            if (first >= 0 && last > first) add(cleaned.substring(first, last + 1))
+        }
+        var lastError: Exception? = null
+        for (c in candidates.distinct()) {
+            try { return json.decodeFromString<ExtractionEnvelope>(c) } catch (e: Exception) { lastError = e }
+        }
+        throw (lastError ?: IllegalArgumentException("No JSON object in model response"))
+    }
+
+    private fun decodeLenientAttack(raw: String): AntithesisEnvelope {
+        val cleaned = cleanJsonCandidate(raw)
+        val first = cleaned.indexOf('{')
+        val last = cleaned.lastIndexOf('}')
+        val candidates = buildList {
+            add(cleaned)
+            if (first >= 0 && last > first) add(cleaned.substring(first, last + 1))
+        }
+        var lastError: Exception? = null
+        for (c in candidates.distinct()) {
+            try {
+                val decoded = json.decodeFromString<AntithesisEnvelope>(c)
+                return decoded.copy(verdict = decoded.verdict.trim().uppercase())
+            } catch (e: Exception) { lastError = e }
+        }
+        throw (lastError ?: IllegalArgumentException("No JSON object in antithesis response"))
     }
 
     @Serializable

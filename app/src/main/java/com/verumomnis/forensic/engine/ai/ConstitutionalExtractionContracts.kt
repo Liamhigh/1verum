@@ -217,7 +217,8 @@ data class ResolvedAnchor(
     val matchMethod: String,
     /** Page originally cited by the AI; equals [page] unless cross-page relocation applied (§07). */
     val citedPage: Int = 0,
-    val pageCorrectionNote: String = ""
+    val pageCorrectionNote: String = "",
+    val continuationNote: String = ""
 )
 
 @Serializable
@@ -289,7 +290,10 @@ data class Finding(
     val states: FindingStates = FindingStates("", "", ""),
     /** "D" for verified two-sided contradictions; "I" for context entries (never cut, §06/§07). */
     val contextTier: String = "D",
-    val contextReason: String = ""
+    val contextReason: String = "",
+    val publicId: String = "",
+    val placement: String = "",
+    val whyMaterial: String = ""
 )
 
 @Serializable
@@ -385,15 +389,22 @@ data class RunManifest(
     val decisionTrail: List<DecisionTrailRecord> = emptyList(),
     val decisionTrailSha512: String = "",
     val chronology: List<ChronologyEntry> = emptyList(),
-    val protocolSealId: String = "VO-AD96C92E8278",
-    val protocolVersion: String = "2",
+    val protocolSealId: String = "VO-33126E9986AC",
+    val protocolVersion: String = "3-4",
     val anchoringStatus: String = "Anchoring: not performed",
     val retainedFlagged: List<RetainedFlaggedFinding> = emptyList(),
     val missingDocuments: List<String> = emptyList(),
     val executiveSynthesis: String = "",
     /** Raw candidates excluded at Gate A structural checks or deduplicated (each in rejections). */
     val excludedCandidateCount: Int = 0,
-    val ledgerSha512: String = ""
+    val ledgerSha512: String = "",
+    val preparedAtIso: String = "",
+    val sealedAtIso: String = "",
+    val dateLine: String = "",
+    val reportSealId: String = "",
+    val ledgerSealId: String = "",
+    val pagesExamined: Int = 0,
+    val reconciliationStatement: String = ""
 )
 
 @Serializable

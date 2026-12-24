@@ -46,7 +46,7 @@ fun ConstitutionalReviewCard(state: UiState, viewModel: VerumViewModel) {
 
     VoCard(title = "HYBRID PROTOCOL v2 — HUMAN REVIEW AND RELEASE", icon = Icons.Filled.Description) {
         Text(
-            "Hybrid Protocol v2 (VO-AD96C92E8278) produces The Report and The Ledger; both stay readable " +
+            "Hybrid Protocol v3-4 (VO-33126E9986AC) produces The Report and The Ledger; both stay readable " +
                 "regardless of review state, and no entry is deleted (re-tiered to [I] context or flagged with reasons). " +
                 "The release gate stays CLOSED until identifiable humans review and release the output. " +
                 "Step 4: the investigator of record reviews the paralegal AI's anchored " +

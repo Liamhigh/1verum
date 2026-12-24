@@ -6,7 +6,7 @@ import com.verumomnis.forensic.seal.SealV2IntegrityChecker
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Hybrid Protocol v2 (seal VO-AD96C92E8278, replacing v1 VO-6AB34363A676) behaviour locks. */
+/** Hybrid Protocol v3-4 lineage behaviour locks (originally v2 VO-AD96C92E8278). */
 class HybridProtocolTest {
     private val now = "2026-12-23T20:00:00Z"
     private val quoteA = "Alice: Paid R50,000 on 12/12/2026."
@@ -19,13 +19,20 @@ class HybridProtocolTest {
         "Test Act", "s 3", "ZA", "https://example.gov.za/act", "Reviewer", now
     )
 
-    private fun doc(track: String = LegalTrack.CIVIL, bytes: ByteArray = text.toByteArray(), pageText: String = text) =
-        SealedDocumentInput(
+    private fun doc(
+        track: String = LegalTrack.CIVIL,
+        pageOne: String = quoteA,
+        pageTwo: String = quoteB
+    ): SealedDocumentInput {
+        val pages = listOf(pageOne, pageTwo)
+        val bytes = pages.joinToString("\n").toByteArray()
+        return SealedDocumentInput(
             id = "DOC1", title = "sealed.pdf", sealId = "VO-ABCDEF123456",
             originalSha512 = Sha512.hash(bytes),
-            pages = listOf(SealedPageText(1, pageText, Sha512.hash(pageText))),
+            pages = pages.mapIndexed { i, t -> SealedPageText(i + 1, t, Sha512.hash(t)) },
             originalBytes = bytes, track = track
         )
+    }
 
     private fun raw(
         textA: String = quoteA,
@@ -37,7 +44,7 @@ class HybridProtocolTest {
     ) = RawCandidate(
         id = "C1", title = title, classification = "D",
         sideA = RawSide("Alice", Anchor("DOC1", 1, textA)),
-        sideB = RawSide("Bob", Anchor("DOC1", 1, quoteB)),
+        sideB = RawSide("Bob", Anchor("DOC1", 2, quoteB)),
         contradiction = contradiction, allegedTampering = tamper,
         legalProposals = proposals, track = track
     )
@@ -51,9 +58,12 @@ class HybridProtocolTest {
 
     private class Model(private val candidates: List<RawCandidate>) : ConstitutionalAiModel {
         override val modelId = "test-model"
-        override fun extract(request: ExtractionRequest): ModelExtractionBatch =
-            ModelExtractionBatch(if (request.comparisonWindow != null) candidates else candidates,
-                "b".repeat(128))
+        private var emitted = false
+        override fun extract(request: ExtractionRequest): ModelExtractionBatch {
+            val out = if (request.comparisonWindow == null && !emitted) candidates else emptyList()
+            if (out.isNotEmpty()) emitted = true
+            return ModelExtractionBatch(out, "b".repeat(128))
+        }
         override fun attack(candidate: Candidate, request: ExtractionRequest): AntithesisResult =
             AntithesisResult("PASS", listOf("Unreconciled."), "a".repeat(128))
     }
@@ -109,12 +119,9 @@ class HybridProtocolTest {
         assertEquals("TRACK_SEPARATION", crossRun.manifest.rejections.single().stage)
 
         val criminalQuote = "Alice: Criminal count was 2 charges on 13/12/2026."
-        val crimText = "$criminalQuote\nBob: Disputed."
-        val crimDoc = doc(LegalTrack.CRIMINAL, crimText.toByteArray(), crimText).copy(
-            pages = listOf(SealedPageText(1, crimText, Sha512.hash(crimText)))
-        )
+        val crimDoc = doc(LegalTrack.CRIMINAL, pageOne = criminalQuote, pageTwo = "Bob: Disputed.")
         val crimRaw = raw(textA = criminalQuote, contradiction = "These cannot both be true because one states a charge count and the other disputes it.")
-            .copy(sideB = RawSide("Bob", Anchor("DOC1", 1, "Bob: Disputed.")))
+            .copy(sideB = RawSide("Bob", Anchor("DOC1", 2, "Bob: Disputed.")))
         val crimRun = ConstitutionalExtractionEngine.runExtraction(
             constitution, listOf(crimDoc), Model(listOf(crimRaw)),
             Reviewer(review()), track = LegalTrack.CRIMINAL
@@ -168,9 +175,18 @@ class HybridProtocolTest {
         assertFalse(SealV2IntegrityChecker.check(altered, sealedHash).match)
 
         val inspector = SourceStructuralInspector(java.time.Instant.parse(now))
+        val baseCrimeBytes = altered
+        val customDoc = SealedDocumentInput(
+            id = "DOC1", title = "sealed.pdf", sealId = "VO-ABCDEF123456",
+            originalSha512 = Sha512.hash(baseCrimeBytes),
+            pages = listOf(SealedPageText(1, text, Sha512.hash(text))),
+            originalBytes = baseCrimeBytes, track = LegalTrack.CIVIL
+        )
+        val customRaw = raw(tamper = AllegedTampering("ALTERATION", "Bytes changed after seal")).copy(
+            sideB = RawSide("Bob", Anchor("DOC1", 1, quoteB))
+        )
         val tamperRun = ConstitutionalExtractionEngine.runExtraction(
-            constitution, listOf(doc(bytes = altered)),
-            Model(listOf(raw(tamper = AllegedTampering("ALTERATION", "Bytes changed after seal")))),
+            constitution, listOf(customDoc), Model(listOf(customRaw)),
             Reviewer(review()),
             structuralInspector = inspector
         )

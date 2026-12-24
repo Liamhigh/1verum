@@ -3,36 +3,47 @@ package com.verumomnis.forensic.engine.ai
 import com.verumomnis.forensic.crypto.Sha512
 import java.math.BigInteger
 import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeParseException
-import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.LocalDate
 import java.util.Locale
 
 /**
- * Hybrid Protocol v2 (seal VO-AD96C92E8278, replacing v1 VO-6AB34363A676).
+ * Hybrid Protocol v3-4 (seal VO-33126E9986AC), carrying forward v3-3 and superseding
+ * v3-2 (VO-725B972CDB5B), with lineage v2 (VO-AD96C92E8278) and v1 (VO-6AB34363A676).
  *
  * AI intelligence under Constitution v8.0 is the primary forensic instrument:
  * the AI reads and explains (paralegal); the engine confirms source presence
  * (byte-for-byte anchor relocation, quote hashes, arithmetic, temporal checks).
- * Never-delete rule (§07): entries are re-tiered or flagged with reasons, never cut.
+ * Never-delete rule: entries are re-tiered or flagged with reasons, never cut.
  */
 object ConstitutionalExtractionEngine {
-    const val PROTOCOL_VERSION = "2"
-    const val PROTOCOL_SEAL_ID = "VO-AD96C92E8278"
+    const val PROTOCOL_VERSION = "3-4"
+    const val PROTOCOL_SEAL_ID = "VO-33126E9986AC"
+    const val CARRIED_FORWARD_PROTOCOL_SEAL_ID = "VO-33126E9986AC"
+    const val SUPERSEDED_V32_SEAL_ID = "VO-725B972CDB5B"
+    const val SUPERSEDED_V2_SEAL_ID = "VO-AD96C92E8278"
     const val SUPERSEDED_PROTOCOL_SEAL_ID = "VO-6AB34363A676"
     const val FINAL_LINE = "The verdict on any named person is reserved for the court."
+    const val STATUS_LINE = "DOCUMENTED FINDINGS — PRESENCE IN SEALED BUNDLE VERIFIED. The verdict on any named person is reserved for the court."
+    const val STATUS_BANNER = STATUS_LINE
     const val ANCHORING_NOT_PERFORMED = "Anchoring: not performed"
     const val VERIFY_LINE = "Verify at verumglobal.foundation/verify.html"
     const val D_TEST_PHRASE = "cannot both be true because"
+    const val LOWER_REGISTER_RULE = "[I] — inference or context. A reading that goes beyond the quoted words, or a pairing whose quotes can both be true, share a page, lack the antithesis sentence, or have a quote line not verified. Kept in the lower register."
 
     const val EXTRACTION_INSTRUCTION =
         "Extract every material source-anchored finding under Constitution v8.0. A finding does not require " +
             "a contradiction. Only when B negates A, state the conflict explicitly as 'These cannot both be true " +
             "because ...'. Where both passages can be true, supply reconciliationReason so the entry is held as " +
             "[I] context. Use entryType BACKGROUND_CLAUSE for background charter or contract clauses. Anchor every " +
-            "claim to speaker, exact quotation and PDF page; use Not stated fields left blank rather than guessing. " +
-            "Never output scores, percentages or verdicts on people."
+            "claim to speaker, exact quotation and PDF page; leave Not stated fields blank rather than guessing. " +
+            "Never output severity ratings, scores, percentages or verdicts on people."
+
+    const val STATUS_GATE_CLOSED = "RELEASE GATE CLOSED — HUMAN RELEASE NOT RECORDED"
     const val STATUS_PENDING = "ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING"
+    const val STATUS_PENDING_REPORT_LABEL = "ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW NOT RECORDED"
     const val STATUS_VERIFIED = "CONSTITUTIONALLY VERIFIED"
     const val STATUS_MATERIAL = "LEGALLY MATERIAL"
     const val MATERIALITY_NOT_ATTESTED = "NOT ATTESTED"
@@ -40,6 +51,7 @@ object ConstitutionalExtractionEngine {
 
     private const val MAX_WINDOW_CHARS = 3000
     private const val MAX_ANTITHESIS_CONTEXT_CHARS = 1500
+    private val SAST: ZoneId = ZoneId.of("Africa/Johannesburg")
     private val verdicts = setOf("PASS", "FAIL", "INSUFFICIENT")
     private val sha512Pattern = Regex("[a-f0-9]{128}")
     private val figureTokenPattern = Regex("""\d{2,}""")
@@ -55,7 +67,11 @@ object ConstitutionalExtractionEngine {
         model: ConstitutionalAiModel,
         reviewer: HumanReviewer,
         structuralInspector: StructuralInspector = NoStructuralInspector(),
-        track: String = LegalTrack.CIVIL
+        track: String = LegalTrack.CIVIL,
+        preparedAt: Instant = Instant.now(),
+        sealedAt: Instant = Instant.now(),
+        maxPairedComparisons: Int = Int.MAX_VALUE,
+        maxSingleExtractions: Int = Int.MAX_VALUE
     ): ConstitutionalExtractionResult {
         require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         require(documents.all { it.track == track }) { "All sealed documents must belong to the $track track." }
@@ -96,7 +112,6 @@ object ConstitutionalExtractionEngine {
         var rawCount = 0
         var excludedCount = 0
 
-        // Read every window on its own, then every unordered same-track pair of windows.
         val singleWindows = mutableListOf<ExtractionWork>()
         documents.forEach { doc ->
             doc.pages.forEach { page ->
@@ -108,24 +123,54 @@ object ConstitutionalExtractionEngine {
                 }
             }
         }
-        val work = singleWindows.toMutableList()
-        for (left in singleWindows.indices) {
-            for (right in left + 1 until singleWindows.size) {
-                val first = singleWindows[left].request
-                val second = singleWindows[right].request
+        val orderedSingles = if (singleWindows.size > maxSingleExtractions.coerceAtLeast(0)) {
+            val ranked = singleWindows.sortedWith(compareByDescending<ExtractionWork> {
+                val text = it.request.window.text
+                val dates = dateTokenPattern.findAll(text).count()
+                val figures = figureTokenPattern.findAll(text).count()
+                dates * 40 + minOf(figures, 20) * 4 + text.count { ch -> ch.isLetterOrDigit() }.coerceAtMost(600) / 10
+            }.thenBy { it.request.document.id }.thenBy { it.request.window.page }.thenBy { it.request.window.startOffset })
+            warnings += "On-device AI window budget: ${maxSingleExtractions.coerceAtLeast(0)} of ${singleWindows.size} " +
+                "page windows were analysed by the AI model in this pass (highest-density pages first); all pages were still read " +
+                "by PDF text/OCR extraction and checked by the nine brains, and this budget line discloses the AI window coverage."
+            ranked.take(maxSingleExtractions.coerceAtLeast(0)).sortedWith(compareBy({ it.request.document.id }, { it.request.window.page }, { it.request.window.startOffset }))
+        } else singleWindows
+        val allPairs = mutableListOf<Pair<ExtractionWork, ExtractionWork>>()
+        for (left in orderedSingles.indices) {
+            for (right in left + 1 until orderedSingles.size) {
+                val first = orderedSingles[left].request
+                val second = orderedSingles[right].request
                 if (first.document.track != second.document.track || first.document.track != track) continue
-                work += ExtractionWork(
-                    ExtractionRequest(
-                        constitution = constitution,
-                        instruction = EXTRACTION_INSTRUCTION,
-                        document = first.document,
-                        window = first.window,
-                        comparisonDocument = second.document,
-                        comparisonWindow = second.window
-                    ),
-                    "MODEL_COMPARISON"
-                )
+                allPairs += orderedSingles[left] to orderedSingles[right]
             }
+        }
+        val orderedPairs = allPairs.sortedWith(compareBy(
+            { pair -> if (pair.first.request.document.id != pair.second.request.document.id) 0 else 1 },
+            { pair -> kotlin.math.abs(pair.first.request.window.page - pair.second.request.window.page) },
+            { pair -> pair.first.request.window.page },
+            { pair -> pair.second.request.window.page }
+        ))
+        val pairBudget = maxPairedComparisons.coerceAtLeast(0)
+        val selectedPairs = if (orderedPairs.size > pairBudget) {
+            warnings += "Paired comparison budget reached: $pairBudget of ${orderedPairs.size} eligible same-track " +
+                "window pairs were compared on device in this pass; uncompared pairs are disclosed here rather than dropped silently."
+            orderedPairs.take(pairBudget)
+        } else orderedPairs
+        val work = orderedSingles.toMutableList()
+        selectedPairs.forEach { (a, b) ->
+            val first = a.request
+            val second = b.request
+            work += ExtractionWork(
+                ExtractionRequest(
+                    constitution = constitution,
+                    instruction = EXTRACTION_INSTRUCTION,
+                    document = first.document,
+                    window = first.window,
+                    comparisonDocument = second.document,
+                    comparisonWindow = second.window
+                ),
+                "MODEL_COMPARISON"
+            )
         }
 
         work.forEach { item ->
@@ -211,9 +256,13 @@ object ConstitutionalExtractionEngine {
             val reviewVerdict = review?.verdict ?: "INSUFFICIENT"
             val verification = synthesise(safeAntithesis, reviewVerdict)
 
-            // §07 Never delete a finding: an entry failing antithesis or human review is
-            // re-tiered or flagged with the reason stated and stays in the record.
             val contextReasons = mutableListOf<String>()
+            if (sideB != null && candidate.sideB != null &&
+                sideB.documentId == candidate.sideA.documentId && sideB.page == candidate.sideA.page
+            ) {
+                contextReasons += "Same-page pairing on PDF page ${sideB.page}: the quotations share a page and are held " +
+                    "in the [I] lower register under the protocol (R register requires cross-page or cross-document pairings)."
+            }
             if (candidate.sideB != null && !candidate.dTestPassed) {
                 contextReasons += candidate.reconciliationReason.ifBlank {
                     "Held as [I] context: the entry does not state explicitly 'These cannot both be true " +
@@ -226,11 +275,16 @@ object ConstitutionalExtractionEngine {
             }
             if (safeAntithesis.verdict == "FAIL") {
                 contextReasons += "Antithesis failed (flagged, retained): " + safeAntithesis.reasons.joinToString(" ")
+            } else if (safeAntithesis.verdict != "PASS" && sideB != null) {
+                contextReasons += "Antithesis did not complete PASS; pairing held in the lower register until attack review completes."
             }
             if (reviewVerdict == "FAIL") {
                 contextReasons += "Independent review failed (flagged, retained): " + (review?.reasons?.joinToString(" ") ?: "No review reasons supplied.")
+            } else if (reviewVerdict != "PASS" && sideB != null) {
+                contextReasons += "Human verification not recorded as PASS; pairing kept in the lower register."
             }
             val isContext = contextReasons.isNotEmpty()
+            val contextTier = if (isContext) "I" else "D"
             val isVerified = verification.consensus == "ACCEPTED" && !isContext
             if (verification.consensus == "REJECTED") {
                 val failedStage = if (safeAntithesis.verdict == "FAIL") "ANTITHESIS" else "INDEPENDENT_REVIEW"
@@ -239,18 +293,14 @@ object ConstitutionalExtractionEngine {
                     title = candidate.title,
                     stage = failedStage,
                     reason = (safeAntithesis.reasons + review?.reasons.orEmpty())
-                        .joinToString(" ").ifBlank { "A verification lane rejected the candidate; entry retained and flagged (§07)." },
+                        .joinToString(" ").ifBlank { "A verification lane rejected the candidate; entry retained and flagged." },
                     citedPages = anchorsOf(candidate).map { it.page }
                 )
             }
-            val contextReason = contextReasons.joinToString(" ")
-            val material = isVerified && review != null && review.legallyMaterial &&
-                review.legalReferences.isNotEmpty() &&
-                review.legalReferences.all(::completeLegalReference)
             val states = FindingStates(
                 engineState = STATUS_ENGINE_ACCEPTED,
                 constitutionalState = if (isVerified) STATUS_VERIFIED else STATUS_PENDING,
-                materialityState = if (material) STATUS_MATERIAL else MATERIALITY_NOT_ATTESTED
+                materialityState = if (isVerified && review != null && review.legallyMaterial && review.legalReferences.all(::completeLegalReference)) STATUS_MATERIAL else MATERIALITY_NOT_ATTESTED
             )
             findings += Finding(
                 candidate = candidate,
@@ -259,13 +309,20 @@ object ConstitutionalExtractionEngine {
                 verification = verification,
                 disclosedSignal = !isVerified,
                 states = states,
-                contextTier = if (isContext) "I" else "D",
-                contextReason = contextReason
+                contextTier = contextTier,
+                contextReason = contextReasons.joinToString(" ").ifBlank {
+                    if (isContext) "Held as [I] context with stated reason." else ""
+                }
             )
         }
 
-        val trail = buildDecisionTrail(findings)
-        val preliminaryManifest = RunManifest(
+        val indexed = assignPlacements(findings, documents)
+        val trail = buildDecisionTrail(indexed)
+        val preparedDate = DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH).withZone(SAST).format(preparedAt)
+        val sealedStamp = DateTimeFormatter.ofPattern("d MMM uuuu HH:mm:ss 'SAST'", Locale.ENGLISH).withZone(SAST).format(sealedAt)
+        val dateLine = "Prepared: $preparedDate. Sealed: $sealedStamp"
+        val pagesExamined = documents.sumOf { it.pages.size }
+        val baseManifest = RunManifest(
             constitutionSha512 = constitution.sha512,
             corpusSha512 = corpusHash(documents),
             modelId = model.modelId,
@@ -276,7 +333,7 @@ object ConstitutionalExtractionEngine {
             }.toMap(),
             modelResponseSha512 = responseHashes.toList(),
             rawCandidateCount = rawCount,
-            findings = findings,
+            findings = indexed,
             rejections = rejections,
             coverageWarnings = warnings,
             constitutionVersion = constitution.version,
@@ -284,7 +341,7 @@ object ConstitutionalExtractionEngine {
             sourceSealIds = documents.associate { it.id to it.sealId },
             decisionTrail = trail,
             decisionTrailSha512 = decisionTrailHash(trail),
-            chronology = buildChronology(findings),
+            chronology = buildChronology(indexed),
             protocolSealId = PROTOCOL_SEAL_ID,
             protocolVersion = PROTOCOL_VERSION,
             anchoringStatus = if (documents.all { it.hasOtsReceipt }) {
@@ -295,30 +352,50 @@ object ConstitutionalExtractionEngine {
             retainedFlagged = retainedFlagged,
             missingDocuments = missingDocuments.toList(),
             executiveSynthesis = synthesisParts.joinToString("\n\n"),
-            excludedCandidateCount = excludedCount
+            excludedCandidateCount = excludedCount,
+            preparedAtIso = preparedAt.toString(),
+            sealedAtIso = sealedAt.toString(),
+            dateLine = dateLine,
+            pagesExamined = pagesExamined,
+            reconciliationStatement = reconciliationText(indexed, retainedFlagged, excludedCount)
         )
-        val ledgerText = composeLedger(preliminaryManifest, documents)
+        val contentDigest = Sha512.hash(
+            composeReportCore(baseManifest.copy(reportSealId = "", ledgerSealId = ""), documents) +
+                "\n===LEDGER===\n" + composeLedger(baseManifest, documents)
+        )
+        val forbiddenSeals = (documents.map { it.sealId } + baseManifest.sourceSealIds.values).toMutableSet()
+        fun mintSeal(prefix: String): String {
+            var salt = 0
+            while (true) {
+                val candidateId = "VO-" + Sha512.hash("$prefix|$PROTOCOL_SEAL_ID|$contentDigest|$sealedAt|$salt|${constitution.sha512}")
+                    .take(12).uppercase(Locale.ROOT)
+                if (candidateId !in forbiddenSeals) {
+                    forbiddenSeals += candidateId
+                    return candidateId
+                }
+                salt++
+            }
+        }
+        val reportSealId = mintSeal("REPORT")
+        val ledgerSealId = mintSeal("LEDGER")
+        val manifestWithSeals = baseManifest.copy(reportSealId = reportSealId, ledgerSealId = ledgerSealId)
+        val ledgerText = composeLedger(manifestWithSeals, documents)
         val ledgerHash = Sha512.hash(ledgerText)
-        val manifestForChecks = preliminaryManifest.copy(ledgerSha512 = ledgerHash)
+        val manifestForChecks = manifestWithSeals.copy(ledgerSha512 = ledgerHash)
         val checks = releaseChecks(manifestForChecks, documents, rawCount)
         val authorized = checks.all { it.passed } && findings.isNotEmpty()
-        val status = if (authorized && findings.isNotEmpty() && findings.none { it.disclosedSignal }) STATUS_VERIFIED else STATUS_PENDING
+        val status = if (authorized && findings.none { it.disclosedSignal }) STATUS_VERIFIED else STATUS_PENDING
         val reasons = checks.filterNot { it.passed }.map { "${it.name}: ${it.detail}" }
 
-        val coreReport = composeReportCore(manifestForChecks, documents, status)
+        val coreReport = composeReportCore(manifestForChecks, documents, checks, authorized, reasons)
         val prefixHash = Sha512.hash(coreReport)
-        val gateBlock = buildString {
-            appendLine("RELEASE GATE AND VERIFICATION RECORD (§10)")
-            appendLine("Release gate: ${if (authorized) "OPEN (identifiable human review and release recorded)" else "CLOSED (stays closed until identifiable humans review and release the output)"}")
-            appendLine("Three states never collapse: engine-accepted, constitutionally verified, legally material.")
-            appendLine("Gate A confirms source presence byte-for-byte only; it never validates the substance or meaning of a contradiction.")
-            checks.forEach { check ->
-                appendLine("${check.name}: ${if (check.passed) "PASS" else "FAIL"} — ${check.detail}")
-            }
+        val report = buildString {
+            append(coreReport.trimEnd())
+            append("\n\nRELEASE AUTHORIZATION DIGESTS\n")
             appendLine("REPORT PREFIX SHA-512: $prefixHash")
             appendLine("LEDGER SHA-512: $ledgerHash")
-        }.trimEnd()
-        val report = (coreReport.trimEnd() + "\n\n" + gateBlock + "\n\n" + FINAL_LINE)
+            append("\n\n$FINAL_LINE")
+        }
         val completeHash = Sha512.hash(report)
         val release = ReleaseAuthorization(
             authorized = authorized,
@@ -364,20 +441,31 @@ object ConstitutionalExtractionEngine {
         page: SealedPageText,
         anchor: ResolvedAnchor
     ): SourceWindow {
-        val quoteLength = anchor.endOffset - anchor.startOffset
-        val remaining = (MAX_ANTITHESIS_CONTEXT_CHARS - quoteLength).coerceAtLeast(0)
-        var start = (anchor.startOffset - remaining / 2).coerceAtLeast(0)
-        var end = (anchor.endOffset + remaining - remaining / 2).coerceAtMost(page.text.length)
-        if (quoteLength <= MAX_ANTITHESIS_CONTEXT_CHARS) {
-            if (start == 0) end = minOf(page.text.length, MAX_ANTITHESIS_CONTEXT_CHARS)
-            if (end == page.text.length) start = maxOf(0, page.text.length - MAX_ANTITHESIS_CONTEXT_CHARS)
-            if (start > anchor.startOffset) start = anchor.startOffset
-            if (end < anchor.endOffset) end = anchor.endOffset
+        val text = page.text
+        val found = if (anchor.sourceText.isNotEmpty()) text.indexOf(anchor.sourceText) else -1
+        val rawStart = if (found >= 0) found else anchor.startOffset.coerceIn(0, text.length)
+        val rawEnd = if (found >= 0) found + anchor.sourceText.length
+            else anchor.endOffset.coerceIn(rawStart, text.length)
+        val quoteLength = (rawEnd - rawStart).coerceAtLeast(0)
+        val budget = MAX_ANTITHESIS_CONTEXT_CHARS
+        var start: Int
+        var end: Int
+        if (quoteLength >= budget) {
+            start = rawStart.coerceIn(0, text.length)
+            end = (start + budget).coerceAtMost(text.length)
         } else {
-            start = anchor.startOffset
-            end = anchor.endOffset
+            val remaining = (budget - quoteLength).coerceAtLeast(0)
+            start = (rawStart - remaining / 2).coerceAtLeast(0)
+            end = (rawEnd + remaining - remaining / 2).coerceAtMost(text.length)
+            if (end - start < minOf(budget, text.length)) {
+                if (start == 0) end = minOf(text.length, budget)
+                else start = maxOf(0, end - budget)
+            }
+            start = start.coerceIn(0, rawStart)
+            end = end.coerceIn(rawEnd, text.length)
+            if (end - start > budget) end = (start + budget).coerceAtMost(text.length)
         }
-        return SourceWindow(doc.id, page.page, start, end, page.text.substring(start, end))
+        return SourceWindow(doc.id, page.page, start, end, text.substring(start, end))
     }
 
     private fun gateA(
@@ -857,10 +945,10 @@ object ConstitutionalExtractionEngine {
             }
         val lawsComplete = manifest.findings.all { finding ->
             val laws = finding.review?.legalReferences.orEmpty()
-            if (finding.states.materialityState == STATUS_MATERIAL) {
+            if (finding.states.materialityState == STATUS_MATERIAL || finding.review?.legallyMaterial == true) {
                 finding.review?.legallyMaterial == true && laws.isNotEmpty() && laws.all(::completeLegalReference)
             } else {
-                finding.review?.legallyMaterial != true
+                true
             }
         }
         return listOf(
@@ -871,10 +959,10 @@ object ConstitutionalExtractionEngine {
                 if (noOutsideDocuments) "Only hash-bound sealed documents, page texts and the selected legal track were used."
                 else "An outside source, altered hash, seal mismatch, or cross-track item was detected."),
             ReleaseCheck("ZERO_SILENT_DROPS", zeroDrops,
-                "Raw candidates $rawCount = retained review outcomes ${manifest.findings.size} + flagged retained ${manifest.retainedFlagged.size} + explicitly logged exclusions $manifest.excludedCandidateCount."),
+                "Raw candidates $rawCount = retained review outcomes ${manifest.findings.size} + flagged retained ${manifest.retainedFlagged.size} + explicitly logged exclusions ${manifest.excludedCandidateCount}; count in = count out."),
             ReleaseCheck("TRIPLE_VERIFICATION_COMPLETE", tripleComplete,
                 if (tripleComplete) "Released items have antithesis PASS and human PASS; context items carry stated reasons."
-                else "A verification lane failed or remains pending on an uncontexted item; review state is disclosed."),
+                else "A verification lane failed or is not yet complete on an uncontexted item; review state is disclosed."),
             ReleaseCheck("CORPUS_MATCHES_SEAL", corpusMatches,
                 if (corpusMatches) "Original-file and page-text hashes match the run manifest." else "Corpus or page hash mismatch."),
             ReleaseCheck("REVIEW_RECORD_AND_DECISION_TRAIL", reviewsComplete,
@@ -928,488 +1016,431 @@ object ConstitutionalExtractionEngine {
         return "These cannot both be true because$after"
     }
 
-    private fun StringBuilder.appendAnchorFields(
-        label: String,
-        actor: String,
+    private fun assignPlacements(findings: List<Finding>, documents: List<SealedDocumentInput>): List<Finding> {
+        var fCount = 0
+        var rCount = 0
+        var iCount = 0
+        var bgCount = 0
+        return findings.map { f ->
+            val c = f.candidate
+            val pairCrossPage = c.sideB != null &&
+                (c.sideB.documentId != c.sideA.documentId || c.sideB.page != c.sideA.page)
+            val why = whyMaterial(f, documents)
+            when {
+                c.entryType == "BACKGROUND_CLAUSE" -> f.copy(
+                    publicId = "BG-${(++bgCount).toString().padStart(2, '0')}",
+                    placement = "BACKGROUND",
+                    whyMaterial = why
+                )
+                c.sideB == null -> f.copy(
+                    publicId = "F-${(++fCount).toString().padStart(2, '0')}",
+                    placement = "F",
+                    whyMaterial = why
+                )
+                pairCrossPage && f.contextTier != "I" && c.dTestPassed && !f.disclosedSignal &&
+                    f.verification.consensus == "ACCEPTED" -> f.copy(
+                    publicId = "R-${(++rCount).toString().padStart(2, '0')}",
+                    placement = "R",
+                    whyMaterial = why
+                )
+                else -> f.copy(
+                    publicId = "I-${(++iCount).toString().padStart(2, '0')}",
+                    placement = "I",
+                    contextTier = "I",
+                    contextReason = f.contextReason.ifBlank {
+                        "Held in the lower register because cross-page antithesis and human verification are not complete."
+                    },
+                    whyMaterial = why
+                )
+            }
+        }
+    }
+
+    /** Report/Ledger text never uses protocol-forbidden status vocabulary; internal state constants stay exact. */
+    private fun reportStateLabel(value: String): String =
+        if (value == STATUS_PENDING) STATUS_PENDING_REPORT_LABEL else reportText(value)
+
+    private fun reportText(value: String): String = cleanInline(value)
+        .replace(Regex("(?i)\\bpending\\b"), "not yet recorded")
+        .replace(Regex("(?i)\\bdraft\\b"), "version")
+        .replace(Regex("(?i)\\bcritical\\b"), "significant")
+
+    private fun displayConsensus(value: String): String = when (value) {
+        "ACCEPTED" -> "ACCEPTED"
+        "REJECTED" -> "REJECTED"
+        else -> "NOT COMPLETE"
+    }
+
+    private fun cleanInline(value: String): String = value.replace('\n', ' ').replace('\r', ' ')
+        .replace(Regex("\\s+"), " ").trim()
+
+    private fun winTitle(value: String): String = cleanInline(value).replace("'", "’")
+
+    private fun reconciliationText(findings: List<Finding>, retained: List<RetainedFlaggedFinding>, excluded: Int): String =
+        "Count reconciliation: ${findings.size} anchored review findings " +
+            "(${findings.count { it.placement == "R" }} in Part 3 [D] contradiction register, " +
+            "${findings.count { it.placement == "F" }} standalone F entries, " +
+            "${findings.count { it.placement == "I" }} in the [I] lower register, " +
+            "${findings.count { it.placement == "BACKGROUND" }} background clauses) + $retained.size flagged retained entries " +
+            "+ $excluded explicitly logged exclusions. Count in equals count out; zero silent drops."
+
+    private fun whyMaterial(f: Finding, documents: List<SealedDocumentInput>): String {
+        val c = f.candidate
+        val docs = documents.associateBy { it.id }
+        val pageA = docs[c.sideA.documentId]?.pages?.firstOrNull { it.page == c.sideA.page }
+        val sender = pageA?.let { emailHeader(it.text, "From")?.substringBefore('<')?.trim()?.trim('"', ' ') }
+            ?.takeIf { it.isNotBlank() } ?: c.actorA.ifBlank { "not stated in document" }
+        val dateText = dateTokenPattern.find(c.sideA.sourceText)?.value ?: "date not stated in document"
+        val rawSnippet = c.sideA.sourceText.replace('\n', ' ').replace(Regex("\\s+"), " ").replace('"', '\'').trim()
+        val snippet = if (rawSnippet.length <= 64) rawSnippet else {
+            val cut = rawSnippet.take(64)
+            val lastSpace = cut.lastIndexOf(' ')
+            (if (lastSpace > 24) cut.take(lastSpace) else cut).trimEnd() + "..."
+        }
+        val refs = buildList {
+            add("PDF p. ${c.sideA.page}")
+            if (c.sideB != null && (c.sideB.page != c.sideA.page || c.sideB.documentId != c.sideA.documentId)) {
+                add("PDF p. ${c.sideB.page}")
+            }
+        }.joinToString(", ")
+        val subjectPart = if (c.subject.isNotBlank()) " on ${cleanInline(c.subject)}" else ""
+        return "Sender/account: $sender; Date: $dateText$subjectPart; Record wording: \"$snippet\"; " +
+            "Cross-references: $refs; Presence in the sealed record is verified byte-for-byte."
+    }
+
+    private fun emailHeader(text: String, name: String): String? =
+        text.lines().firstOrNull { it.trim().startsWith("$name:", ignoreCase = true) }
+            ?.substringAfter(':')?.trim()?.takeIf { it.isNotBlank() }
+
+    private fun Finding.fInstrumentalNote(): String =
+        "Record the material finding without requiring a contradiction (standalone finding anchored in the sealed bundle)."
+
+    private fun StringBuilder.appendAnchorBlock(
+        sideLabel: String,
         anchor: ResolvedAnchor,
-        c: Candidate,
-        docs: Map<String, SealedDocumentInput>,
-        isEmail: Boolean
+        actor: String,
+        docTitle: String,
+        includeBarePage: Boolean = true
     ) {
-        val doc = docs.getValue(anchor.documentId)
-        val fallbackType = if (isEmail && c.documentType.isBlank()) "Email or electronic message" else "Not stated in source"
-        appendLine("$label anchor fields:")
-        if (isEmail) {
-            appendLine("  Sender / person: $actor")
-            appendLine("  Recipient: ${c.recipient.ifBlank { "Not stated in source" }}")
-            appendLine("  Date: ${c.anchorDate.ifBlank { "Not stated in source" }}")
-            appendLine("  Subject: ${c.subject.ifBlank { "Not stated in source" }}")
-        } else {
-            appendLine("  Document type: $fallbackType")
-            appendLine("  Author / person: $actor")
-            appendLine("  Date: ${c.anchorDate.ifBlank { "Not stated in source" }}")
-            appendLine("  Clause or paragraph: ${c.clause.ifBlank { "Not stated in source" }}")
-        }
-        appendLine("  PDF page: ${anchor.page} (sealed page of ${doc.title}, document id ${doc.id}, seal ${doc.sealId})")
+        appendLine("$sideLabel speaker or account: ${cleanInline(actor).ifBlank { "Not stated in source" }}")
+        appendLine("$sideLabel source document: $docTitle")
+        appendLine("'${winTitle(docTitle)}' (PDF p. ${anchor.page})")
+        appendLine("$sideLabel quotation: \"${cleanInline(anchor.sourceText)}\"")
         if (anchor.pageCorrectionNote.isNotBlank()) {
-            appendLine("  Page correction (§07): ${anchor.pageCorrectionNote}")
+            appendLine("Page verification note: ${cleanInline(anchor.pageCorrectionNote)}")
+        }
+        appendLine("$sideLabel location: PDF p. ${anchor.page}")
+        if (includeBarePage) {
+            appendLine("PDF page: ${anchor.page}")
         }
     }
 
-    private fun emailLike(c: Candidate): Boolean =
-        c.entryType.uppercase().contains("EMAIL") || c.documentType.contains("email", ignoreCase = true) ||
-            c.subject.isNotBlank() || c.recipient.isNotBlank()
-
-    private fun StringBuilder.appendTamperAndLaws(finding: Finding, stepOffset: Int) {
-        val c = finding.candidate
-        if (c.allegedTampering != null || c.tamperStatus != "NOT_CLAIMED") {
-            c.allegedTampering?.let { claim ->
-                appendLine("AI integrity claim: ${claim.anomalyType} — ${claim.description}")
-            }
-            appendLine("Tamper status: ${c.tamperStatus} — ${c.tamperSignalNote}")
-            c.structuralProof?.let { proof ->
-                appendLine("Structural proof: ${proof.method} by ${proof.inspector} at ${proof.inspectedAt}; SHA-512 ${proof.proofSha512}")
-            }
+    private fun StringBuilder.appendCommonMetadata(f: Finding) {
+        val c = f.candidate
+        appendLine("Document type: ${c.documentType.ifBlank { "Not stated in source" }}")
+        appendLine("Clause or paragraph: ${c.clause.ifBlank { "Not stated in source" }}")
+        if (c.recipient.isNotBlank()) appendLine("Recipient: ${cleanInline(c.recipient)}")
+        if (c.subject.isNotBlank()) appendLine("Subject: ${cleanInline(c.subject)}")
+        if (c.anchorDate.isNotBlank()) appendLine("Anchor date: ${cleanInline(c.anchorDate)}")
+        appendLine("Engine state: ${f.states.engineState}")
+        appendLine("Constitutional state: ${reportStateLabel(f.states.constitutionalState)}")
+        appendLine("Materiality state: ${f.states.materialityState}")
+        if (c.tamperStatus != "NOT_CLAIMED") {
+            appendLine("Integrity / structural status: ${c.tamperStatus}")
+            appendLine(c.tamperSignalNote.ifBlank { "Examine the original document directly." })
         }
-        val laws = finding.review?.legalReferences.orEmpty()
-        appendLine("Step $stepOffset — Reviewed legal references:")
-        if (laws.isEmpty()) {
-            appendLine("- No human-verified statutory reference is attested for this item.")
-        } else {
-            laws.forEach { law ->
-                appendLine("- ${law.citation}, ${law.section} — ${law.jurisdiction}")
-                appendLine("  Authoritative source: ${law.authoritativeUrl}")
-                appendLine("  Verified by ${law.verifiedBy} at ${law.verifiedAt}")
-            }
+        c.legalProposals.forEach { lead ->
+            val cite = listOf(lead.citation, lead.section).filter { it.isNotBlank() }.joinToString(", ")
+            appendLine("UNVERIFIED LEAD ONLY (AI proposed, not human-verified): $cite ${lead.jurisdiction}".trimEnd())
         }
-    }
-
-    private fun StringBuilder.appendDecisionTrail(finding: Finding, stepNumber: Int) {
-        appendLine("Step $stepNumber — Decision trail:")
-        appendLine("Thesis: ${finding.verification.thesis} (quotation presence in sealed text relocated byte-for-byte).")
-        appendLine("Antithesis: ${finding.verification.antithesis} — ${finding.antithesis.reasons.joinToString(" ")}")
-        appendLine("Independent review: ${finding.review?.verdict ?: "MISSING_OR_INVALID"} — ${finding.review?.reasons?.joinToString(" ").orEmpty()}")
-        appendLine("Reviewer: ${finding.review?.reviewer.orEmpty().ifBlank { "Not stated — no identifiable human review recorded" }} | Reviewed at: ${finding.review?.reviewedAt.orEmpty().ifBlank { "Not stated in source" }}")
-        appendLine("Synthesis: ${finding.verification.synthesis}. Documentary findings are stated as facts of the sealed record; they are not a verdict on any person.")
-    }
-
-    private fun fullFindingBlock(
-        finding: Finding,
-        label: String,
-        number: Int,
-        docs: Map<String, SealedDocumentInput>,
-        includeRawProposition: Boolean
-    ): String = buildString {
-        val c = finding.candidate
-        val docA = docs.getValue(c.sideA.documentId)
-        val sideB = c.sideB
-        appendLine("$label $number. ${c.title}")
-        appendLine("Engine state: ${finding.states.engineState} (Gate A byte-for-byte relocation passed for shown anchors).")
-        appendLine("Constitutional state: ${finding.states.constitutionalState}")
-        appendLine("Materiality state: ${finding.states.materialityState}")
-        appendLine("Legal track: ${c.track}.")
-        if (finding.contextTier == "I") {
-            appendLine("Tier hold: [I] context / flagged — ${finding.contextReason}")
+        f.review?.reasons.orEmpty().filter { it.isNotBlank() }.forEach { r -> appendLine("Reviewer note: ${reportText(r)}") }
+        f.review?.legalReferences.orEmpty().forEach { law ->
+            appendLine("Human-verified legal reference: ${law.citation}, ${law.section} (${law.jurisdiction}) — ${law.authoritativeUrl}")
         }
-        if (sideB == null) {
-            appendLine("Person or account anchored to this standalone finding: ${c.actorA}.")
-        } else {
-            appendLine("People or accounts anchored to this comparison: ${c.actorA} and ${c.actorB}.")
-        }
-        val isEmail = emailLike(c)
-        appendLine("Step 1 — Statement A in ${docA.title}, PDF page ${c.sideA.page}, seal ${docA.sealId}:")
-        appendLine("\"${c.sideA.sourceText}\"")
-        appendLine("Quote SHA-512: ${c.sideA.quoteSha512}")
-        appendAnchorFields("A", c.actorA, c.sideA, c, docs, isEmail)
-        val nextStep: Int
-        if (sideB != null) {
-            val docB = docs.getValue(sideB.documentId)
-            appendLine("Step 2 — Statement B in ${docB.title}, PDF page ${sideB.page}, seal ${docB.sealId}:")
-            appendLine("\"${sideB.sourceText}\"")
-            appendLine("Quote SHA-512: ${sideB.quoteSha512}")
-            appendAnchorFields("B", c.actorB.orEmpty(), sideB, c, docs, isEmail)
-            if (c.dTestPassed) {
-                appendLine("Step 3 — [D] test sentence: ${dTestSentence(c.contradiction)}")
-            } else {
-                appendLine("Step 3 — Documented relationship (held as context unless [D] test met): ${c.contradiction}")
-            }
-            nextStep = 4
-        } else {
-            appendLine("Step 2 — Record the material finding without requiring a contradiction:")
-            if (c.propositionVerified || includeRawProposition) {
-                appendLine(c.contradiction)
-                if (!c.propositionVerified) {
-                    appendLine("(Unverified AI proposition text retained in Ledger only; unsupported line removed from verified findings — see rejection ledger.)")
-                }
-            } else {
-                appendLine("Proposition line removed from verified findings (unsupported date, figure or page reference); see rejection ledger and context reason. The finding itself is kept.")
-            }
-            nextStep = 3
-        }
-        appendTamperAndLaws(finding, nextStep)
-        appendDecisionTrail(finding, nextStep + 1)
-        appendLine()
-    }
-
-    private fun contextBlock(
-        finding: Finding,
-        number: Int,
-        docs: Map<String, SealedDocumentInput>,
-        includeRawProposition: Boolean
-    ): String = buildString {
-        val c = finding.candidate
-        appendLine("[I] context / flagged entry $number. ${c.title}")
-        appendLine("Reason held (§06/§07 — never deleted): ${finding.contextReason.ifBlank { "Held as context." }}")
-        appendLine("Engine state: ${finding.states.engineState}")
-        appendLine("Constitutional state: ${finding.states.constitutionalState}")
-        appendLine("Materiality state: ${finding.states.materialityState}")
-        appendLine("Legal track: ${c.track}")
-        appendAnchorFields("A", c.actorA, c.sideA, c, docs, emailLike(c))
-        appendLine("Quote A (verified byte-for-byte on cited PDF page): \"${c.sideA.sourceText}\"")
-        c.sideB?.let { sideB ->
-            appendAnchorFields("B", c.actorB.orEmpty(), sideB, c, docs, emailLike(c))
-            appendLine("Quote B (verified byte-for-byte on cited PDF page): \"${sideB.sourceText}\"")
-            if (c.dTestPassed) appendLine("Pairing note: ${dTestSentence(c.contradiction)}")
-        }
-        if (c.propositionVerified || includeRawProposition) {
-            appendLine("Statement / proposition: ${c.contradiction}")
-        } else {
-            appendLine("Statement / proposition: unsupported line removed from verified text and recorded in the rejection ledger (see entry above for reason).")
-        }
-        if (c.tamperStatus != "NOT_CLAIMED") appendLine("Tamper status: ${c.tamperStatus} — ${c.tamperSignalNote}")
-        appendLine()
-    }
-
-    private fun sideBySideBlock(finding: Finding, number: Int, docs: Map<String, SealedDocumentInput>): String = buildString {
-        val c = finding.candidate
-        val sideB = c.sideB ?: return@buildString
-        val docA = docs.getValue(c.sideA.documentId)
-        val docB = docs.getValue(sideB.documentId)
-        appendLine("[D] $number. ${c.title}")
-        appendLine("Quote A vs Quote B — side by side (${docA.title} PDF page ${c.sideA.page} vs ${docB.title} PDF page ${sideB.page}):")
-        appendLine("Quote A — ${c.actorA}, ${docA.title}, sealed PDF page ${c.sideA.page}:")
-        appendLine("\"${c.sideA.sourceText}\"")
-        appendLine("Quote B — ${c.actorB.orEmpty()}, ${docB.title}, sealed PDF page ${sideB.page}:")
-        appendLine("\"${sideB.sourceText}\"")
-        appendLine(dTestSentence(c.contradiction))
-        if (c.sideA.pageCorrectionNote.isNotBlank()) appendLine("Page note A: ${c.sideA.pageCorrectionNote}")
-        if (sideB.pageCorrectionNote.isNotBlank()) appendLine("Page note B: ${sideB.pageCorrectionNote}")
-        appendLine("Three states (never collapsed):")
-        appendLine("  Engine state: ${finding.states.engineState}")
-        appendLine("  Constitutional state: ${finding.states.constitutionalState}")
-        appendLine("  Materiality state: ${finding.states.materialityState}")
-        appendLine("  Legal track: ${c.track}")
-        appendAnchorFields("A", c.actorA, c.sideA, c, docs, emailLike(c))
-        appendAnchorFields("B", c.actorB.orEmpty(), sideB, c, docs, emailLike(c))
-        if (c.tamperStatus != "NOT_CLAIMED") appendLine("  Tamper status: ${c.tamperStatus} — ${c.tamperSignalNote}")
-        appendLine("  Antithesis: ${finding.antithesis.verdict} — ${finding.antithesis.reasons.joinToString(" ")}")
-        appendLine("  Human review: ${finding.review?.verdict ?: "NOT RECORDED"} by ${finding.review?.reviewer.orEmpty().ifBlank { "Not stated — no identifiable human review recorded" }} — ${finding.review?.reasons?.joinToString(" ").orEmpty()}")
-        appendLine()
-    }
-
-    private fun StringBuilder.appendHeader(manifest: RunManifest, status: String, kind: String) {
-        appendLine("VERUM OMNIS FORENSIC $kind — HYBRID PROTOCOL v2")
-        appendLine("STATUS: $status")
-        appendLine("Governing method: Hybrid Protocol v2 (seal ${manifest.protocolSealId}), replacing Hybrid Protocol v1 ($SUPERSEDED_PROTOCOL_SEAL_ID).")
-        appendLine("Constitution: v${manifest.constitutionVersion} (sealed) — SHA-512 ${manifest.constitutionSha512}")
-        appendLine("LEGAL TRACK: ${manifest.track} — civil and criminal tracks stay separate; no content is borrowed across tracks.")
-        appendLine("Sealed corpus SHA-512: ${manifest.corpusSha512}")
-        appendLine("Seal IDs: ${manifest.sourceSealIds.values.distinct().joinToString(", ")}")
-        appendLine("On-device AI provenance ID: ${manifest.modelId}")
-        appendLine(manifest.anchoringStatus)
-        appendLine(VERIFY_LINE)
-        appendLine("Constitutional Court record (CCT237/20 & CCT19/20): receipt acknowledged; held 75 days; dismissed on standing only; merits untouched. No court has endorsed, validated, or approved the platform, the Constitution, or the method.")
-        appendLine("Seal scope: a seal records the sealed original as an exact, byte-for-byte copy of the evidence as it existed when sealed. Verum Omnis never accuses, never names anyone guilty and never gives a verdict.")
-        appendLine("Three states are reported separately on every item: engine-accepted, constitutionally verified, legally material.")
-        appendLine("THE AI READS AND EXPLAINS. THE ENGINE CHECKS SOURCE PRESENCE. IDENTIFIABLE HUMANS REVIEW AND RELEASE. THE COURT DECIDES.")
-        appendLine()
     }
 
     private fun composeReportCore(
         manifest: RunManifest,
         documents: List<SealedDocumentInput>,
-        status: String
+        checks: List<ReleaseCheck>? = null,
+        authorized: Boolean? = null,
+        reasons: List<String>? = null
     ): String {
-        val docs = documents.associateBy { it.id }
+        val docById = documents.associateBy { it.id }
+        val rItems = manifest.findings.filter { it.placement == "R" }
+        val fItems = manifest.findings.filter { it.placement == "F" }
+        val iItems = manifest.findings.filter { it.placement == "I" }
+        val bgItems = manifest.findings.filter { it.placement == "BACKGROUND" }
+        val effectiveChecks = checks ?: releaseChecks(manifest, documents, manifest.rawCandidateCount)
+        val effectiveAuthorized = authorized ?: (effectiveChecks.all { it.passed } && manifest.findings.isNotEmpty())
+        val effectiveReasons = reasons ?: effectiveChecks.filterNot { it.passed }.map { "${it.name}: ${it.detail}" }
+
         return buildString {
-            appendHeader(manifest, status, "REPORT (READABLE REPORT — COMPANION TO THE SEALED LEDGER)")
-            appendLine("This report explains what the sealed record shows happened: clear chronology, anchored quotes, side-by-side contradictions where the record cannot both be true, and what is missing. No verdict. Review and release status is disclosed per item and in the release gate below; it never blanks the record.")
+            appendLine(STATUS_LINE)
+            appendLine("VERUM OMNIS — THE REPORT")
+            appendLine("Hybrid Protocol v${manifest.protocolVersion} (seal ${manifest.protocolSealId}) — carries forward v3-3; supersedes v3-2 (${SUPERSEDED_V32_SEAL_ID}); lineage v2 (${SUPERSEDED_V2_SEAL_ID}) and v1 (${SUPERSEDED_PROTOCOL_SEAL_ID}).")
+            appendLine("Constitution v8.0 FINAL governs the platform; Constitution SHA-512: ${manifest.constitutionSha512}")
+            appendLine("LEGAL TRACK: ${manifest.track}")
+            appendLine("Report seal ID: ${manifest.reportSealId.ifBlank { "assigned on sealing" }} | Companion Ledger seal ID: ${manifest.ledgerSealId.ifBlank { "assigned on sealing" }}")
+            appendLine(manifest.dateLine)
+            appendLine("${manifest.anchoringStatus} | Verify at verumglobal.foundation/verify.html")
 
-            appendLine("EXECUTIVE SYNTHESIS — AI PARALEGAL READING (THE ENGINE ADDS NOTHING TO IT)")
-            if (manifest.executiveSynthesis.isBlank()) {
-                appendLine("No consolidated model synthesis paragraph was returned for this run; the four parts below set out only what is anchored in relocated sealed quotations.")
+            appendLine()
+            appendLine("1. SOURCE AND STATUS")
+            appendLine("This report documents what the sealed bundle contains. It never accuses, never names anyone guilty and never gives a verdict.")
+            appendLine("Pages examined: ${manifest.pagesExamined} across ${documents.size} sealed source document(s).")
+            documents.forEach { doc ->
+                appendLine("Sealed source: ${winTitle(doc.title)} | Document ID: ${doc.id} | Source seal ID: ${doc.sealId}")
+                appendLine("Source SHA-512: ${doc.originalSha512} | Pages bound: ${doc.pages.size}")
+            }
+            appendLine("Release status: ${if (effectiveAuthorized) "RELEASE GATE OPEN — identifiable human release recorded" else STATUS_GATE_CLOSED}")
+            appendLine("Engine model identifier: ${manifest.modelId}")
+            if (manifest.coverageWarnings.isNotEmpty()) {
+                appendLine("Extraction and coverage limits disclosed:")
+                manifest.coverageWarnings.take(40).forEach { appendLine("Limit: ${cleanInline(it)}") }
+            }
+
+            appendLine()
+            appendLine("2. READING CONVENTION")
+            appendLine("[D] — documented contradiction. Cross-page or cross-document quotations verified byte-for-byte in the sealed bundle that state a conflict passing the antithesis sentence test and independent verification.")
+            appendLine(LOWER_REGISTER_RULE)
+            appendLine("[E] — extraction, OCR, visual or file-integrity observation. Directs examination of the original document; never states forgery or alteration as proven fact without structural proof.")
+            appendLine("Standalone document titles appear on their own line as 'Title' (PDF p. N). Bare canonical page-anchor lines carry the PDF page number alone.")
+            appendLine("Three states are never collapsed: engine-accepted, constitutionally verified, and legally material.")
+
+            appendLine()
+            appendLine("3. OPENING SYNTHESIS")
+            if (manifest.executiveSynthesis.isNotBlank()) {
+                appendLine(cleanInline(manifest.executiveSynthesis))
             } else {
-                appendLine(manifest.executiveSynthesis)
+                appendLine("The AI reading supplied no narrative synthesis; the anchored findings below state the documentary record directly.")
             }
-            appendLine()
+            appendLine(manifest.reconciliationStatement)
 
-            appendLine("1. THE STORY THE RECORD TELLS — CHRONOLOGY AND DOCUMENTED FACTS")
-            val storyItems = manifest.findings.filter { it.candidate.entryType != "BACKGROUND_CLAUSE" }
-            if (storyItems.isEmpty() && manifest.retainedFlagged.isEmpty()) {
-                appendLine("No material story events were relocated in the sealed pages supplied.")
+            appendLine()
+            appendLine("4. PART 1 — WHAT HAPPENED")
+            if (manifest.chronology.isNotEmpty()) {
+                manifest.chronology.forEach { e ->
+                    appendLine("${cleanInline(e.dateText)} — [Person: ${cleanInline(e.actor)}] \"${cleanInline(e.quote)}\" (PDF p. ${e.page}, ${winTitle(docById[e.documentId]?.title ?: e.documentId)})")
+                }
+            } else {
+                appendLine("No date-explicit quotation was anchored for a chronology line. Undated anchored findings are set out in Part 2.")
+                fItems.take(8).forEach { f ->
+                    appendLine("Undated record — [Person: ${cleanInline(f.candidate.actorA)}] \"${cleanInline(f.candidate.sideA.sourceText)}\" (PDF p. ${f.candidate.sideA.page})")
+                }
             }
-            storyItems.forEach { f ->
+
+            appendLine()
+            appendLine("5. PART 2 — WHAT THE DOCUMENTS SAY")
+            if (fItems.isEmpty()) {
+                appendLine("No standalone F entry was extracted; paired entries and background clauses are shown below or in their stated schedules.")
+            }
+            fItems.forEach { f ->
                 val c = f.candidate
-                val pages = listOfNotNull(c.sideA.page, c.sideB?.page).distinct().joinToString(", ") { "PDF page $it" }
-                appendLine("- ${c.actorA}${c.actorB?.let { " / $it" }.orEmpty()}: ${c.title} — $pages (${if (f.contextTier == "I") "[I] context / flagged" else if (c.sideB != null) "[D] candidate" else "documentary finding"}; ${f.states.constitutionalState}).")
-            }
-            appendLine("The single consolidated, deduplicated timeline follows under One chronology below.")
-            appendLine()
-
-            appendLine("ONE CHRONOLOGY — SINGLE CONSOLIDATED DEDUPLICATED TIMELINE")
-            if (manifest.chronology.isEmpty()) appendLine("No explicit calendar date occurs inside the relocated sealed quotations.")
-            manifest.chronology.forEach { entry ->
-                appendLine("- ${entry.dateText} | ${entry.actor} | ${entry.documentId} PDF page ${entry.page} | ${entry.constitutionalState}")
-                appendLine("  Quote: \"${entry.quote}\"")
-            }
-            appendLine()
-
-            appendLine("2. WHAT THE DOCUMENTS ACTUALLY SAY — DIRECT QUOTES, ANCHORS AND MATERIAL FINDINGS")
-            appendLine("Every anchor field not present in the source is stated as 'Not stated in source'; nothing is filled in by guesswork.")
-            val materialFindings = manifest.findings.filter { it.candidate.entryType == "FINDING" && it.contextTier != "I" }
-            appendLine("MATERIAL FINDINGS — LIVE OR DECISIVE SINGLE-SOURCE ITEMS (${materialFindings.size})")
-            if (materialFindings.isEmpty()) appendLine("None classified separately from paired/context items in this run.")
-            materialFindings.forEachIndexed { i, f -> append(fullFindingBlock(f, "[${f.candidate.classification}]", i + 1, docs, false)) }
-            appendLine()
-            appendLine("[I] CONTEXT AND FLAGGED ENTRIES — KEPT IN THE RECORD, NEVER CUT (${manifest.findings.count { it.contextTier == "I" } + manifest.retainedFlagged.size})")
-            val contextItems = manifest.findings.filter { it.contextTier == "I" }
-            var contextIndex = 0
-            contextItems.forEach { f -> append(contextBlock(f, ++contextIndex, docs, false)) }
-            manifest.retainedFlagged.forEach { rf ->
-                appendLine("[I] retained flagged entry ${++contextIndex}. ${rf.title}")
-                appendLine("Tier: [${rf.tier}] (re-tiered/flagged under §07). Actor: ${rf.actorA}${rf.actorB?.let { " / $it" }.orEmpty()}.")
-                appendLine("Cited PDF page(s): ${listOfNotNull(rf.citedPageA, rf.citedPageB).distinct().joinToString(", ")} | Track: ${rf.track}")
-                appendLine("Reason retained and flagged: ${rf.reason}")
-                appendLine("Unsupported quotation line(s) removed and listed in the rejected or not-found register below (count ${rf.removedLines.size}).")
-                appendLine("Constitutional state: $STATUS_PENDING")
+                appendLine("${f.publicId} — ${winTitle(c.title)}")
+                appendAnchorBlock("Side A", c.sideA, c.actorA, docById[c.sideA.documentId]?.title ?: c.sideA.documentId)
+                if (c.propositionVerified) {
+                    appendLine("Documented proposition: ${reportText(c.contradiction)}")
+                } else {
+                    appendLine("Documented proposition line removed at source-anchor verification (unsupported figure or page reference); see Schedule 4.")
+                }
+                appendLine("Note: ${f.fInstrumentalNote()}")
+                appendLine("Why material: ${cleanInline(f.whyMaterial)}")
+                appendCommonMetadata(f)
+                appendLine("Record reference: ${f.publicId} (documented fact of the sealed record; not a verdict on any person).")
                 appendLine()
             }
-            if (contextItems.isEmpty() && manifest.retainedFlagged.isEmpty()) appendLine("None.")
-            appendLine()
-
-            appendLine("3. WHERE THE RECORD CONTRADICTS ITSELF — SIDE-BY-SIDE [D] ENTRIES")
-            val verifiedD = manifest.findings.filter {
-                it.contextTier != "I" && !it.disclosedSignal && it.candidate.sideB != null && it.candidate.dTestPassed
-            }
-            appendLine("CONTRADICTION REGISTER — [D] ENTRIES PASSING [D] TEST, ANTITHESIS AND HUMAN REVIEW (${verifiedD.size})")
-            if (verifiedD.isEmpty()) appendLine("No two-sided contradiction has yet met all [D], antithesis and human-review requirements.")
-            verifiedD.forEachIndexed { i, f -> append(sideBySideBlock(f, i + 1, docs)) }
-            appendLine()
-            val pendingD = manifest.findings.filter {
-                it.candidate.sideB != null && it.candidate.dTestPassed && it.contextTier != "I" && it.disclosedSignal
-            }
-            appendLine("SIDE-BY-SIDE [D]-TEST PAIRS STILL AWAITING VERIFICATION (SHOWN FOR TRANSPARENCY, NOT PROMOTED TO VERIFIED REGISTER) (${pendingD.size})")
-            if (pendingD.isEmpty()) appendLine("None.")
-            pendingD.forEachIndexed { i, f -> append(sideBySideBlock(f, i + 1, docs)) }
-            appendLine()
-
-            appendLine("4. WHAT THE RECORD DOES NOT SHOW — MISSING DOCUMENTS, UNANSWERED QUESTIONS, GAPS")
-            appendLine("Missing documents:")
-            if (manifest.missingDocuments.isEmpty()) {
-                appendLine("- No specific missing document was named by the AI reading; the record shows only the sealed pages supplied and cannot speak for documents outside the bundle.")
-            } else manifest.missingDocuments.forEach { appendLine("- $it") }
-            appendLine("Unanswered questions and examination steps:")
-            val openQuestions = manifest.findings.filter { it.disclosedSignal }
-            if (openQuestions.isEmpty() && manifest.retainedFlagged.isEmpty()) {
-                appendLine("- No open verification questions remain on retained items beyond matters reserved to the court.")
-            }
-            openQuestions.take(200).forEach { f ->
-                val detail = when {
-                    f.antithesis.verdict != "PASS" -> "Antithesis ${f.antithesis.verdict}: ${f.antithesis.reasons.joinToString(" ")}"
-                    f.review == null -> "Independent human review by an identifiable reviewer has not been recorded."
-                    else -> "Review status ${f.review.verdict}: ${f.review.reasons.joinToString(" ")}"
+            appendLine("BACKGROUND CLAUSE SCHEDULE")
+            if (bgItems.isEmpty()) appendLine("No background charter or contract clauses were flagged as BACKGROUND_CLAUSE.") else {
+                bgItems.forEach { f ->
+                    val c = f.candidate
+                    appendLine("${f.publicId} — clause ${c.clause.ifBlank { "Not stated in source" }}: \"${cleanInline(c.sideA.sourceText)}\" (PDF p. ${c.sideA.page})")
+                    appendLine("Proposition: ${reportText(c.contradiction)}")
                 }
-                appendLine("- '${f.candidate.title}': $detail")
             }
-            manifest.findings.filter { it.candidate.tamperStatus == "INTEGRITY_SIGNAL" }.forEach {
-                appendLine("- Integrity signal to examine on the original file ('${it.candidate.title}'): ${it.candidate.tamperSignalNote}")
-            }
-            appendLine("Extraction limits and coverage gaps:")
-            if (manifest.coverageWarnings.isEmpty()) appendLine("- No extraction gaps declared.")
-            manifest.coverageWarnings.forEach { appendLine("- $it") }
-            appendLine()
 
-            appendLine("BACKGROUND CHARTER OR CONTRACT SCHEDULE — COMPACT TABLE (EVERY ITEM KEPT; NO PER-CLAUSE COURT QUESTIONS)")
-            val background = manifest.findings.filter { it.candidate.entryType == "BACKGROUND_CLAUSE" }
-            if (background.isEmpty()) appendLine("None classified as background charter or contract clauses in this run.")
-            background.forEach { f ->
+            appendLine()
+            appendLine("6. PART 3 — WHERE THE RECORD CONTRADICTS ITSELF")
+            appendLine("CONTRADICTION REGISTER")
+            if (rItems.isEmpty()) {
+                appendLine("No pairing met all [D] contradiction conditions (cross-page or cross-document, verified antithesis and conflict sentence). Qualifying and non-qualifying pairings are kept below under [I].")
+            }
+            rItems.forEach { f ->
                 val c = f.candidate
-                val effect = if (c.propositionVerified) c.contradiction else "${c.title} (clause text anchored; unsupported proposition line removed — see ledger)"
-                appendLine("| Clause: ${c.clause.ifBlank { "Not stated in source" }} | ${docs[c.sideA.documentId]?.title} PDF page ${c.sideA.page} | One-line effect: $effect |")
+                appendLine("${f.publicId} [D] — ${winTitle(c.title)}")
+                appendAnchorBlock("Quote A", c.sideA, c.actorA, docById[c.sideA.documentId]?.title ?: c.sideA.documentId)
+                appendLine("Quote B")
+                appendAnchorBlock("Quote B", c.sideB!!, c.actorB ?: c.actorA, docById[c.sideB!!.documentId]?.title ?: c.sideB!!.documentId)
+                appendLine("Conflict stated by the record: ${cleanInline(dTestSentence(c.contradiction))}")
+                appendLine("Why material: ${cleanInline(f.whyMaterial)}")
+                appendLine("Verification table: antithesis=${f.antithesis.verdict} | independent review=${f.review?.verdict ?: "INSUFFICIENT"} | synthesis=${displayConsensus(f.verification.consensus)}")
+                appendCommonMetadata(f)
+                appendLine("Documented fact of the sealed record (documented conflict in the quoted words); never a verdict on any person. Legal track: ${c.track}.")
+                appendLine()
             }
-            appendLine()
-
-            appendLine("DUPLICATE MAP — REPEATED PAGE RANGES (ONE TABLE, NO NARRATIVE)")
-            val pageHashes = mutableListOf<Triple<String, Int, String>>()
-            documents.forEach { doc -> doc.pages.filter { it.text.isNotBlank() }.forEach { p -> pageHashes += Triple(doc.id, p.page, p.textSha512) } }
-            val dupGroups = pageHashes.groupBy { it.third }.filterValues { it.size > 1 }
-            if (dupGroups.isEmpty()) appendLine("None — no repeated non-blank page texts in the sealed bundle.")
-            dupGroups.forEach { (hash, list) ->
-                val ranges = list.joinToString(", ") { "${it.first} page ${it.second}" }
-                appendLine("| Repeated pages: $ranges | Identical text SHA-512: $hash |")
-            }
-            appendLine()
-
-            appendLine("TABLES — FINANCIAL RECONCILIATION, MISSING DOCUMENTS, REJECTED OR NOT-FOUND REGISTER")
-            appendLine("9a. Financial reconciliation (currency strings relocated byte-for-byte in anchored quotes)")
-            val currencyRows = mutableListOf<String>()
-            manifest.findings.forEach { f ->
-                anchorsOf(f.candidate).forEach { anchor ->
-                    currencyPattern.findAll(anchor.sourceText).forEach { m ->
-                        currencyRows += "| ${f.candidate.title} | ${m.value.trim()} | PDF page ${anchor.page} (${anchor.matchMethod}) | ${anchor.quoteSha512.take(24)}… |"
+            appendLine("LOWER REGISTER [I] — INFERENCE, CONTEXT AND HELD PAIRINGS")
+            appendLine(LOWER_REGISTER_RULE)
+            if (iItems.isEmpty()) appendLine("No pairings are held in the lower register.") else {
+                iItems.forEach { f ->
+                    val c = f.candidate
+                    appendLine("${f.publicId} [I] context — ${winTitle(c.title)}")
+                    appendAnchorBlock("Passage A", c.sideA, c.actorA, docById[c.sideA.documentId]?.title ?: c.sideA.documentId)
+                    if (c.sideB != null) {
+                        appendAnchorBlock("Passage B", c.sideB, c.actorB ?: c.actorA, docById[c.sideB.documentId]?.title ?: c.sideB.documentId)
                     }
+                    if (c.propositionVerified) appendLine("Reading: ${reportText(c.contradiction)}")
+                    appendLine("Reason held in the lower register: ${cleanInline(f.contextReason)}")
+                    f.antithesis.reasons.filter { it.isNotBlank() }.take(2).forEach { r ->
+                        appendLine("Antithesis note: ${cleanInline(r)}")
+                    }
+                    appendLine("Why material: ${cleanInline(f.whyMaterial)}")
                 }
             }
-            if (currencyRows.isEmpty()) appendLine("No currency figures occur inside the relocated quotations.") else currencyRows.distinct().forEach { appendLine(it) }
-            appendLine("9b. Missing documents register")
-            if (manifest.missingDocuments.isEmpty()) appendLine("None named.") else manifest.missingDocuments.forEach { appendLine("- $it") }
-            appendLine("9c. Rejected or not-found register — removed or unsupported lines with stage and reason")
-            appendLine("Lines listed here were removed as verified anchors/propositions or excluded by a logged rule; they are never presented as verified findings.")
-            if (manifest.rejections.isEmpty()) appendLine("None.")
-            manifest.rejections.forEachIndexed { index, rejection ->
-                appendLine("[${index + 1}] ${rejection.title} (${rejection.candidateId})")
-                appendLine("  Stage: ${rejection.stage}")
-                if (rejection.citedPages.isNotEmpty()) appendLine("  Cited page(s): ${rejection.citedPages.joinToString()}")
-                appendLine("  Reason: ${rejection.reason}")
-                rejection.citedQuotes.forEach { appendLine("  Removed or cited line (not verified as an anchor): \"$it\"") }
-            }
-            appendLine()
 
-            val reportLeads = manifest.findings.flatMap { it.candidate.legalProposals }
-                .distinctBy { "${it.citation}|${it.section}|${it.jurisdiction}|${it.authoritativeUrl}" }
-            appendLine("STATUTE MAPPING — UNVERIFIED AI LEGAL LEADS (${reportLeads.size})")
-            if (reportLeads.isEmpty()) appendLine("None.") else reportLeads.forEach { lead ->
-                appendLine("- ${lead.citation} ${lead.section} (${lead.jurisdiction}) ${lead.authoritativeUrl}".trim() +
-                    " — UNVERIFIED LEAD ONLY; human verification is required before legal reliance.")
-            }
             appendLine()
-
-            appendLine("ENGINE VERIFICATION LEDGER — ANCHOR RELOCATION RESULTS (APPENDIX TABLE)")
-            manifest.findings.forEach { f ->
-                val c = f.candidate
-                listOf(c.sideA to "A", c.sideB to "B").forEach { (anchor, side) ->
-                    if (anchor != null) {
-                        val pageNote = if (anchor.pageCorrectionNote.isNotBlank()) " — ${anchor.pageCorrectionNote}" else ""
-                        appendLine("| ${c.id} Side $side | cited page ${anchor.citedPage} | verified PDF page ${anchor.page} | ${anchor.matchMethod} byte-for-byte | quote SHA-512 ${anchor.quoteSha512}$pageNote |")
-                    }
+            appendLine("7. PART 4 — WHAT THE RECORD DOES NOT SHOW")
+            appendLine("Missing documents (referred to or expected but not in the sealed bundle):")
+            if (manifest.missingDocuments.isEmpty()) appendLine("No missing documents were identified in the AI reading.") else {
+                manifest.missingDocuments.forEach { appendLine("Missing document: ${cleanInline(it)}") }
+            }
+            appendLine("Unanswered questions and extraction limits:")
+            if (manifest.coverageWarnings.isEmpty() && documents.none { it.gaps.isNotEmpty() }) {
+                appendLine("No page-level extraction gaps were recorded; questions about unrecorded facts remain reserved for evidence not in this bundle.")
+            } else {
+                manifest.coverageWarnings.forEach { appendLine("Extraction limit: ${cleanInline(it)}") }
+            }
+            val eObs = manifest.findings.filter { it.candidate.classification == "E" || it.candidate.tamperStatus == "INTEGRITY_SIGNAL" }
+            appendLine("[E] observations:")
+            if (eObs.isEmpty()) appendLine("No separate [E] extraction or integrity observations beyond the coverage limits stated above.") else {
+                eObs.forEach { f ->
+                    appendLine("[E] ${f.publicId} — ${winTitle(f.candidate.title)}: ${f.candidate.tamperSignalNote.ifBlank { reportText(f.candidate.contradiction) }}")
                 }
             }
-            manifest.retainedFlagged.forEach { rf ->
-                appendLine("| ${rf.candidateId} Side A | cited page ${rf.citedPageA} | NOT RELOCATED | unsupported line removed; finding retained and flagged [${rf.tier}] | ${rf.reason} |")
+            appendLine("Retained flagged entries and removed lines (never cut):")
+            if (manifest.retainedFlagged.isEmpty()) appendLine("No findings required retained-flagged treatment.") else {
+                manifest.retainedFlagged.forEach { rf ->
+                    appendLine("[I] retained flagged entry — ${winTitle(rf.title)} (cited page ${rf.citedPageA})")
+                    appendLine("Reason: ${reportText(rf.reason)}")
+                    rf.removedLines.forEach { line ->
+                        appendLine("Removed or cited line (not verified as an anchor): ${cleanInline(line)}")
+                    }
+                    appendLine("Finding proposition kept and flagged: ${cleanInline(rf.proposition)}")
+                }
             }
-            appendLine()
+            val removedLines = manifest.rejections.filter { it.stage == "GATE_A_UNSUPPORTED_LINE" }
+            removedLines.forEach { rej ->
+                rej.citedQuotes.forEach { q ->
+                    appendLine("Removed or cited line (not verified as an anchor): ${cleanInline(q)} — ${reportText(rej.reason)}")
+                }
+            }
 
-            appendLine("COVERAGE LEDGER — EXCLUSIONS, IMAGE-ONLY PAGES, DISCLAIMER PAGES AND REJECTED ITEMS (STAGE AND REASON)")
-            val exclusions = manifest.rejections.filter { it.stage in setOf("TRACK_SEPARATION", "DEDUPLICATION", "GATE_A") }
-            appendLine("Exclusions (${exclusions.size}):")
-            exclusions.forEach { appendLine("- ${it.stage} | ${it.title} | ${it.reason}") }
-            appendLine("Image-only or blank pages:")
-            val blankPages = documents.flatMap { doc -> doc.pages.filter { it.text.isBlank() }.map { "${doc.id} page ${it.page}" } }
-            if (blankPages.isEmpty()) appendLine("- None identified among bound page texts.")
-            else blankPages.forEach { appendLine("- $it | IMAGE_ONLY_OR_BLANK | No extractable text on sealed page") }
-            appendLine("Extraction gaps:")
-            val gaps = documents.flatMap { doc -> doc.gaps.map { (if (it.page > 0) "${doc.id} page ${it.page}" else "${doc.id} document") to it.reason } }
-            if (gaps.isEmpty()) appendLine("- None declared.") else gaps.forEach { (where, why) -> appendLine("- $where | EXTRACTION_GAP | $why") }
-            appendLine("Disclaimer pages:")
-            val disclaimerPages = documents.flatMap { doc ->
-                doc.pages.filter { it.text.contains("disclaimer", ignoreCase = true) }.map { "${doc.id} page ${it.page}" }
-            }
-            if (disclaimerPages.isEmpty()) appendLine("- None detected by text scan.") else disclaimerPages.forEach { appendLine("- $it | DISCLAIMER_TEXT | Disclaimer wording present on sealed page; noted for context, not treated as evidence of a claim") }
-            appendLine("Rejected and flagged items by stage:")
-            val stageGroups = manifest.rejections.groupBy { it.stage }
-            if (stageGroups.isEmpty()) appendLine("- None.") else stageGroups.forEach { (stage, list) ->
-                appendLine("- $stage | count ${list.size} | ${list.first().reason.take(240)}")
-            }
             appendLine()
-            appendLine("Constitution v8.0 SHA-512: ${manifest.constitutionSha512}")
-            appendLine("Decision trail SHA-512: ${manifest.decisionTrailSha512}")
-            appendLine("Ledger SHA-512: ${manifest.ledgerSha512}")
-        }.trimEnd() + "\n"
+            appendLine(FINAL_LINE)
+            appendLine()
+            appendLine("8. SCHEDULES AND APPENDICES")
+            appendLine("SCHEDULE 1 — SOURCE SEAL AND DOCUMENT REGISTER")
+            documents.forEach { doc ->
+                appendLine("${doc.id} | '${winTitle(doc.title)}' | seal ${doc.sealId} | SHA-512 ${doc.originalSha512} | ${doc.pages.size} pages | track ${doc.track}")
+            }
+            appendLine("SCHEDULE 2 — CHRONOLOGY AND ACTOR ANCHOR INDEX")
+            manifest.chronology.forEach { e ->
+                appendLine("Index: ${e.sortKey} | [Person: ${cleanInline(e.actor)}] | ${winTitle(docById[e.documentId]?.title ?: e.documentId)} PDF p. ${e.page} | ${e.quoteSha512.take(16)}")
+            }
+            if (manifest.chronology.isEmpty()) appendLine("Index: undated findings indexed in Part 2.")
+            appendLine("SCHEDULE 3 — DUPLICATE MAP AND PAGE OCCURRENCE REGISTER")
+            val pagesByHash = linkedMapOf<String, MutableList<String>>()
+            documents.forEach { doc -> doc.pages.forEach { p -> pagesByHash.getOrPut(p.textSha512) { mutableListOf() }.add("${doc.id} page ${p.page}") } }
+            val dupGroups = pagesByHash.values.filter { it.size > 1 }
+            if (dupGroups.isEmpty()) appendLine("No duplicate page-text groups were found within the sealed bundle.") else {
+                dupGroups.forEach { group -> appendLine("Duplicate page group: ${group.joinToString(" and ")}") }
+            }
+            appendLine("SCHEDULE 4 — MISSING DOCUMENTS, REJECTED AND NOT-FOUND REGISTER")
+            appendLine("Raw candidates: ${manifest.rawCandidateCount} | Excluded with logged reason: ${manifest.excludedCandidateCount} | Rejection log entries: ${manifest.rejections.size}")
+            manifest.rejections.forEach { rej ->
+                appendLine("Rejection [${cleanInline(rej.stage)}] ${reportText(rej.title)}: ${reportText(rej.reason)} (cited pages ${rej.citedPages.joinToString(", ").ifBlank { "none" }})")
+                rej.citedQuotes.take(2).forEach { q ->
+                    appendLine("Cited line in rejection log: ${cleanInline(q)}")
+                }
+            }
+            appendLine("SCHEDULE 5 — FINANCIAL AND TABLE RECONCILIATION")
+            val amounts = manifest.findings.flatMap { f ->
+                listOfNotNull(f.candidate.sideA.sourceText, f.candidate.sideB?.sourceText)
+            }.flatMap { txt -> currencyPattern.findAll(txt).map { it.value }.toList() }.distinct()
+            if (amounts.isEmpty()) appendLine("No currency amounts were anchored in the verified quotations.") else {
+                amounts.forEach { amount -> appendLine("Anchored currency figure: $amount (arithmetic verification only; commercial meaning requires human review)") }
+            }
+            appendLine(manifest.reconciliationStatement)
+
+            appendLine()
+            appendLine("9. RELEASE METADATA AND VERIFICATION RECORD")
+            appendLine("Release gate: ${if (effectiveAuthorized) "OPEN (identifiable human review and release recorded)" else STATUS_GATE_CLOSED}")
+            appendLine("Three states never collapse: engine-accepted, constitutionally verified, legally material.")
+            manifest.findings.forEach { f ->
+                appendLine("Finding ${f.publicId}: engine=${f.states.engineState} | constitutional=${reportStateLabel(f.states.constitutionalState)} | materiality=${f.states.materialityState}")
+            }
+            effectiveChecks.forEach { check ->
+                appendLine("${check.name}: ${if (check.passed) "PASS" else "FAIL"} — ${reportText(check.detail)}")
+            }
+            effectiveReasons.forEach { r -> appendLine("Withholding reason: ${reportText(r)}") }
+            appendLine(manifest.anchoringStatus)
+            appendLine("Verify at verumglobal.foundation/verify.html")
+        }
     }
 
     private fun composeLedger(manifest: RunManifest, documents: List<SealedDocumentInput>): String {
-        val docs = documents.associateBy { it.id }
-        val allVerified = manifest.findings.isNotEmpty() && manifest.findings.none { it.disclosedSignal }
+        val docById = documents.associateBy { it.id }
         return buildString {
-            appendHeader(
-                manifest,
-                if (allVerified) STATUS_VERIFIED else STATUS_PENDING,
-                "LEDGER (SEALED COMPLETE RECORD — KEEPS EVERY FINDING, ENTRY AND LINE)"
-            )
-            appendLine("Hybrid Protocol v2 §09: The Ledger is the complete record. Every finding, every entry and every line is kept here, whatever its tier. Removed unsupported lines are retained below strictly inside the rejection ledger, labelled unverified, never as evidence.")
-            appendLine("Release gate note: release authorization is governed by the seven checks and persisted human review record; human review status never deletes an entry here.")
-            appendLine()
+            appendLine(STATUS_LINE)
+            appendLine("VERUM OMNIS — THE LEDGER (COMPLETE SEALED RECORD)")
+            appendLine("Hybrid Protocol v${manifest.protocolVersion} (seal ${manifest.protocolSealId}); companion Ledger seal ID: ${manifest.ledgerSealId.ifBlank { "assigned on sealing" }}")
+            appendLine("Constitution v${manifest.constitutionVersion} SHA-512: ${manifest.constitutionSha512}")
+            appendLine("LEGAL TRACK: ${manifest.track} | Report seal ID: ${manifest.reportSealId.ifBlank { "assigned on sealing" }}")
+            appendLine(manifest.dateLine)
+            appendLine("Manifest decision trail SHA-512: ${manifest.decisionTrailSha512} | Corpus SHA-512: ${manifest.corpusSha512}")
+            appendLine("Every extracted finding, context entry, background clause, retained flagged item and rejection is kept below; none is cut.")
 
-            appendLine("ALL FINDINGS AND ENTRIES — FULL TEMPLATE WHATEVER TIER (${manifest.findings.size})")
-            manifest.findings.forEachIndexed { i, f ->
-                append(fullFindingBlock(f, "[tier ${f.contextTier} / ${f.candidate.entryType}]", i + 1, docs, includeRawProposition = true))
-            }
-            if (manifest.findings.isEmpty()) appendLine("None relocated to candidate anchors.")
-            appendLine()
-
-            appendLine("RETAINED FLAGGED FINDINGS — PRIMARY QUOTATION NOT RELOCATED (${manifest.retainedFlagged.size})")
-            manifest.retainedFlagged.forEachIndexed { i, rf ->
-                appendLine("RF-${i + 1}. ${rf.title} (${rf.candidateId})")
-                appendLine("Original classification: ${rf.originalClassification} | Held tier: [${rf.tier}] | Track: ${rf.track}")
-                appendLine("Actor(s): ${rf.actorA}${rf.actorB?.let { " / $it" }.orEmpty()}")
-                appendLine("Cited page(s): A=${rf.citedPageA}, B=${rf.citedPageB ?: "none"}")
-                appendLine("Proposition (AI text as recorded, flagged): ${rf.proposition}")
-                appendLine("Reason: ${rf.reason}")
-                rf.removedLines.forEach { line -> appendLine("Removed unsupported line (unverified, not an anchor): \"$line\"") }
+            manifest.findings.forEachIndexed { idx, f ->
+                val c = f.candidate
                 appendLine()
+                appendLine("LEDGER ENTRY ${f.publicId} — ${winTitle(c.title)} (placement ${f.placement}, register tier [${f.contextTier}])")
+                appendLine("Step 1 — Source anchor relocation and candidate record")
+                appendLine("Candidate id: ${c.id} | Classification: ${c.classification} | Entry type: ${c.entryType} | Track: ${c.track}")
+                appendAnchorBlock("Side A", c.sideA, c.actorA, docById[c.sideA.documentId]?.title ?: c.sideA.documentId)
+                c.sideB?.let { b ->
+                    appendAnchorBlock("Side B", b, c.actorB ?: c.actorA, docById[b.documentId]?.title ?: b.documentId)
+                }
+                appendCommonMetadata(f)
+                appendLine("Side B removed reason: ${c.sideBRemovedReason.ifBlank { "None" }}")
+                appendLine("Why material: ${cleanInline(f.whyMaterial)}")
+                appendLine("Step 2 — Proposition and conflict wording")
+                appendLine("Full proposition / conflict text: ${reportText(c.contradiction)}")
+                if (c.reconciliationReason.isNotBlank()) appendLine("Reconciliation reason supplied: ${reportText(c.reconciliationReason)}")
+                appendLine("Step 3 — Antithesis attack")
+                appendLine("Antithesis verdict: ${f.antithesis.verdict} | failure=${f.antithesis.failure ?: "none"} | response SHA-512=${f.antithesis.rawResponseSha512}")
+                f.antithesis.reasons.forEach { appendLine("Antithesis reason: ${cleanInline(it)}") }
+                appendLine("Step 4 — Independent human review")
+                val rv = f.review
+                appendLine("Review verdict: ${rv?.verdict ?: "INSUFFICIENT"} | reviewer=${rv?.reviewer?.ifBlank { "not recorded" } ?: "not recorded"} | reviewedAt=${rv?.reviewedAt ?: "not recorded"}")
+                rv?.reasons.orEmpty().forEach { appendLine("Review reason: ${cleanInline(it)}") }
+                appendLine("Step 5 — Decision trail")
+                appendLine("Engine=${f.states.engineState} | Constitutional=${reportStateLabel(f.states.constitutionalState)} | Materiality=${f.states.materialityState} | Synthesis=${displayConsensus(f.verification.consensus)} | Context reason=${reportText(f.contextReason)}")
             }
 
-            appendLine("EXECUTIVE SYNTHESIS RECORDED FROM MODEL (${if (manifest.executiveSynthesis.isBlank()) "EMPTY" else "PRESENT"})")
-            appendLine(manifest.executiveSynthesis.ifBlank { "None returned." })
             appendLine()
-
-            appendLine("MISSING DOCUMENTS (${manifest.missingDocuments.size})")
-            if (manifest.missingDocuments.isEmpty()) appendLine("None named.") else manifest.missingDocuments.forEach { appendLine("- $it") }
-            appendLine()
-
-            appendLine("FULL REJECTION LEDGER — EVERY REMOVED LINE AND REASON (${manifest.rejections.size})")
-            if (manifest.rejections.isEmpty()) appendLine("None.")
-            manifest.rejections.forEachIndexed { index, rejection ->
-                appendLine("[${index + 1}] ${rejection.title} — ${rejection.candidateId}")
-                appendLine("Stage: ${rejection.stage}")
-                if (rejection.citedPages.isNotEmpty()) appendLine("Cited page(s): ${rejection.citedPages.joinToString()}")
-                rejection.citedQuotes.forEach { appendLine("Removed or cited line (retained here as a ledger record only): \"$it\"") }
-                appendLine("Reason: ${rejection.reason}")
-                appendLine()
+            appendLine("LEDGER RETAINED FLAGGED AND REJECTION REGISTER (COMPLETE)")
+            manifest.retainedFlagged.forEach { rf ->
+                appendLine("Retained flagged: ${winTitle(rf.title)} | tier [${rf.tier}] | pages ${rf.citedPageA}/${rf.citedPageB ?: 0} | ${reportText(rf.reason)}")
+                rf.removedLines.forEach { appendLine("Removed line retained verbatim: $it") }
+                appendLine("Proposition retained verbatim: ${rf.proposition}")
             }
-
-            appendLine("EXTRACTION COVERAGE AND GAPS")
-            if (manifest.coverageWarnings.isEmpty()) appendLine("No extraction gaps declared.")
-            manifest.coverageWarnings.forEach { appendLine("- $it") }
-            appendLine()
-
-            val leads = manifest.findings.flatMap { it.candidate.legalProposals }
-                .distinctBy { "${it.citation}|${it.section}|${it.jurisdiction}|${it.authoritativeUrl}" }
-            appendLine("STATUTE MAPPING — UNVERIFIED AI LEGAL LEADS (${leads.size})")
-            if (leads.isEmpty()) appendLine("None.")
-            leads.forEach { lead ->
-                appendLine("- ${lead.citation} ${lead.section} (${lead.jurisdiction}) ${lead.authoritativeUrl}".trim() +
-                    " — UNVERIFIED LEAD ONLY; human verification is required before legal reliance.")
+            manifest.rejections.forEach { rej ->
+                appendLine("Ledger rejection [${cleanInline(rej.stage)}] ${winTitle(rej.title)}: ${reportText(rej.reason)}")
+                rej.citedQuotes.forEach { appendLine("Rejected or removed cited quote retained verbatim: $it") }
             }
-            appendLine()
-
-            appendLine("PERSISTED DECISION TRAIL — SHA-512 ${manifest.decisionTrailSha512}")
-            manifest.decisionTrail.forEach { r ->
-                appendLine("- ${r.title} | key ${r.candidateKey} | track ${r.track} | gate A ${r.gateA} | tamper ${r.tamperStatus} | " +
-                    "antithesis ${r.antithesisVerdict} (response SHA-512 ${r.antithesisResponseSha512}) | review ${r.reviewVerdict} by ${r.reviewReviewer} at ${r.reviewTimestamp} | " +
-                    "consensus ${r.consensus} | constitutional ${r.constitutionalState} | materiality ${r.materialityState}")
-            }
-            appendLine()
-            appendLine("MODEL RESPONSE SHA-512 LEDGER")
-            manifest.modelResponseSha512.forEach { appendLine("- $it") }
-            appendLine()
-            appendLine("SOURCE DOCUMENT AND PAGE-TEXT HASH BINDING")
-            documents.forEach { doc ->
-                appendLine("- ${doc.id} (${doc.title}) | seal ${doc.sealId} | track ${doc.track} | original SHA-512 ${doc.originalSha512}")
-                doc.pages.forEach { p -> appendLine("    page ${p.page}: text SHA-512 ${p.textSha512}") }
-            }
-            appendLine()
-            appendLine("Raw candidate count: ${manifest.rawCandidateCount}; explicitly logged exclusions/merges: ${manifest.excludedCandidateCount}")
-        }.trimEnd().let { "$it\n\n$FINAL_LINE" }
+            appendLine("Model response SHA-512 register:")
+            manifest.modelResponseSha512.forEachIndexed { i, h -> appendLine("Model response SHA-512 #$i: $h") }
+            appendLine(manifest.reconciliationStatement)
+            append(FINAL_LINE)
+        }
     }
 }

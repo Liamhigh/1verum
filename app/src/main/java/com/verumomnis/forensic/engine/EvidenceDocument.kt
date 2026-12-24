@@ -21,5 +21,9 @@ data class EvidenceDocument(
     val originalBytes: ByteArray? = null,
     val sealId: String? = null,
     /** Null inherits the run's legal track explicitly; non-null tracks are enforced. */
-    val track: String? = null
+    val track: String? = null,
+    /** B2 visual/pixel, OCR cross-check and PDFBox structural integrity signals (never proof of forgery). */
+    val visualForensicSignals: List<String> = emptyList(),
+    /** Explicit B2 coverage counts and scope notes for report disclosure. */
+    val visualForensicSummary: List<String> = emptyList()
 )

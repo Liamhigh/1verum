@@ -123,7 +123,7 @@ class HybridProtocolV34Test {
             assertTrue("Missing or out-of-order heading <$heading>", idx > lastIdx)
             lastIdx = idx
         }
-        assertTrue(report.lines().indexOf(ConstitutionalExtractionEngine.FINAL_LINE) < report.lines().indexOf("8. SCHEDULES AND APPENDICES"))
+        assertTrue(report.indexOf(ConstitutionalExtractionEngine.FINAL_LINE) < report.indexOf("8. SCHEDULES AND APPENDICES"))
         assertFalse(report.contains("pending", ignoreCase = true))
         assertFalse(report.contains("Critical", ignoreCase = true))
         assertFalse(report.contains("draft", ignoreCase = true))

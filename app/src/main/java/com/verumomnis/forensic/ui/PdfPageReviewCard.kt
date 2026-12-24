@@ -295,7 +295,8 @@ internal fun PdfPageReviewDialog(
                 }
                 Text(
                     "Saved page text is read-only. Check embedded PDF text and on-device OCR separately before resuming report generation.",
-                    color = VoTextMuted, fontSize = 12.sp
+                    color = VoTextMuted,
+                    fontSize = 12.sp
                 )
                 Text("${selected.size} selected · at most $limit pages per fresh attempt. OCR stays on this device and may still fail or miss content.",
                     color = VoTextMuted, fontSize = 12.sp)

@@ -2916,7 +2916,6 @@ class VerumViewModel(
                 gemmaNarrative = (report.gemmaNarrative + "\n\nEXTERNAL RESEARCH SUMMARY (advisory only):\n" + researchSummary).trim()
             )
         } else report
-
         val signedReport = reportWithResearch.copy(seal = signAndUpdateSeal(reportWithResearch.seal))
         vault.storeReport(signedReport)
         vault.storeSeal(
@@ -2996,9 +2995,9 @@ class VerumViewModel(
             }
             HarassmentVerdict.WARN -> {
                 openEmailDraft(sealed)
-                "Draft ready with WARNING (${sealed.assessment.reasons.joinToString(";")}) — choose your mail app."
+                "Draft ready with WARNING (${sealed.assessment.reasons.joinToString("; ")}) — choose your mail app."
             }
-            HarassmentVerdict.BLOCK -> "BLOCKED (not shared): ${sealed.assessment.reasons.joinToString(";")}. Sealed for audit."
+            HarassmentVerdict.BLOCK -> "BLOCKED (not shared): ${sealed.assessment.reasons.joinToString("; ")}. Sealed for audit."
         }
         _state.update { it.copy(emails = it.emails + sealed, emailStatus = status) }
     }

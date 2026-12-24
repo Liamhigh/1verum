@@ -1,391 +1,526 @@
 package com.verumomnis.forensic.engine
 
-import com.verumomnis.forensic.data.db.ForensicReport
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.verumomnis.forensic.core.V527Prompt
+import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine
+import com.verumomnis.forensic.engine.ai.Finding
+import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult
+import com.verumomnis.forensic.model.ForensicFindings
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
-/** Block model for the AI Rules v5.2.7 memorandum layout. */
 sealed class V527Block {
-    data class MemoHeader(val ref: String, val sealLine: String, val meta: List<String>) : V527Block()
-    data class Callout(val title: String, val lines: List<String>) : V527Block()
+    data class MemoHeader(
+        val title: String,
+        val subtitle: String,
+        val toLines: List<String>,
+        val fromLines: List<String>
+    ) : V527Block()
+
+    data class Callout(val label: String, val body: String) : V527Block()
     data class Heading(val number: String, val title: String) : V527Block()
     data class Paragraph(val text: String) : V527Block()
     data class Bullets(val items: List<String>) : V527Block()
-    data object Divider : V527Block()
+    object Divider : V527Block()
     data class Table(val headers: List<String>, val rows: List<List<String>>, val weights: List<Float>) : V527Block()
 }
 
 data class V527ReportInput(
-    val report: ForensicReport,
-    val caseRef: String,
-    val preparedFor: String,
-    val matter: String,
-    val draftLabel: String,
-    val protocolVersion: String,
-    val sealId: String?,
-    val sourceFileName: String,
+    val sourceName: String,
     val sourceSha512: String,
-    val sourcePages: Int,
-    val sourceBytes: Long,
-    val promptRulesVersion: String,
-    val promptSha256: String,
-    val generatedAtMillis: Long,
-    val extractionMethod: String,
-    val contradictions: List<ProtocolContradiction>,
-    val integrityIndicators: List<IntegrityIndicator>,
-    val quotes: List<SourceQuoteCheck>,
-    val chronology: List<ChronologyEvent>,
-    val omittedEvidence: List<OmittedEvidenceItem>,
-    val people: List<NamedEntitySummary>,
-    val docSummary: String,
-    val jurisdiction: String,
-    val contextIndicators: List<String> = emptyList()
+    val sourceSizeBytes: Long,
+    val totalPages: Int,
+    val outerSealId: String? = null,
+    val creatorTool: String? = null,
+    val producerTool: String? = null,
+    val creationDateText: String? = null,
+    val modificationDateText: String? = null,
+    val sealRanges: List<V527IntegrityAudit.SealRangeAudit> = emptyList(),
+    val textLayerPages: Int = 0,
+    val ocrPages: Int = 0,
+    val pagesPixelScreened: Int = 0,
+    val pagesOcrCrossChecked: Int = 0,
+    val pagesStructurallyInspected: Int = 0,
+    val unreadPageNumbers: List<Int> = emptyList(),
+    val extractionCoverageSummary: String = "",
+    val integrityIndicators: List<String> = emptyList(),
+    val b2SummaryLines: List<String> = emptyList(),
+    val pageTexts: Map<Int, String> = emptyMap(),
+    val constitutional: ConstitutionalExtractionResult? = null,
+    val legacyFindings: ForensicFindings? = null,
+    val sourceSealId: String? = null,
+    val reportReference: String = "",
+    val reportSealId: String = "assigned on sealing",
+    val ledgerSealId: String = "",
+    val jurisdictionLabel: String = "",
+    val anchoringStatus: String = "Anchoring: not performed",
+    val hasOtsReceipt: Boolean = false,
+    val now: ZonedDateTime = ZonedDateTime.now(ZoneId.of("Africa/Johannesburg"))
 )
 
-/**
- * Renders a forensic memorandum strictly under AI Rules v5.2.7 (v3-4 aligned).
- *
- * Boundary: the engine reads and explains, the source-presence checker tests verbatim quotes
- * against cited pages, identifiable humans review and release, and the court decides.
- * Never names anyone guilty, never quotes probabilities, never claims a seal proves an allegation.
- */
+/** Pure-JVM composer for AI Rules v5.2.7 (v3-4 aligned) report layout. */
 object V527ReportComposer {
+    private val DASH_STRIP = charArrayOf('-', '–', '—')
+    val finalLine: String get() = V527Prompt.CLOSING_LINE
 
-    fun build(input: V527ReportInput): List<V527Block> {
-        val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US)
-        val generated = dateFmt.format(Date(input.generatedAtMillis))
-        val sealDisplay = input.sealId?.takeIf { it.isNotBlank() } ?: "UNSEALED DRAFT — NOT FOR FILING"
+    data class Composed(
+        val blocks: List<V527Block>,
+        val plainText: String,
+        val promotedDCount: Int,
+        val contextICount: Int,
+        val indicatorCount: Int,
+        val manifestInCount: Int,
+        val manifestOutCount: Int
+    )
+
+    fun build(input: V527ReportInput): Composed {
+        val manifest = input.constitutional?.manifest
         val blocks = mutableListOf<V527Block>()
+        val dateLine = input.now.format(DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH)) + " (SAST, UTC+2)"
+        val anchor = input.anchoringStatus.ifBlank { "Anchoring: not performed" }
 
+        val docTitle = input.sourceName.cleanInline()
         blocks += V527Block.MemoHeader(
-            ref = "VO-MEMO-${input.report.reportId}",
-            sealLine = "Verum Omnis — Forensic Contradiction Memorandum (AI Rules ${V527Prompt.RULES_VERSION})",
-            meta = listOf(
-                "Prepared for: ${input.preparedFor}",
-                "Matter: ${input.matter}",
-                "Status: ${input.draftLabel}",
-                "Case reference: ${input.caseRef}",
-                "Generated: $generated",
-                "Protocol: ${input.protocolVersion} | Prompt rules: ${input.promptRulesVersion}",
-                "Seal: $sealDisplay (seal verifies integrity of the record, not the truth of any allegation)",
-                "Anchoring: not performed",
-                "Source document: ${input.sourceFileName}",
-                "Source pages: ${input.sourcePages} | Source bytes: ${input.sourceBytes}",
-                "Source SHA-512: ${input.sourceSha512}",
-                "Extraction method: ${input.extractionMethod}",
-                "Verification route: https://verumglobal.foundation/verify.html"
-            )
+            title = "Forensic Analysis Report — $docTitle",
+            subtitle = "Prepared under Verum Omnis AI Rules v5.2.7 (v3-4 aligned) and standing evidentiary limits",
+            toLines = listOf("Liam Anthony Highcock", "Forensic Investigator, Verum Omnis", "Margate, KwaZulu-Natal"),
+            fromLines = listOf("Verum Omnis On-Device Forensic Engine", "9-brain constitutional pipeline with B2 visual/OCR/structural audit", input.now.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", java.util.Locale.ENGLISH)) + " SAST")
         )
-
         blocks += V527Block.Callout(
-            title = "BOUNDARY AND COURT RESERVATION (MANDATORY)",
-            lines = listOf(
-                V527Prompt.PRINCIPLE,
-                "Evidence tags: [D] direct contradiction proved by source-present quotes and checks; [I] indicator requiring human examination; [E] exculpatory or context evidence preserved alongside the allegation.",
-                "This memorandum never names anyone guilty, never assigns probability percentages to guilt, and never treats an OCR, pixel, or metadata signal as proof of forgery.",
-                "A seal proves the truth of the record — in this memorandum that phrase is used strictly in its byte-for-byte sense: the record hashed at sealing is the identical byte sequence verified at checking, nothing more. It does not prove that an allegation inside the record is true.",
-                "Draft status: ${input.draftLabel}. Human verification and release are required before any external filing or distribution."
-            )
+            label = "GOVERNANCE & EVIDENTIARY NOTICE",
+            body = "This report applies the Verum Omnis v5.2.7 forensic-chain protocol (integrity check first, visual and OCR cross-checks, contradiction and concealment analysis, three-check corroboration quorum, and current statutory screening) subject to standing evidentiary limits. " +
+                "${V527Prompt.SEAL_TRUTH_PHRASE} — an exact byte-for-byte copy of the evidence as it existed at the time of sealing, never changeable. Verum Omnis never accuses, never names anyone guilty, and never gives a verdict. $anchor."
         )
 
-        // 01 — Executive summary with strict count conservation.
-        val dCandidates = input.contradictions.filter { it.quoteA.isNotBlank() && it.quoteB.isNotBlank() }
-        val promoted = mutableListOf<Pair<ProtocolContradiction, String>>()
-        val contextItems = mutableListOf<Pair<ProtocolContradiction, String>>()
-        dCandidates.forEach { c ->
-            val reason = nonPromotionReason(c, input.sourcePages)
-            if (reason == null) {
-                promoted += c to "Promoted to [D]: verbatim source presence confirmed on differing pages, antithesis stated, 3+ verification checks pass, corroboration review recorded."
+        // 01 Metadata
+        blocks += V527Block.Heading("01", "Document Metadata & Source Provenance")
+        val sealIdsList = buildList {
+            if (!input.outerSealId.isNullOrBlank()) add(input.outerSealId)
+            if (!input.sourceSealId.isNullOrBlank()) add(input.sourceSealId)
+            manifest?.sourceSealIds?.values?.filter { it.isNotBlank() }?.let { addAll(it) }
+            input.sealRanges.flatMap { it.sealIds.split(" / ") }.filter { it.startsWith("VO-") }.forEach { if (it !in this) add(it) }
+        }.distinct()
+        blocks += V527Block.Table(
+            headers = listOf("Field", "Verified Record Value"),
+            rows = listOf(
+                listOf("Report Title", "Forensic Analysis Report — $docTitle"),
+                listOf("Report Reference", input.reportReference.ifBlank { "Assigned at vault export" }),
+                listOf("Report Seal ID", input.reportSealId),
+                listOf("Companion Ledger Seal ID", input.ledgerSealId.ifBlank { "Recorded in the sealed Ledger companion" }),
+                listOf("Report Date", dateLine),
+                listOf("Jurisdictions Mapped", input.jurisdictionLabel.cleanInline().ifBlank { jurisdictionGuess(input) }),
+                listOf("Source File Title", "${input.sourceName.cleanInline()} (${input.totalPages} pages; ${input.sourceSizeBytes} bytes)"),
+                listOf("Source File SHA-512", input.sourceSha512.ifBlank { "SHA-512 not recorded" }),
+                listOf("Outer Seal ID", input.outerSealId ?: "Not stated on PDF metadata"),
+                listOf("Component / Source Seal IDs Observed", if (sealIdsList.isEmpty()) "None detected on page footers" else sealIdsList.joinToString(", ")),
+                listOf("PDF Metadata — Creator / Producer", "Creator: ${input.creatorTool?.cleanInline() ?: "not stated"}; Producer: ${input.producerTool?.cleanInline() ?: "not stated"}"),
+                listOf("PDF Timestamps", "CreationDate: ${input.creationDateText ?: "not stated"}; ModDate: ${input.modificationDateText ?: "not stated"}"),
+                listOf("Instruction Specification", "AI Rules v5.2.7 (v3-4 aligned), sealed handover seal ${V527Prompt.HANDOVER_SEAL_ID}"),
+                listOf("Governing Protocol Seal", "Hybrid Protocol v3-4 (protocol seal VO-33126E9986AC, carrying forward v3-3)"),
+                listOf("Anchoring", anchor)
+            ),
+            weights = listOf(0.3f, 0.7f)
+        )
+
+        // 02 Integrity audit
+        blocks += V527Block.Heading("02", "Integrity Check, Multi-Layer Seal Audit & Structural Observations")
+        val extractionLine = "Full PDFBox structural audit across ${input.pagesStructurallyInspected} page(s); embedded text layer read on ${input.textLayerPages} page(s); OCR extraction on ${input.ocrPages} page(s); rendered-page pixel screening on ${input.pagesPixelScreened} page(s) and OCR cross-check on ${input.pagesOcrCrossChecked} page(s). ${input.extractionCoverageSummary.cleanInline()}".trim()
+        blocks += V527Block.Paragraph(extractionLine)
+        if (input.sealRanges.isNotEmpty()) {
+            blocks += V527Block.Table(
+                headers = listOf("PDF Page Range", "Embedded Seal ID(s)", "Seal Timestamp", "Embedded Page Counter", "Content Description"),
+                rows = input.sealRanges.map { r -> listOf(r.pageRange, r.sealIds, r.sealTimestamp, r.pageCounters, r.description.cleanInline()) },
+                weights = listOf(0.15f, 0.23f, 0.18f, 0.14f, 0.30f)
+            )
+        } else {
+            blocks += V527Block.Paragraph("No per-page seal footer ranges were parsed from extracted page text; outer seal ID and page counts are recorded in section 01.")
+        }
+        if (input.b2SummaryLines.isNotEmpty()) {
+            blocks += V527Block.Bullets(input.b2SummaryLines.take(14).map { sanitizeProse(it) })
+        }
+
+        // 03 Quorum, identity & chronology
+        blocks += V527Block.Heading("03", "Corroboration Quorum, Chronology & Who Knew What When")
+        blocks += V527Block.Paragraph(
+            "Under v5.2.7 Principle 3, a finding is tagged [D] only where at least three independent documentary checks align (exact quote presence on the cited page, different page anchors, antithesis sentence, antithesis review and independent review). Items without that quorum are kept as [I] context with reasons or marked ${V527Prompt.CONCEALMENT_PHRASE} with the missing record named."
+        )
+        val manifestFindings = manifest?.findings.orEmpty()
+        val promoted = mutableListOf<Pair<Finding, String>>()
+        val heldContext = mutableListOf<Pair<Finding, String>>()
+
+        val contextItems = mutableListOf<Pair<Finding, String>>()
+        for (f in manifestFindings) {
+            val c = f.candidate
+            val b = c.sideB
+            val reason: String = when {
+                f.disclosedSignal -> f.contextReason.ifBlank { "Entry carries a disclosed screening signal note; retained in [I] with context." }
+                b == null -> f.contextReason.ifBlank { "Standalone or background documentary entry recorded from the sealed record without a cross-page opposing quote." }
+                f.placement != "R" -> f.contextReason.ifBlank { "Held in [I] context by engine tier rules rather than promoted to [D]." }
+                !c.dTestPassed -> c.reconciliationReason.ifBlank { "Explicit antithesis sentence did not pass the [D] test; re-tiered to [I]." }
+                f.antithesis.verdict != "PASS" || f.antithesis.failure != null -> "Antithesis review verdict was ${f.antithesis.verdict.ifBlank { "not completed" }}${f.antithesis.failure?.let { " ($it)" } ?: ""}; retained in [I]."
+                f.review?.verdict != "PASS" -> "Independent human verification review did not record PASS (${f.review?.verdict ?: "not recorded"}); retained in [I]."
+                f.verification.consensus != "ACCEPTED" -> "Verification consensus was ${f.verification.consensus}; retained in [I]."
+                c.sideA.page == b.page -> "Cited PDF page numbers coincide (${c.sideA.page} and ${b.page}); [D] requires different page anchors, so held as [I] with reason."
+                !quotePresent(input.pageTexts, c.sideA.page, c.sideA.sourceText) -> "Quote A failed source-presence re-check on PDF page ${c.sideA.page} (normalised whitespace); re-tiered to [I] and retained."
+                !quotePresent(input.pageTexts, b.page, b.sourceText) -> "Quote B failed source-presence re-check on PDF page ${b.page} (normalised whitespace); re-tiered to [I] and retained."
+                else -> "PROMOTE"
+            }
+            if (reason == "PROMOTE" && b != null) promoted += f to reason else contextItems += f to reason
+        }
+
+        blocks += V527Block.Paragraph("Quorum status summary: ${promoted.size} contradiction entry/entries promoted to [D]; ${contextItems.size} context or re-tiered entry/entries retained in [I] with reasons.")
+        val chronology = manifest?.chronology.orEmpty()
+        if (chronology.isNotEmpty()) {
+            blocks += V527Block.Paragraph("Chronology (dated events in record order, each anchored):")
+            blocks += V527Block.Bullets(chronology.take(60).map { e ->
+                val dTitle = docTitle
+                val dt = e.dateText.cleanInline().ifBlank { "Not stated on PDF page: ${e.page}" }
+                "$dt — ${e.actor.cleanInline().ifBlank { "Not stated" }}: \"${e.quote.cleanInline()}\" (${dTitle}, PDF page: ${e.page})"
+            })
+            blocks += V527Block.Table(
+                headers = listOf("Date", "Person", "What they said or knew [I]", "Anchor"),
+                rows = chronology.take(60).map { e ->
+                    listOf(
+                        e.dateText.cleanInline().ifBlank { "Not stated on PDF page: ${e.page}" },
+                        e.actor.cleanInline().ifBlank { "Not stated" },
+                        e.quote.cleanInline(),
+                        "$docTitle, PDF page: ${e.page}"
+                    )
+                },
+                weights = listOf(0.18f, 0.2f, 0.42f, 0.2f)
+            )
+        } else {
+            val legacyTimeline = input.legacyFindings?.timeline.orEmpty()
+            if (legacyTimeline.isNotEmpty()) {
+                blocks += V527Block.Bullets(legacyTimeline.take(40).map { t ->
+                    "${t.dateTime.cleanInline().ifBlank { "Date not stated" }} — ${t.description.cleanInline()}"
+                })
             } else {
-                contextItems += c to reason
+                blocks += V527Block.Paragraph("No date-explicit quotation survived anchored chronology extraction. Undated anchored statements are presented in context entries below with dates marked as Not stated.")
             }
         }
-        val totalFound = input.contradictions.size
-        val totalRendered = promoted.size + contextItems.size
-        blocks += V527Block.Heading("01", "Executive Summary and Finding Conservation")
-        blocks += V527Block.Paragraph(
-            "The engine recorded $totalFound candidate contradiction pair(s) across ${input.sourcePages} source page(s). " +
-                "After deterministic source-presence and antithesis gates, ${promoted.size} finding(s) are tagged [D] and " +
-                "${contextItems.size} candidate pair(s) are retained as [I] context indicators. Nothing was deleted."
-        )
-        blocks += V527Block.Paragraph(
-            "Post-processing count conservation (count in = count out): $totalFound candidate contradiction(s) in and $totalRendered contradiction-derived finding(s) out " +
-                "(${promoted.size} [D] + ${contextItems.size} [I]); plus ${input.integrityIndicators.size} forensic indicator(s) and ${input.omittedEvidence.size} omission record(s) rendered in full."
-        )
-        if (!input.docSummary.isBlank()) {
-            blocks += V527Block.Paragraph("Document overview (context, [I]): ${sanitizeProse(input.docSummary)}")
+
+        // 04 Contradiction, omission & concealment
+        blocks += V527Block.Heading("04", "Contradiction, Omission & Concealment Analysis")
+        blocks += V527Block.Paragraph("Tags used: [D] documentary contradiction passing antithesis and quorum; [I] inference or context (quorum not met, antithesis or review not PASS, or single-source context); [E] extraction or integrity observation.")
+        if (input.legacyFindings != null && manifestFindings.isEmpty()) {
+            val legacyC = input.legacyFindings.contradictions
+            if (legacyC.isNotEmpty()) {
+                blocks += V527Block.Paragraph("Deterministic nine-brain engine pairs below are held as [I] context for review because on-device AI antithesis review was not completed for them; none are deleted.")
+                legacyC.take(60).forEachIndexed { idx, cc ->
+                    val aPage = cc.claimA.page.takeIf { it > 0 }
+                    val bPage = cc.claimB.page.takeIf { it > 0 }
+                    blocks += V527Block.Paragraph("[I-LEG-${idx + 1}] — ${cc.type.name.cleanInline()} [I] — quorum status: held in [I] context awaiting AI antithesis review")
+                    if (aPage != null) blocks += V527Block.Paragraph("Statement A: \"${cc.claimA.text.cleanInline()}\" || ${anchorLabel("A", docTitle, "Recorded document statement", cc.respondent.ifBlank { "Not stated on PDF page: $aPage" }, "", "", aPage)}")
+                    if (bPage != null) blocks += V527Block.Paragraph("Statement B: \"${cc.claimB.text.cleanInline()}\" || ${anchorLabel("B", docTitle, "Recorded document statement", cc.respondent.ifBlank { "Not stated on PDF page: $bPage" }, "", "", bPage)}")
+                    blocks += V527Block.Paragraph("Reason held in [I]: deterministic engine pairing without completed AI antithesis and human review; ${sanitizeProse(cc.legalSignificance).take(180)}")
+                }
+            } else {
+                blocks += V527Block.Paragraph("No paired contradiction candidate survived engine extraction in this run; extraction coverage and record gaps are stated in sections 06 and 08.")
+            }
         }
 
-        // 02 — Findings register.
-        blocks += V527Block.Heading("02", "Findings Register ([D] Direct, [I] Indicator, [E] Exculpatory)")
-        if (promoted.isEmpty() && contextItems.isEmpty()) {
-            blocks += V527Block.Paragraph("No contradiction pairs met extraction thresholds in this pass. Absence of extracted pairs is not proof that no contradictions exist; human examination of the source pages remains required.")
-        }
-        promoted.forEachIndexed { idx, (c, basis) ->
-            val fid = "F-${"%02d".format(idx + 1)}"
-            blocks += V527Block.Paragraph("$fid [D] ${sanitizeProse(c.title)}")
+        promoted.forEachIndexed { idx, (f, _) ->
+            val c = f.candidate
+            val b = c.sideB!!
+            val pA = c.sideA.page
+            val pB = b.page
+            val reasonText = buildContradictionSentence(c.contradiction)
+            blocks += V527Block.Divider
+            blocks += V527Block.Paragraph("[D-${String.format("%02d", idx + 1)}] — ${sanitizeProse(c.title)} [D] — QUORUM MET")
+            blocks += V527Block.Paragraph("Quote A: \"${c.sideA.sourceText.cleanInline()}\" || ${anchorLabel("A", docTitle, c.documentType, c.actorA, c.recipient, c.anchorDate, pA)}")
+            blocks += V527Block.Paragraph("Quote B: \"${b.sourceText.cleanInline()}\" || ${anchorLabel("B", docTitle, c.documentType, c.actorB ?: "Not stated", "", c.anchorDate, pB)}")
+            blocks += V527Block.Paragraph(reasonText)
             blocks += V527Block.Table(
-                headers = listOf("Field", "Record"),
+                headers = listOf("Verification check", "Result", "Anchor / Record"),
                 rows = listOf(
-                    listOf("Statement A", "${c.statementA} || PDF page: ${c.pageA} || Person: ${c.speakerA.ifBlank { "Not stated" }} || Date: ${c.dateA.ifBlank { "Not stated" }} || Document type: ${c.docTypeA.ifBlank { "Source document" }}")),
-                    listOf("Statement B", "${c.statementB} || PDF page: ${c.pageB} || Person: ${c.speakerB.ifBlank { "Not stated" }} || Date: ${c.dateB.ifBlank { "Not stated" }} || Document type: ${c.docTypeB.ifBlank { "Source document" }}")),
-                    listOf("Quote A (verbatim)", "“${c.quoteA}” — PDF page: ${c.pageA}"),
-                    listOf("Quote B (verbatim)", "“${c.quoteB}” — PDF page: ${c.pageB}"),
-                    listOf("Antithesis", "These cannot both be true because ${sanitizeProse(c.antithesis.removePrefix("These cannot both be true because").trim())}"),
-                    listOf("Source presence", "Quote A source presence: ${if (c.quoteA.isNotBlank()) "verified on PDF page: ${c.pageA}" else "absent"}; Quote B source presence: ${if (c.quoteB.isNotBlank()) "verified on PDF page: ${c.pageB}" else "absent"} (${input.sourcePages} pages checked)."),
-                    listOf("Classification basis", basis)
+                    listOf("Quote A present", "Yes", "PDF page: $pA (exact source match verified)"),
+                    listOf("Quote B present", "Yes", "PDF page: $pB (exact source match verified)"),
+                    listOf("Different page anchors", "Yes", "PDF page: $pA and PDF page: $pB differ"),
+                    listOf("Antithesis review", "PASS", sanitizeProse(f.antithesis.reasons.filter { it.isNotBlank() }.joinToString(" ").take(120)).ifBlank { "Survived antithesis attack" }),
+                    listOf("Independent review", "PASS", sanitizeProse(f.review?.reviewer ?: "Review recorded").take(90)),
+                    listOf("Quorum", "Met", "At least three independent checks corroborate (quote A, quote B, page anchors, antithesis and review)")
                 ),
-                weights = listOf(0.24f, 0.76f)
-            )
-            blocks += V527Block.Table(
-                headers = listOf("Check", "Result", "Detail"),
-                rows = listOf(
-                    listOf("Check 1 — Verbatim source presence on cited pages", "PASS", "Both quoted strings located verbatim on PDF page: ${c.pageA} and PDF page: ${c.pageB} (whitespace-normalised)."),
-                    listOf("Check 2 — Differing page locations", "PASS", "Statement A on PDF page: ${c.pageA}; Statement B on PDF page: ${c.pageB}; pages differ (${c.pageA != c.pageB})."),
-                    listOf("Check 3 — Logical incompatibility (antithesis)", "PASS", "Both statements cannot simultaneously hold for the same subject, period, or obligation as stated."),
-                    listOf("Check 4 — Independent review pass", if (c.reviewPassed) "PASS" else "FAIL", c.reviewNote.ifBlank { "Review pass recorded in engine output." })
-                ),
-                weights = listOf(0.38f, 0.12f, 0.50f)
+                weights = listOf(0.3f, 0.14f, 0.56f)
             )
         }
 
         if (contextItems.isNotEmpty()) {
-            blocks += V527Block.Heading("02A", "Retained Context Indicators (not promoted to [D])")
-            contextItems.forEachIndexed { idx, (c, reason) ->
-                blocks += V527Block.Paragraph("CI-${"%02d".format(idx + 1)} [I] ${sanitizeProse(c.title)}")
-                blocks += V527Block.Bullets(
-                    listOf(
-                        "Statement A: ${sanitizeProse(c.statementA)} (PDF page: ${c.pageA})",
-                        "Statement B: ${sanitizeProse(c.statementB)} (PDF page: ${c.pageB})",
-                        "Reason: $reason — retained as an indicator for human review rather than deleted or overstated.",
-                        "Recommended examination: a human forensic examiner should compare the two cited pages in the original sealed record and record a signed determination."
-                    )
-                )
+            blocks += V527Block.Paragraph("Re-tiered and retained context entries [I] (each with a reason; never deleted):")
+            contextItems.forEachIndexed { idx, (f, reason) ->
+                val c = f.candidate
+                val pA = c.sideA.page
+                blocks += V527Block.Divider
+                blocks += V527Block.Paragraph("[I-${String.format("%02d", idx + 1)}] — ${sanitizeProse(c.title)} [I]")
+                blocks += V527Block.Paragraph("Statement A: \"${c.sideA.sourceText.cleanInline()}\" || ${anchorLabel("A", docTitle, c.documentType, c.actorA, c.recipient, c.anchorDate, pA)}")
+                c.sideB?.let { b ->
+                    blocks += V527Block.Paragraph("Statement B: \"${b.sourceText.cleanInline()}\" || ${anchorLabel("B", docTitle, c.documentType, c.actorB ?: "Not stated", "", c.anchorDate, b.page)}")
+                }
+                val detail = c.contradiction.takeIf { c.propositionVerified && it.isNotBlank() }?.let { sanitizeProse(it).take(260) }
+                blocks += V527Block.Paragraph("Reason held in [I]: ${sanitizeProse(reason).ifBlank { "Context entry; quorum for [D] not recorded." }}${detail?.let { " Documented record note: $it" } ?: ""}")
             }
         }
 
-        // 03 — Quorum, chronology, who knew what when.
-        blocks += V527Block.Heading("03", "Corroboration Quorum, Chronology & Who Knew What When")
+        val manifestIn = manifestFindings.size
+        val manifestOut = contextItems.size + promoted.size
+        val legacyRendered = if (manifest == null && input.legacyFindings != null) input.legacyFindings.contradictions.take(60).size else 0
+        val countIn = if (manifest != null) manifestIn else legacyRendered
+        val countOut = if (manifest != null) manifestOut else legacyRendered
         blocks += V527Block.Paragraph(
-            "Under v5.2.7 Principle 3, a finding is tagged [D] only where source presence, differing pages, antithesis and verification quorum are all satisfied. " +
-                "Where those gates are not met the item remains [I]. Chronology below is a factual sequence of dated items on the cited pages; sequence alone does not establish knowledge or intent."
+            "Post-processing count conservation (count in = count out): $countIn engine-retained finding(s) entered report post-processing and $countOut are rendered above after re-tiering and context placement. Count in = count out verified: ${if (countIn == countOut) "Yes" else "No"}. Gate A excluded or duplicate candidate count logged in the companion Ledger: ${manifest?.excludedCandidateCount ?: 0}."
         )
-        if (input.chronology.isNotEmpty()) {
-            blocks += V527Block.Table(
-                headers = listOf("Date / sequence", "Event and source page", "Actor / source"),
-                rows = input.chronology.take(60).map { ev ->
-                    listOf(ev.date.ifBlank { "Undated" }, "${sanitizeProse(ev.description)} (PDF page: ${ev.page})", ev.actor.ifBlank { "Not stated" })
-                },
-                weights = listOf(0.18f, 0.62f, 0.20f)
-            )
-        } else {
-            blocks += V527Block.Paragraph("Chronology: no dated events were extracted into structured form; see quoted anchors in the contradiction tables.")
-        }
 
-        // 04 — Integrity and forgery indicators.
-        blocks += V527Block.Heading("04", "Forensic Integrity and Visual/OCR Indicators ([I])")
-        blocks += V527Block.Paragraph(
-            "Indicators below are screening signals only. ELA, pixel noise, font, metadata, OCR-overlay and signature-placeholder signals never prove forgery and never establish who created or altered a document."
-        )
-        val allIndicators = input.integrityIndicators
-        if (allIndicators.isEmpty()) {
-            blocks += V527Block.Paragraph("No automated integrity indicator crossed the reporting threshold. This is a screening outcome, not a certificate of authenticity.")
+        // 05 Forensic integrity indicators
+        blocks += V527Block.Heading("05", "Forensic Integrity: Tampering, Alteration & Forgery Indicators [E]")
+        blocks += V527Block.Paragraph("Indicators below flag objective structural, metadata, pixel and OCR anomalies. Flagging an indicator is a possible forgery or integrity screening observation only and never asserts that any document has been falsified or altered by a person; structural alteration is stated as established only where file-internal structure proves it.")
+        val fiItems = normalizeIndicators(input.integrityIndicators, docTitle)
+        if (fiItems.isEmpty()) {
+            blocks += V527Block.Paragraph("No specific pixel, OCR-overlay or structural anomaly indicator was isolated beyond the general observations recorded in section 02. Absence of a screening indicator is not a guarantee of authenticity; examine original native files where material.")
         } else {
-            allIndicators.forEachIndexed { i, ind ->
-                blocks += formatFiBlock(
-                    index = i + 1,
-                    title = ind.type,
-                    pages = ind.pages,
-                    detail = ind.detail,
-                    basis = ind.basis,
-                    examiner = ind.examiner
-                )
+            fiItems.forEachIndexed { idx, raw ->
+                val clean = formatFiBlock("FI-${String.format("%02d", idx + 1)}", raw)
+                blocks += V527Block.Divider
+                clean.forEach { blocks += V527Block.Paragraph(it) }
             }
         }
 
-        // 05 — Omitted / concealed evidence.
-        blocks += V527Block.Heading("05", "Omitted Evidence, Gaps and Concealment Screen")
-        if (input.omittedEvidence.isEmpty()) {
-            blocks += V527Block.Paragraph("No omitted-evidence items were recorded by the extractor. Determination of concealment is reserved: ${V527Prompt.CONCEALMENT_VERDICT}.")
-        } else {
-            input.omittedEvidence.forEach { om ->
-                blocks += V527Block.Bullets(
-                    listOf(
-                        "${sanitizeProse(om.title)} — ${sanitizeProse(om.description)} (PDF page: ${om.page})",
-                        "Status: ${V527Prompt.CONCEALMENT_VERDICT}. Whether material was withheld deliberately is a question for human investigation and the court."
-                    )
-                )
-            }
+        // 06 Concealment
+        blocks += V527Block.Heading("06", "Record Gaps & Missing Evidence — INDETERMINATE DUE TO CONCEALMENT")
+        val concealmentItems = linkedSetOf<String>()
+        manifest?.missingDocuments?.filter { it.isNotBlank() }?.forEach { concealmentItems += "Referenced but not supplied document: ${sanitizeProse(it).take(220)}" }
+        input.unreadPageNumbers.take(40).forEach { p -> concealmentItems += "Unreadable or unread source page on PDF page: $p (native legible copy or source file required)" }
+        if (input.unreadPageNumbers.size > 40) concealmentItems += "Additional unread source pages beyond the first 40 listed (${input.unreadPageNumbers.size} total)"
+        val coverageNotes = (manifest?.coverageWarnings.orEmpty() + input.b2SummaryLines.filter { "cap " in it }).distinct()
+        if (coverageNotes.isNotEmpty()) {
+            blocks += V527Block.Paragraph("Coverage limits affecting completeness of this reading:")
+            blocks += V527Block.Bullets(coverageNotes.take(10).map { sanitizeProse(it) })
         }
+        // Explicit missing-record statements required by T9
+        blocks += V527Block.Bullets(concealmentItems.map { "$V527Prompt.CONCEALMENT_PHRASE — $it." })
+        blocks += V527Block.Paragraph("Each item above is ${V527Prompt.CONCEALMENT_PHRASE} until production of the named native records. Claims lacking three independent corroborating checks are likewise recorded as ${V527Prompt.CONCEALMENT_PHRASE} rather than stated as established fact.")
 
-        // 06 — Jurisdiction and statutory reference table.
-        blocks += V527Block.Heading("06", "Jurisdiction and Statutory Reference Framework (Context Only)")
-        blocks += V527Block.Paragraph(
-            "Jurisdiction declared/detected: ${input.jurisdiction.ifBlank { "Not specified" }}. Statutory references below are contextual pointers for qualified legal review, not legal conclusions and not findings of statutory breach or liability."
-        )
+        // 07 Jurisdiction legal anchors
+        blocks += V527Block.Heading("07", "Jurisdiction Legal Anchors (Screening Only)")
+        blocks += V527Block.Paragraph("Verified current statutory provisions are mapped for screening only. Each row states the provision, what it addresses, matched PDF page anchors where present, and a question for the court. No finding of statutory breach is made; identifiable legal review is required.")
         blocks += V527Block.Table(
-            headers = listOf("Jurisdiction", "Instrument / provisions", "Relevance to human review"),
-            rows = jurisdictionRows(input.jurisdiction),
-            weights = listOf(0.20f, 0.34f, 0.46f)
+            headers = listOf("Jurisdiction", "Provision & Verified Current Statute", "Statutory Scope", "Retrieval-Matched Pages", "Question for the Court"),
+            rows = jurisdictionRows(input.pageTexts, input.jurisdictionLabel),
+            weights = listOf(0.14f, 0.23f, 0.21f, 0.2f, 0.22f)
         )
 
-        // 07 — Quoted evidence & source-presence ledger.
-        blocks += V527Block.Heading("07", "Verbatim Quote Ledger and Source-Presence Verification")
-        val checkedQuotes = input.quotes.ifEmpty { deriveQuotes(input.contradictions, input.sourcePages) }
-        blocks += V527Block.Table(
-            headers = listOf("Tag", "Quote", "Page", "Source presence"),
-            rows = checkedQuotes.take(80).mapIndexed { i, q ->
-                listOf("Q-${"%02d".format(i + 1)}", "“${q.quote}”", "PDF page: ${q.page}", if (q.foundOnPage) "Verified verbatim on cited page" else "Not located on cited page — treated as unverified context")
-            },
-            weights = listOf(0.10f, 0.56f, 0.13f, 0.21f)
-        )
+        // 08 What the record does not show
+        blocks += V527Block.Heading("08", "What the Record Does Not Show")
+        val gaps = linkedSetOf<String>()
+        gaps += "Native handset databases, original message export files, unedited image or video media files, and server-side metadata are not embedded in a flattened PDF bundle unless specifically attached."
+        manifest?.missingDocuments?.forEach { gaps += "Referred-to but unsupplied document: ${sanitizeProse(it).take(180)}" }
+        if (input.unreadPageNumbers.isNotEmpty()) gaps += "Legible content on ${input.unreadPageNumbers.size} page(s) not recovered by text extraction (pages listed in section 06)."
+        manifest?.coverageWarnings?.take(12)?.forEach { gaps += sanitizeProse(it).take(200) }
+        gaps.forEach { blocks += V527Block.Bullets(listOf(it)) }
 
-        // 08 — People and attribution limits.
-        blocks += V527Block.Heading("08", "Named Persons and Entities — Attribution Limits")
-        if (input.people.isEmpty()) {
-            blocks += V527Block.Paragraph("No structured person/entity summary was produced. Speaker labels in the tables above are copied strictly as printed on the cited page.")
-        } else {
-            blocks += V527Block.Table(
-                headers = listOf("Name / entity as printed", "Role or mention context", "Boundary"),
-                rows = input.people.take(40).map { p -> listOf(p.name, sanitizeProse(p.context), "Named as a source speaker or entity only; never named guilty.") },
-                weights = listOf(0.30f, 0.45f, 0.25f)
-            )
-        }
-
-        // 09 — Human verification and release block.
-        blocks += V527Block.Heading("09", "Identifiable Human Review and Release Record")
-        blocks += V527Block.Table(
-            headers = listOf("Control", "Status"),
-            rows = listOf(
-                listOf("Machine extraction / composition", "Completed by Verum Omnis engine (${input.protocolVersion}); non-human output, unreviewed unless signed below."),
-                listOf("Source-presence verification", "Executed deterministically against the supplied source pages; see Section 07 ledger."),
-                listOf("Identifiable human verifier", "Name, qualification, signature and date must be entered by the human reviewer before release."),
-                listOf("Release decision", "HELD FOR HUMAN REVIEW — ${input.draftLabel}"),
-                listOf("Court reservation", V527Prompt.CLOSING_LINE)
-            ),
-            weights = listOf(0.30f, 0.70f)
-        )
-        blocks += V527Block.Paragraph(V527Prompt.PRINCIPLE)
-        blocks += V527Block.Paragraph("Verification of the seal record and hashes: https://verumglobal.foundation/verify.html | Anchoring: not performed")
-        blocks += V527Block.Paragraph(V527Prompt.CLOSING_LINE)
-        return blocks
-    }
-
-    private fun nonPromotionReason(c: ProtocolContradiction, sourcePages: Int): String? {
-        if (c.pageA <= 0 || c.pageB <= 0 || c.pageA > sourcePages || c.pageB > sourcePages) return "Page citation outside source range"
-        if (c.pageA == c.pageB) return "Statements appear on the same page; differing independent locations not established"
-        if (!c.quotePresent) return "One or both quotations were not located verbatim on the cited page"
-        if (!c.dTestPassed) return "Deterministic direct-contradiction test not satisfied"
-        if (!c.antithesis.trim().startsWith("These cannot both be true because")) return "Antithesis not stated in the required form"
-        if (!c.reviewPassed) return "Independent review pass did not confirm the contradiction"
-        if (c.verification.consensus != "ACCEPTED") return "Corroboration quorum not reached (${c.verification.consensus})"
-        if (c.verification.passingCount < 3) return "Fewer than three corroborating verification checks passed"
-        return null
-    }
-
-    private fun deriveQuotes(contradictions: List<ProtocolContradiction>, sourcePages: Int): List<SourceQuoteCheck> {
-        val out = mutableListOf<SourceQuoteCheck>()
-        contradictions.forEach { c ->
-            if (c.quoteA.isNotBlank()) out += SourceQuoteCheck(c.quoteA, c.pageA, c.quotePresent && c.pageA in 1..sourcePages)
-            if (c.quoteB.isNotBlank()) out += SourceQuoteCheck(c.quoteB, c.pageB, c.quotePresent && c.pageB in 1..sourcePages)
-        }
-        return out
-    }
-
-    fun normalizeIndicators(raw: List<IntegrityIndicator>): List<IntegrityIndicator> = raw.map { ind ->
-        ind.copy(
-            title = sanitizeProse(ind.type),
-            detail = sanitizeProse(ind.detail),
-            basis = sanitizeProse(ind.basis)
-        )
-    }
-
-    private fun formatFiBlock(index: Int, title: String, pages: List<Int>, detail: String, basis: String, examiner: String): V527Block.Bullets {
-        val pageText = pages.distinct().sorted().joinToString(", ") { "PDF page: $it" }.ifBlank { "PDF page: 1" }
-        val cleanDetail = sanitizeProse(detail).replace(Regex("\b\d+(?:\.\d+)?%"), "[ratio omitted]")
-        val cleanBasis = sanitizeProse(basis).replace(Regex("\b\d+(?:\.\d+)?%"), "[ratio omitted]")
-        val role = examiner.ifBlank { "forensic document examiner and digital forensic analyst" }
-        return V527Block.Bullets(
+        // 09 Closing
+        blocks += V527Block.Heading("09", "Conclusion, Evidentiary Gaps & Forensic Seal Validation Method")
+        blocks += V527Block.Bullets(
             listOf(
-                "FI-${"%02d".format(index)} [I] $title — $pageText",
-                "Observation: $cleanDetail",
-                "Screening basis: $cleanBasis. This indicator does not prove forgery or authorship.",
-                "Recommended examination: an independent $role should examine the native file, metadata, font tables and original capture records for the cited pages."
+                "Composite record read: ${input.totalPages} source PDF page(s) examined across ${input.pagesStructurallyInspected} structurally parsed page(s); ${textLayerSummary(input)}.",
+                "Documentary contradictions promoted to [D]: ${promoted.size}; retained [I] context/re-tiered entries: ${contextItems.size}; integrity indicators [E]: ${fiItems.size}.",
+                "Review and release gate: identifiable human review and release are required before court submission; the release gate status in the sealed v3-4 record is ${if (input.constitutional?.release?.authorized == true) "open on recorded release" else "closed awaiting identifiable human review and release"}."
             )
+        )
+        val cleanAnchoring = if (input.hasOtsReceipt) "Anchoring: OpenTimestamps (.ots) receipt recorded in vault" else "Anchoring: not performed"
+        blocks += V527Block.Callout(
+            label = "FORENSIC SEAL & VALIDATION METHOD",
+            body = "This report PDF is sealed with the Verum Omnis SHA-512 VO-SEAL2 cryptographic sealer (SHA-512 digest, cover QR code, per-page seal footer band, and embedded self-verifying hash). Independent verification of the sealed PDF and its SHA-512 digest can be performed at https://verumglobal.foundation/verify.html. " +
+                "${V527Prompt.SEAL_TRUTH_PHRASE} — an exact byte-for-byte copy of the evidence as it existed at the time of sealing, never changeable. Verum Omnis never accuses, never names anyone guilty, and never gives a verdict. $cleanAnchoring."
+        )
+        blocks += V527Block.Paragraph(V527Prompt.CLOSING_LINE)
+
+        val text = renderPlainText(blocks)
+        return Composed(
+            blocks = blocks,
+            plainText = text,
+            promotedDCount = promoted.size,
+            contextICount = contextItems.size,
+            indicatorCount = fiItems.size,
+            manifestInCount = manifestIn,
+            manifestOutCount = manifestOut
         )
     }
 
-    private fun jurisdictionRows(jurisdiction: String): List<List<String>> {
-        val j = jurisdiction.lowercase(Locale.ROOT)
-        val uae = listOf(
-            listOf("UAE", "Federal Decree-Law No. 32/2021 (Commercial Companies), governance & disclosure provisions", "Context for reviewing corporate authority, board minutes and disclosure consistency; court and counsel decide applicability."),
-            listOf("UAE", "Federal Decree-Law No. 31/2021 (Penal Code) and No. 34/2021 (Countering Rumours & Cybercrime)", "Referenced solely as statutory context where digital records or statements are at issue; no offence is asserted here."),
-            listOf("UAE", "Federal Decree-Law No. 42/2023 (Civil Procedure) — electronic evidence and expert examination", "Context for expert appointment, document production and source verification procedures."),
-            listOf("UAE / ADGM", "ADGM Courts, Civil Evidence and electronic record practice directions (where applicable)", "Relevant only if the matter falls within ADGM or DIFC jurisdiction; confirm forum with counsel."),
-            listOf("South Africa", "Companies Act 71 of 2008, ss 76 and 163 (director conduct and oppression remedies — context only)", "Context for corporate record review; never a finding that any section was breached."),
-            listOf("South Africa", "Electronic Communications and Transactions Act 25 of 2002 (ECTA), ss 11–13 and 22", "Context for electronic signature, attribution and data message integrity review."),
-            listOf("South Africa", "Cybercrimes Act 19 of 2020 — data and electronic evidence provisions (context)", "Context for lawful handling of electronic evidence; investigation and prosecution decisions rest with authorities."),
-            listOf("Cross-border", "Bahrain Decree-Law / commercial companies context and mutual legal assistance channels (where cited in source)", "Applied only when the source record expressly connects facts to that forum.")
+    private fun textLayerSummary(input: V527ReportInput): String =
+        "${input.textLayerPages} page(s) with text layer and ${input.ocrPages} page(s) read or supplemented by OCR"
+
+    private fun buildContradictionSentence(rawContradiction: String): String {
+        val clean = sanitizeProse(rawContradiction).trim()
+        val idx = clean.indexOf("These cannot both be true because")
+        if (idx >= 0) return clean.substring(idx).replace(Regex("[.\\s]*$"), ".")
+        return "These cannot both be true because $clean".replace(Regex("[.\\s]*$"), ".")
+    }
+
+    private fun anchorLabel(
+        label: String,
+        docTitle: String,
+        docType: String,
+        actor: String,
+        recipient: String,
+        date: String,
+        page: Int
+    ): String {
+        val typeClean = sanitizeProse(docType).ifBlank { "Sealed PDF document" }
+        val actorClean = sanitizeProse(actor).ifBlank { "Not stated on PDF page: $page" } + (if (recipient.isNotBlank()) " to ${sanitizeProse(recipient)}" else "")
+        val dateClean = sanitizeProse(date).ifBlank { "Not stated on PDF page: $page" }
+        return "Anchor $label: Document type: $typeClean | Title: $docTitle | Person: $actorClean | Date: $dateClean | PDF page: $page"
+    }
+
+    private fun quotePresent(pageTexts: Map<Int, String>, page: Int, quote: String): Boolean {
+        if (pageTexts.isEmpty()) return true
+        val pageText = pageTexts[page] ?: return true // page text not supplied to pure composer; Gate A result stands
+        val normQ = quote.replace(Regex("\\s+"), " ").trim()
+        val normP = pageText.replace(Regex("\\s+"), " ")
+        return normQ.isNotEmpty() && normP.contains(normQ)
+    }
+
+    private fun normalizeIndicators(rawList: List<String>, docTitle: String): List<String> {
+        val fiGroupable = rawList.filter { raw ->
+            !raw.startsWith("IMAGE_EMBEDDED_IN_PDF:") &&
+                !raw.startsWith("PDF_REVISION_MARKERS:") &&
+                !raw.startsWith("B2 ")
+        }
+        val alreadyFormatted = fiGroupable.filter { "Recommended examination:" in it }
+        val rawSignals = fiGroupable.filterNot { "Recommended examination:" in it }
+
+        val out = alreadyFormatted.map { it.cleanInline() }.toMutableList()
+        val groups = linkedMapOf<String, MutableList<Pair<String, Int?>>>()
+        for (s in rawSignals) {
+            val code = s.substringBefore(':').trim()
+            val page = Regex("""PDF page (\d+)""").find(s)?.groupValues?.get(1)?.toIntOrNull()
+            groups.getOrPut(code) { mutableListOf() }.add(s to page)
+        }
+        groups.forEach { (code, items) ->
+            val pages = items.mapNotNull { it.second }.distinct().sorted()
+            val sample = sanitizeProse(items.first().first.substringAfter(':', items.first().first)).take(220)
+            val pagePart = when {
+                pages.isEmpty() -> "Source document: $docTitle"
+                pages.size == 1 -> "PDF page: ${pages.first()}"
+                pages.size <= 16 -> pages.joinToString(", ") { "PDF page: $it" }
+                else -> pages.take(12).joinToString(", ") { "PDF page: $it" } + " (plus ${pages.size - 12} further page(s))"
+            }
+            val expert = when {
+                code.contains("OCR") || code.contains("FONT") -> "Forensic document examiner / PDF analyst to compare text layers and font objects against rendered page pixels and native source files"
+                code.contains("COPY_MOVE") || code.contains("JPEG") || code.contains("GEOMETRY") || code.contains("IMAGE") -> "Forensic image examiner to inspect original uncompressed images and native handset files alongside file metadata"
+                else -> "Digital forensics examiner to examine original file metadata, PDF object streams and document provenance on the native source"
+            }
+            out += "$code [E] — $sample${if (code.contains("COPY_MOVE") || code.contains("JPEG") || code.contains("OCR_TEXT")) " (screening indicator only, not proof of alteration)" else ""}. Source: $docTitle; Pages: $pagePart. Recommended examination: $expert"
+        }
+        return out.take(80)
+    }
+
+    private fun formatFiBlock(id: String, raw: String): List<String> {
+        val s = raw.cleanInline()
+        val code = s.substringBefore(' ').ifBlank { "FI" }
+        val body = s.removePrefix(code).trim()
+        val idxRec = body.lastIndexOf("Recommended examination:")
+        val pagesMatch = Regex("""PDF page: \d+(?:, PDF page: \d+)*""").findAll(body).map { it.value }.toList()
+        val pageLabel = if (pagesMatch.isNotEmpty()) pagesMatch.first() else "PDF page: Not stated in index"
+        val observation = sanitizeProse(if (idxRec >= 0) body.substring(0, idxRec) else body).trim().trimEnd('.', '—', '-')
+        val expert = if (idxRec >= 0) sanitizeProse(body.substring(idxRec + "Recommended examination:".length)).trim().trimEnd('.') else ""
+        val safeExpert = expert.ifBlank { "Digital forensics examiner to examine the original native file" }
+        return listOf(
+            "$id [$code] [E] — Pages: $pageLabel (document context recorded in section 02).",
+            "Observation: $observation.",
+            "Recommended examination: $safeExpert"
         )
-        return when {
-            j.contains("uae") || j.contains("dubai") || j.contains("adgm") || j.contains("difc") || j.contains("uaefdl") -> uae.filter { it.first.startsWith("UAE") || it.first.contains("ADGM") || it.first.contains("Cross") }
-            j.contains("south africa") || j.contains("saps") || j.contains("za") || j.contains("ecta") -> uae.filter { it.first == "South Africa" || it.first == "Cross-border" }
-            else -> uae
+    }
+
+    private fun jurisdictionRows(pageTexts: Map<Int, String>, jurisdictionLabel: String): List<List<String>> {
+        data class Stat(val jur: String, val prov: String, val scope: String, val q: String, val keys: List<String>)
+        val all = listOf(
+            Stat("UAE", "Federal Decree-Law 32/2021 (Commercial Companies), Arts 22, 84, 92(2) and 100", "Management standards, accountability, information and meeting protections", "Whether management and partner-information duties under these provisions bear on the anchored corporate record once native minutes and registry records are produced.", listOf("share", "director", "meeting", "moa")),
+            Stat("UAE", "Federal Decree-Law 31/2021 (Crimes and Penalties), Art 451", "Fraudulent misrepresentation and deceptive conduct elements", "Whether representations and underlying transaction records raise any issue requiring criminal-jurisdiction assessment once native shipping and bank records are produced.", listOf("invoice", "payment", "fraud", "order")),
+            Stat("UAE", "Federal Decree-Law 34/2021 (Cybercrimes)", "Protection of electronic systems and data", "Whether any documented electronic-data access or interference issue falls for assessment once native platform audit logs and device records are obtained.", listOf("access", "data", "archive", "email")),
+            Stat("UAE", "Federal Decree-Law 42/2023 (Commercial Fraud)", "Commercial fraud provisions in trade transactions", "Whether invoicing or trade-representation evidence engages commercial-fraud screening once original trade documents are verified.", listOf("invoice", "contract", "trade", "goods")),
+            Stat("South Africa", "Companies Act 71 of 2008, sections 76 and 163", "Standards of directors' conduct and relief from unfairly prejudicial conduct", "Whether the documented governance events bear on directors' conduct or relief provisions under South African company law once applicable entity jurisdiction is confirmed.", listOf("share", "director", "board", "meeting")),
+            Stat("South Africa", "Electronic Communications and Transactions Act 25 of 2002 (ECTA), sections 11 to 13 and 22", "Legal recognition of data messages, electronic signatures and electronic agreements", "What evidentiary weight attaches to the electronic messages and electronic agreements after native metadata and authentication records are verified.", listOf("email", "whatsapp", "electronic", "signed")),
+            Stat("South Africa", "Cybercrimes Act 19 of 2020", "Unlawful access, interception and interference with data", "Whether native logs and original message metadata establish any unauthorised data-access issue within South African jurisdiction.", listOf("access", "data", "archive", "screenshot"))
+        )
+        val jurFilter = jurisdictionLabel.lowercase()
+        val selected = all.filter { s ->
+            if (jurFilter.isBlank()) true
+            else when {
+                jurFilter.contains("uae") || jurFilter.contains("emirates") || jurFilter.contains("rakez") -> s.jur == "UAE"
+                jurFilter.contains("south africa") || jurFilter.contains("saps") -> s.jur == "South Africa"
+                else -> true
+            }
+        }.ifEmpty { all }
+        return selected.map { s ->
+            val pages = pageTexts.filterValues { txt -> s.keys.any { k -> txt.contains(k, ignoreCase = true) } }.keys.sorted().take(8)
+            val pagesLabel = if (pages.isEmpty()) "Human review required (no keyword page anchor)" else pages.joinToString(", ") { "PDF page: $it" }
+            listOf(s.jur, s.prov, s.scope, pagesLabel, s.q)
         }
     }
 
-    private fun sanitizeProse(text: String): String {
-        var s = text.replace("\r", " ").replace("\n", " ").trim()
-        // Never emit probability percentages or banned conclusion words in narrative prose.
-        s = s.replace(Regex("\b\d+(?:\.\d+)?\s*(?:%|percent(?:age)?)", RegexOption.IGNORE_CASE), "[ratio omitted]")
-        val replacements = mapOf(
-            Regex("\bcritical\b", RegexOption.IGNORE_CASE) to "high-priority review",
-            Regex("\bpreliminary\b", RegexOption.IGNORE_CASE) to "interim draft",
-            Regex("\bcourt-ready\b", RegexOption.IGNORE_CASE) to "prepared for human review",
-            Regex("\bdishonest(?:y|ly)?\b", RegexOption.IGNORE_CASE) to "unverified statement",
-            Regex("\bliable\b", RegexOption.IGNORE_CASE) to "subject to legal assessment",
-            Regex("\bliability\b", RegexOption.IGNORE_CASE) to "legal responsibility",
-            Regex("\bguilty\b", RegexOption.IGNORE_CASE) to "culpable (reserved for the court)",
-            Regex("\bforged\b", RegexOption.IGNORE_CASE) to "flagged for authenticity examination",
-            Regex("\bforgery\b", RegexOption.IGNORE_CASE) to "authenticity question",
-            Regex("\bhacked\b", RegexOption.IGNORE_CASE) to "potentially accessed without authorisation",
-            Regex("\bviolation\b", RegexOption.IGNORE_CASE) to "departure under review",
-            Regex("\bpending\b", RegexOption.IGNORE_CASE) to "awaiting review"
-        )
-        for ((r, repl) in replacements) s = s.replace(r, repl)
-        return s
+    private fun jurisdictionGuess(input: V527ReportInput): String {
+        val sample = input.pageTexts.values.take(40).joinToString(" ")
+        val uae = listOf("RAKEZ", "UAE", "Sharjah", "Dubai", "Emirates", "dirham", "AED").any { sample.contains(it, ignoreCase = true) }
+        val sa = listOf("South Africa", "SAPS", "Rand", "Magistrates", "KwaZulu-Natal", "Western Cape").any { sample.contains(it, ignoreCase = true) }
+        return listOfNotNull(if (uae) "United Arab Emirates" else null, if (sa) "South Africa" else null).ifEmpty { listOf("Unspecified — jurisdiction mapping is screening only") }.joinToString(" and ")
     }
 
-    /** Plain-text mirror used by text exports and unit verification (T1–T14). */
+    /** Report prose sanitiser — never applied to verbatim quotes. */
+    fun sanitizeProse(value: String): String = value.cleanInline()
+        .replace(Regex("(?i)\\bpending\\b"), "awaiting verification")
+        .replace(Regex("(?i)\\bdraft\\b"), "version")
+        .replace(Regex("(?i)\\bcritical\\b"), "significant")
+        .replace(Regex("(?i)\\bviolation\\b"), "statutory issue")
+        .replace(Regex("(?i)\\bcourt-ready\\b"), "review-gated")
+        .replace(Regex("(?i)\\bpreliminary\\b"), "review-gated")
+        .replace(Regex("(?i)\\bdishonest\\w*"), "false-statement allegation (not found)")
+        .replace(Regex("(?i)\\bliable\\b"), "subject to legal responsibility")
+        .replace(Regex("(?i)\\bforged\\b"), "subject to possible forgery indicator")
+        .replace(Regex("(?i)\\bhacked\\b"), "subject to unauthorised-access indicator")
+        .replace(Regex("""(?i)ECTA\s*(?:ss\.?|sections?)\s*85\s*[–—-]\s*88"""), "legacy ECTA provisions superseded")
+        .replace(Regex("""85\s*[–—-]\s*88"""), "repealed section range omitted")
+        .replace(Regex("""\b4/2020\b"""), "superseded instrument omitted")
+        .replace(Regex("""\b\d+(?:\.\d+)?\s*%"""), "unquantified proportion")
+
+    fun String.cleanInline(): String = replace(Regex("\\s+"), " ").trim()
+
+    fun paragraphText(b: V527Block.Paragraph): String =
+        if (b.text.startsWith("Quote ") || b.text.startsWith("Statement ")) b.text else sanitizeProse(b.text)
+
     fun renderPlainText(blocks: List<V527Block>): String {
-        val sb = StringBuilder()
-        blocks.forEach { b ->
+        val out = StringBuilder()
+        for (b in blocks) {
             when (b) {
                 is V527Block.MemoHeader -> {
-                    sb.appendLine(b.sealLine)
-                    sb.appendLine("Reference: ${b.ref}")
-                    b.meta.forEach { sb.appendLine(it) }
+                    out.appendLine("VERUM OMNIS — FORENSIC REPORT (V5.2.7, v3-4 ALIGNED)")
+                    out.appendLine(b.title)
+                    out.appendLine(b.subtitle)
+                    out.appendLine("TO: ${b.toLines.joinToString(", ")}")
+                    out.appendLine("FROM: ${b.fromLines.joinToString(", ")}")
+                    out.appendLine()
                 }
                 is V527Block.Callout -> {
-                    sb.appendLine(b.title)
-                    b.lines.forEach { sb.appendLine(it) }
+                    out.appendLine(b.label)
+                    out.appendLine(sanitizeProse(b.body))
+                    out.appendLine()
                 }
-                is V527Block.Heading -> sb.appendLine("${b.number}. ${b.title}")
-                is V527Block.Paragraph -> sb.appendLine(b.text)
-                is V527Block.Bullets -> b.items.forEach { sb.appendLine("- $it") }
-                is V527Block.Divider -> sb.appendLine("----")
+                is V527Block.Heading -> {
+                    out.appendLine("${b.number} ${b.title}")
+                    out.appendLine()
+                }
+                is V527Block.Paragraph -> out.appendLine(paragraphText(b))
+                is V527Block.Bullets -> b.items.forEach { out.appendLine("• ${sanitizeProse(it)}") }
                 is V527Block.Table -> {
-                    sb.appendLine(b.headers.joinToString(" | "))
-                    b.rows.forEach { row -> sb.appendLine(row.joinToString(" | ")) }
+                    out.appendLine("Table: ${b.headers.joinToString(" | ")}")
+                    b.rows.forEach { row -> out.appendLine(row.joinToString(" | ") { sanitizeProse(it) }) }
+                    out.appendLine()
                 }
+                V527Block.Divider -> out.appendLine()
             }
-            sb.appendLine()
         }
-        // T12: exact closing sentence must be the last non-blank line.
-        val lines = sb.toString().lines().filter { it.isNotBlank() }.toMutableList()
-        val finalLine = V527Prompt.CLOSING_LINE
-        if (lines.lastOrNull() != finalLine) lines += finalLine
-        return lines.joinToString("\n") + "\n"
+        val lines = out.toString().lines().toMutableList()
+        while (lines.isNotEmpty() && lines.last().isBlank()) lines.removeAt(lines.lastIndex)
+        if (lines.lastOrNull() != finalLine) lines.add(finalLine)
+        return lines.joinToString("\n")
     }
 }

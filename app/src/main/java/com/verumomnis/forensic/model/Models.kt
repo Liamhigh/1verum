@@ -237,6 +237,7 @@ data class ForensicFindings(
     val behavioral: BehavioralAnalysis? = null,
     val audio: AudioAnalysis? = null,
     val documentForensics: List<String> = emptyList(),
+    val documentForensicsSummary: List<String> = emptyList(),
     val communications: List<String> = emptyList(),
     val rndValidation: List<String> = emptyList(),
     val mediaExhibits: List<MediaExhibit> = emptyList(),

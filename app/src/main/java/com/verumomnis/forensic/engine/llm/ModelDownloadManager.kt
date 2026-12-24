@@ -7,6 +7,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Downloads on-device model files, verifying SHA-256 before they're ever handed to
@@ -15,7 +17,7 @@ import java.security.MessageDigest
  */
 class ModelDownloadManager(
     private val context: Context,
-    private val client: OkHttpClient = OkHttpClient()
+    private val client: OkHttpClient = defaultClient()
 ) {
     data class ModelSpec(
         val id: String,
@@ -27,10 +29,22 @@ class ModelDownloadManager(
 
     fun modelFile(spec: ModelSpec): File = File(modelsDir(), "${spec.id}.gguf")
 
-    /** True only if the file exists AND its SHA-256 matches — a size-only check isn't enough. */
+    /**
+     * True only if the file exists AND its SHA-256 matches — a size-only check isn't enough.
+     * Positive full-hash verifications are memoised per process by (path, length, mtime) so
+     * progress screens do not re-hash a multi-gigabyte model on every status tick; any file
+     * change invalidates the memo automatically. A file is always hashed once per process
+     * before it is trusted.
+     */
     fun isVerified(spec: ModelSpec): Boolean {
         val file = modelFile(spec)
-        return file.exists() && file.length() == spec.sizeBytes && verifyHash(file, spec.sha256)
+        if (!file.exists() || file.length() != spec.sizeBytes || spec.sizeBytes <= 0L) return false
+        val key = "${file.absolutePath}|${spec.sha256.lowercase()}"
+        val stamp = "${file.length()}:${file.lastModified()}"
+        if (verifiedStamps[key] == stamp) return true
+        val ok = verifyHash(file, spec.sha256)
+        if (ok) verifiedStamps[key] = stamp else verifiedStamps.remove(key)
+        return ok
     }
 
     /**
@@ -40,61 +54,105 @@ class ModelDownloadManager(
      */
     suspend fun download(spec: ModelSpec, onProgress: (Float) -> Unit = {}): File? =
         withContext(Dispatchers.IO) {
-            if (isVerified(spec)) return@withContext modelFile(spec)
+            if (spec.sizeBytes <= 0L || spec.url.isBlank()) return@withContext null
+            if (isVerified(spec)) {
+                onProgress(1f)
+                return@withContext modelFile(spec)
+            }
 
             val target = modelFile(spec)
             val tmp = File(target.parentFile, "${target.name}.part")
             target.parentFile?.mkdirs()
 
-            // Resume from a previous partial rather than restarting. These files are
-            // ~2.5 GB: losing 90% of a download to one dropped connection is the
-            // difference between "retry" and "give up", especially on mobile data.
-            val already = if (tmp.exists()) tmp.length() else 0L
-            val builder = Request.Builder().url(spec.url)
-            if (already > 0) builder.header("Range", "bytes=$already-")
+            var already = if (tmp.exists()) tmp.length() else 0L
+            if (already > spec.sizeBytes) {
+                tmp.delete()
+                already = 0L
+            }
 
-            try {
-                client.newCall(builder.build()).execute().use { response ->
-                    if (!response.isSuccessful) return@withContext null
-                    val body = response.body ?: return@withContext null
+            // A complete-size partial only needs its SHA-256 check; never re-request it.
+            if (already == spec.sizeBytes) {
+                if (verifyHash(tmp, spec.sha256)) {
+                    if (target.exists()) target.delete()
+                    return@withContext promote(tmp, target, spec.sha256, onProgress)
+                }
+                tmp.delete()
+                already = 0L
+            }
 
-                    // 206 means the server honoured the range and we append. Any 200
-                    // after requesting a range means it ignored us and is resending
-                    // from zero, so the partial must be discarded to avoid a corrupt
-                    // file that would only be caught later by the hash check.
-                    val resuming = already > 0 && response.code == HTTP_PARTIAL
-                    val startedAt = if (resuming) already else 0L
-                    val total = body.contentLength().takeIf { it > 0 }?.plus(startedAt)
-                        ?: spec.sizeBytes
+            val outcome = fetchIntoPartial(spec, tmp, target, already, onProgress)
+            outcome ?: null
+        }
 
-                    body.byteStream().use { input ->
-                        java.io.FileOutputStream(tmp, resuming).use { output ->
-                            val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
-                            var readTotal = startedAt
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                readTotal += read
-                                onProgress((readTotal.toFloat() / total).coerceIn(0f, 1f))
-                            }
+    private fun fetchIntoPartial(
+        spec: ModelSpec,
+        tmp: File,
+        target: File,
+        already: Long,
+        onProgress: (Float) -> Unit
+    ): File? {
+        val builder = Request.Builder().url(spec.url)
+        if (already > 0) builder.header("Range", "bytes=$already-")
+
+        try {
+            client.newCall(builder.build()).execute().use { response ->
+                if (response.code == HTTP_RANGE_NOT_SATISFIABLE) {
+                    tmp.delete()
+                    return null
+                }
+                if (!response.isSuccessful) return null
+                val body = response.body ?: return null
+
+                val resuming = already > 0 && response.code == HTTP_PARTIAL
+                val startedAt = if (resuming) already else 0L
+                val total = body.contentLength().takeIf { it > 0 }?.plus(startedAt)
+                    ?: spec.sizeBytes
+
+                body.byteStream().use { input ->
+                    java.io.FileOutputStream(tmp, resuming).use { output ->
+                        val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
+                        var readTotal = startedAt
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            readTotal += read
+                            onProgress((readTotal.toFloat() / total).coerceIn(0f, 1f))
                         }
+                        output.fd.sync()
                     }
                 }
-            } catch (_: Exception) {
-                // Keep the partial so the next attempt resumes instead of restarting.
-                // A truncated file is harmless: it is never renamed to the real path
-                // and never loaded until the SHA-256 check below passes.
-                return@withContext null
             }
-
-            if (!verifyHash(tmp, spec.sha256)) {
-                tmp.delete()
-                return@withContext null
-            }
-            tmp.renameTo(target)
-            target
+        } catch (_: Exception) {
+            // Keep the partial so the next attempt resumes instead of restarting.
+            return null
         }
+
+        if (!verifyHash(tmp, spec.sha256)) {
+            tmp.delete()
+            return null
+        }
+        return promote(tmp, target, spec.sha256, onProgress)
+    }
+
+    private fun promote(tmp: File, target: File, expectedSha256: String, onProgress: (Float) -> Unit): File? {
+        if (target.exists() && !target.delete()) return null
+        if (tmp.renameTo(target)) {
+            onProgress(1f)
+            return target
+        }
+        return runCatching {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+            if (verifyHash(target, expectedSha256)) {
+                onProgress(1f)
+                target
+            } else {
+                target.delete()
+                null
+            }
+        }.getOrNull()
+    }
 
     private fun modelsDir(): File = File(context.filesDir, "models")
 
@@ -113,9 +171,18 @@ class ModelDownloadManager(
         return hex.equals(expectedSha256, ignoreCase = true)
     }
 
-    private companion object {
-        /** HTTP 206 Partial Content — the server honoured our Range request. */
-        const val HTTP_PARTIAL = 206
-        const val DOWNLOAD_BUFFER_BYTES = 1 shl 16
+    companion object {
+        private val verifiedStamps = ConcurrentHashMap<String, String>()
+
+        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+
+        private const val HTTP_PARTIAL = 206
+        private const val HTTP_RANGE_NOT_SATISFIABLE = 416
+        private const val DOWNLOAD_BUFFER_BYTES = 1 shl 16
     }
 }

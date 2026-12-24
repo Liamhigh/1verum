@@ -48,7 +48,12 @@ object G3ReviewPass {
         /** Direct non-vault tests may reconstruct only when the declared hash authenticates the bytes. */
         allowTextByteFallback: Boolean = true,
         track: String = LegalTrack.CIVIL,
-        corpusSealId: String? = null
+        corpusSealId: String? = null,
+        maxPairedComparisons: Int = Int.MAX_VALUE,
+        maxSingleExtractions: Int = Int.MAX_VALUE,
+        preparedAt: Instant = now,
+        sealedAt: Instant = now,
+        extraGapsByDoc: Map<String, List<String>> = emptyMap()
     ): ReviewOutcome {
         require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         val registry = G3CandidateRegistry(runtime.modelName)
@@ -86,7 +91,7 @@ object G3ReviewPass {
             if (Sha512.hash(bytes) != doc.sha512) {
                 return ReviewOutcome(registry, status = "ORIGINAL_BYTES_HASH_MISMATCH:${doc.evidenceId}")
             }
-            bindDocument(doc, bytes, coverageBinding(doc), track, corpusSealId)
+            bindDocument(doc, bytes, coverageBinding(doc), track, corpusSealId, extraGapsByDoc[doc.evidenceId].orEmpty())
                 ?: return ReviewOutcome(registry, status = "SEALED_PAGE_BINDING_FAILED:${doc.evidenceId}")
         }
         val result = ConstitutionalExtractionEngine.runExtraction(
@@ -95,7 +100,11 @@ object G3ReviewPass {
             model = GemmaConstitutionalAiModel(runtime),
             reviewer = reviewer,
             structuralInspector = structuralInspector,
-            track = track
+            track = track,
+            preparedAt = preparedAt,
+            sealedAt = sealedAt,
+            maxPairedComparisons = maxPairedComparisons,
+            maxSingleExtractions = maxSingleExtractions
         )
         return ReviewOutcome(registry, constitutionalResult = result, status = result.status)
     }
@@ -105,12 +114,13 @@ object G3ReviewPass {
         bytes: ByteArray,
         persistedCoverage: DocumentExtractionCoverage?,
         track: String,
-        corpusSealId: String?
+        corpusSealId: String?,
+        extraGaps: List<String> = emptyList()
     ): SealedDocumentInput? {
         val isPdf = doc.type.equals("pdf", true) || doc.type.equals("application/pdf", true) ||
             doc.fileName.endsWith(".pdf", true)
         val pages: List<SealedPageText>
-        val gaps = mutableListOf<ExtractionGap>()
+        val gaps = extraGaps.map { ExtractionGap(0, it) }.toMutableList()
         if (isPdf) {
             val coverage = doc.extractionCoverage ?: return null
             // A caller-supplied coverage object is not authentication. Require the

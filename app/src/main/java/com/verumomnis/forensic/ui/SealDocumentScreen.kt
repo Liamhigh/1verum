@@ -359,7 +359,7 @@ fun SealDocumentScreen(
             }
             if (state.sealPipeline.any { it.status != SealPipelineStepStatus.PENDING } || state.sealBusy) {
                 Spacer(Modifier.height(24.dp))
-                PipelineSection(state.sealPipeline)
+                PipelineSection(state.sealPipeline, showForensicStep = !state.sealForensicRequested)
             }
             if (state.sealForensicRequested) {
                 ForensicScanStatus(state = state, onOpenReport = onNavigateReport,
@@ -377,6 +377,32 @@ fun SealDocumentScreen(
                     context = context,
                     onVerifyClick = { openWebsiteVerify(context) }
                 )
+            }
+            if (state.sealSourceAlreadySealed && !state.sealBusy && state.sealPdfBytes != null) {
+                Spacer(Modifier.height(16.dp))
+                if (state.laterAnchorStatus != "SUBMITTED") {
+                    OutlinedButton(
+                        onClick = { viewModel.anchorSealedOriginalLater() },
+                        enabled = !state.laterAnchorBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (state.laterAnchorBusy) "Submitting digest to OpenTimestamps…" else "Anchor this sealed file to Bitcoin now", color = VoAccentBlue)
+                    }
+                }
+                if (state.laterAnchorMessage.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.laterAnchorMessage, color = VoAccentBlue, fontSize = 13.sp, lineHeight = 19.sp,
+                        modifier = Modifier.fillMaxWidth())
+                }
+                if (state.laterAnchorReceiptFile?.isFile == true) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.shareLaterAnchorReceipt(context) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save / share anchor receipt (.ots)", color = VoAccentBlue)
+                    }
+                }
             }
             if (state.sealResult == null && state.websiteSealedFile?.isFile == true) {
                 Spacer(Modifier.height(16.dp))
@@ -976,19 +1002,19 @@ private fun SealButton(label: String, enabled: Boolean, busy: Boolean, onClick: 
 }
 
 @Composable
-private fun PipelineSection(pipeline: List<SealPipelineStep>) {
+private fun PipelineSection(pipeline: List<SealPipelineStep>, showForensicStep: Boolean = true) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(VoSurfaceAlt.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .border(1.dp, VoBorder.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-            .padding(16.dp)
+            .padding(12.dp)
     ) {
-        Text("Sealing Pipeline", fontFamily = Cormorant, fontSize = 20.sp, color = VoHeading)
-        Spacer(Modifier.height(14.dp))
-        pipeline.forEach { step ->
+        Text("Sealing Pipeline", fontFamily = Cormorant, fontSize = 18.sp, color = VoHeading)
+        Spacer(Modifier.height(8.dp))
+        pipeline.filter { showForensicStep || it.name != "Forensic report" }.forEach { step ->
             PipelineStepRow(step)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -1009,16 +1035,16 @@ private fun PipelineStepRow(step: SealPipelineStep) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
-                    .border(2.dp, iconColor, RoundedCornerShape(12.dp)),
+                    .size(22.dp)
+                    .border(1.5.dp, iconColor, RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(icon, color = iconColor, fontSize = 12.sp)
+                Text(icon, color = iconColor, fontSize = 11.sp)
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column {
-                Text(step.name, color = VoTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(step.detail, color = VoAccentBlue, fontSize = 11.sp)
+                Text(step.name, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(step.detail, color = VoAccentBlue, fontSize = 10.5.sp, lineHeight = 14.sp)
             }
         }
     }

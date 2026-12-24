@@ -48,7 +48,7 @@ class ConstitutionalExtractionEngineTest {
     ) = RawCandidate(
         id = id, title = "Payment contradiction", classification = "D",
         sideA = RawSide(actorA, Anchor("DOC1", 1, textA)),
-        sideB = RawSide(actorB, Anchor("DOC1", 1, textB)),
+        sideB = RawSide(actorB, Anchor("DOC1", if (textB == quoteB) 2 else 1, textB)),
         contradiction = "These cannot both be true because Alice states payment was made and Bob states no payment was made.",
         allegedTampering = tampering
     )
@@ -107,7 +107,7 @@ class ConstitutionalExtractionEngineTest {
 
     private fun run(
         raw: List<RawCandidate> = listOf(candidate()),
-        document: SealedDocumentInput = this.document(),
+        document: SealedDocumentInput = multiPageDocument("DOC1", listOf(quoteA, quoteB)),
         attack: AntithesisResult = AntithesisResult("PASS", listOf("No reconciliation found."), "a".repeat(128)),
         review: ReviewResult = this.review(),
         inspector: StructuralInspector = NoStructuralInspector()
@@ -117,19 +117,21 @@ class ConstitutionalExtractionEngineTest {
 
     @Test
     fun acceptedFinding_hasGuidedNarrativeSeparateHashesAndSevenChecks() {
-        val result = run()
+        val twoPage = multiPageDocument("DOC1", listOf(quoteA, quoteB))
+        val crossPage = candidate().copy(sideB = RawSide("Bob", Anchor("DOC1", 2, quoteB)))
+        val result = run(raw = listOf(crossPage), document = twoPage)
         assertTrue(result.release.authorized)
         assertEquals(ConstitutionalExtractionEngine.STATUS_VERIFIED, result.status)
         assertEquals(7, result.release.checks.size)
         assertFalse(result.release.checks.any { it.name == "BREATHALYZER_LANGUAGE" })
         assertNotEquals(result.release.reportPrefixSha512, result.release.completeReportSha512)
-        assertEquals(2, result.manifest.modelResponseSha512.size)
+        assertEquals(4, result.manifest.modelResponseSha512.size)
         with(result.releasedReport) {
             assertContains(this, "CONTRADICTION REGISTER")
-            assertContains(this, "[D] 1. Payment contradiction")
+            assertContains(this, "R-01 [D] — Payment contradiction")
             assertContains(this, "Alice")
             assertContains(this, "Bob")
-            assertContains(this, "PDF page 1")
+            assertTrue(lines().any { it.trim() == "PDF page: 1" })
             assertContains(this, "These cannot both be true because")
             assertEquals(com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.FINAL_LINE, trim().lines().last())
         }
@@ -137,6 +139,21 @@ class ConstitutionalExtractionEngineTest {
         assertTrue(result.ledgerReport.contains("Step 5 — Decision trail"))
         assertEquals(Sha512.hash(result.releasedReport), result.release.completeReportSha512)
         assertEquals(Sha512.hash(result.ledgerReport), result.manifest.ledgerSha512)
+    }
+
+    @Test
+    fun samePagePairing_isHeldInLowerRegisterPerProtocolV34() {
+        val samePageCandidate = candidate().copy(sideB = RawSide("Bob", Anchor("DOC1", 1, quoteB)))
+        val r = run(raw = listOf(samePageCandidate), document = document())
+        assertEquals(1, r.manifest.findings.size)
+        val f = r.manifest.findings.single()
+        assertEquals("I", f.contextTier)
+        assertEquals("I", f.placement)
+        assertTrue(f.contextReason.contains("share a page") || f.contextReason.contains("share"))
+        assertContains(r.releasedReport, "LOWER REGISTER [I]")
+        assertFalse(r.releasedReport.contains("R-01 [D]"))
+        assertEquals(ConstitutionalExtractionEngine.FINAL_LINE, r.releasedReport.lines().last())
+        assertEquals(ConstitutionalExtractionEngine.STATUS_LINE, r.releasedReport.lines().first())
     }
 
     @Test
@@ -316,10 +333,10 @@ class ConstitutionalExtractionEngineTest {
         val longQuote = "Alice: " + "x".repeat(1400)
         val padding = "surrounding context ".repeat(20)
         val text = "$padding$longQuote\n$quoteB$padding"
-        val raw = candidate(textA = longQuote)
+        val raw = candidate(textA = longQuote).copy(sideB = RawSide("Bob", Anchor("DOC1", 2, quoteB)))
         val model = FakeModel(listOf(raw))
         val result = ConstitutionalExtractionEngine.runExtraction(
-            constitution, listOf(document(text)), model, FakeReviewer(review())
+            constitution, listOf(multiPageDocument("DOC1", listOf("$padding$longQuote", "${quoteB}$padding"))), model, FakeReviewer(review())
         )
         assertTrue(result.release.authorized)
         val attack = model.attackRequests.single()
@@ -372,7 +389,8 @@ class ConstitutionalExtractionEngineTest {
         assertTrue(result.releasedReport.isNotBlank())
         assertTrue(result.ledgerReport.isNotBlank())
         assertEquals(1, result.manifest.findings.size)
-        assertTrue(result.releasedReport.contains(ConstitutionalExtractionEngine.STATUS_PENDING))
+        assertTrue(result.releasedReport.contains(ConstitutionalExtractionEngine.STATUS_PENDING_REPORT_LABEL))
+        assertFalse(result.releasedReport.contains("pending", ignoreCase = true))
         assertTrue(result.withholdingReasons.any { it.startsWith("REVIEW_RECORD_AND_DECISION_TRAIL") })
         assertFalse(result.release.checks.any { it.name == "BREATHALYZER_LANGUAGE" })
     }
@@ -444,13 +462,14 @@ class ConstitutionalExtractionEngineTest {
         assertFalse(result.release.authorized)
         assertTrue(result.manifest.findings.single().disclosedSignal)
         assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, result.status)
-        assertContains(result.releasedReport, ConstitutionalExtractionEngine.STATUS_PENDING)
+        assertContains(result.releasedReport, ConstitutionalExtractionEngine.STATUS_PENDING_REPORT_LABEL)
+        assertFalse(result.releasedReport.contains("pending", ignoreCase = true))
         assertEquals(ConstitutionalExtractionEngine.FINAL_LINE, result.releasedReport.trim().lines().last())
     }
 
     @Test
     fun missingSpeaker_isRejected() {
-        val result = run(raw = listOf(candidate(actorA = "unknown")))
+        val result = run(raw = listOf(candidate(actorA = "unknown")), document = document())
         assertTrue(result.manifest.findings.isEmpty())
         assertContains(result.manifest.rejections.single().reason, "identified speaker")
     }

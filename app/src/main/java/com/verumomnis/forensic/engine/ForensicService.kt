@@ -35,7 +35,16 @@ data class ScanResult(
     val g3Registry: com.verumomnis.forensic.engine.contradiction.G3CandidateRegistry? = null,
     val constitutionalAiResult: ConstitutionalExtractionResult? = null,
     val constitutionalAiStatus: String = "NOT_RUN",
-    val constitutionalAiJsonPath: String? = null
+    val constitutionalAiJsonPath: String? = null,
+    val protocolExtractionResult: ConstitutionalExtractionResult? = null,
+    val protocolReportPdfPath: String? = null,
+    val protocolReportSealId: String? = null,
+    val protocolReportSha512: String? = null,
+    val protocolLedgerPdfPath: String? = null,
+    val protocolLedgerSealId: String? = null,
+    val protocolLayoutVerified: Boolean = false,
+    val protocolReportPages: Int = 0,
+    val b2VisualSummary: List<String> = emptyList()
 )
 
 /**
@@ -128,7 +137,9 @@ object ForensicService {
         constitution: ConstitutionSnapshot? = null,
         reviewer: HumanReviewer = MissingHumanReviewer(),
         structuralInspector: StructuralInspector = SourceStructuralInspector(now),
-        track: String = LegalTrack.CIVIL
+        track: String = LegalTrack.CIVIL,
+        maxAiSingleWindows: Int = 64,
+        maxAiPairedWindows: Int = 48
     ): ScanResult {
         require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         require(documents.all { it.track == null || it.track == track }) { "Evidence documents do not all belong to the selected $track track." }
@@ -219,10 +230,23 @@ object ForensicService {
             // direct non-vault G3 unit callers may opt into hash-checked reconstruction.
             allowTextByteFallback = false,
             track = track,
-            corpusSealId = seal.shortcode
+            corpusSealId = seal.shortcode,
+            maxPairedComparisons = maxAiPairedWindows,
+            maxSingleExtractions = maxAiSingleWindows,
+            preparedAt = now,
+            sealedAt = now,
+            extraGapsByDoc = trackedDocuments.associate { it.evidenceId to it.visualForensicSummary }
         )
         var constitutionalAiJsonPath: String? = null
         var verifiedAiResult: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null
+        var protocolFallbackResult: ConstitutionalExtractionResult? = null
+        var protocolReportPdfPath: String? = null
+        var protocolReportSealId: String? = null
+        var protocolReportSha512: String? = null
+        var protocolLedgerPdfPath: String? = null
+        var protocolLedgerSealId: String? = null
+        var protocolLayoutVerified = false
+        var protocolReportPages = 0
         vault?.let { v ->
             // Persist the seal record over the evidence corpus for later verification.
             runCatching { v.storeSeal("seal_${seal.shortcode}.json", sealJson.encodeToString(seal)) }
@@ -288,6 +312,132 @@ object ForensicService {
                 )
             }
         }
+        val aiFailureStatus = g3Review.status
+        val snap = constitution
+        if (verifiedAiResult == null && snap != null && preservationFailures.isEmpty() &&
+            (aiFailureStatus == "NO_AI_MODEL" || aiFailureStatus.startsWith("SEALED_PAGE_BINDING_FAILED:"))
+        ) {
+            protocolFallbackResult = runCatching {
+                val fallbackDocs = mutableListOf<com.verumomnis.forensic.engine.ai.SealedDocumentInput>()
+                trackedDocuments.forEach { doc ->
+                    val v = vault ?: return@forEach
+                    val bytes = runCatching { v.readEvidence("original_${doc.sha512}") }.getOrNull() ?: return@forEach
+                    val cov = doc.extractionCoverage
+                    val pages = mutableListOf<com.verumomnis.forensic.engine.ai.SealedPageText>()
+                    val gaps = doc.visualForensicSummary.map { com.verumomnis.forensic.engine.ai.ExtractionGap(0, it) }.toMutableList()
+                    val isPdf = doc.type.equals("pdf", true) || doc.type.equals("application/pdf", true) || doc.fileName.endsWith(".pdf", true)
+                    if (isPdf && cov?.totalPages != null && cov.pages.isNotEmpty() && cov.totalPages == cov.pages.size &&
+                        cov.pages.sortedBy { it.page }.map { it.page } == (1..cov.pages.size).toList()
+                    ) {
+                        cov.pages.sortedBy { it.page }.forEach { pe ->
+                            val t = pe.extractedText.orEmpty()
+                            if (t.isBlank()) gaps += com.verumomnis.forensic.engine.ai.ExtractionGap(pe.page, "${pe.status}:${pe.reason}")
+                            pages += com.verumomnis.forensic.engine.ai.SealedPageText(pe.page, t, Sha512.hash(t))
+                        }
+                        cov.documentFailure?.let { gaps += com.verumomnis.forensic.engine.ai.ExtractionGap(0, it) }
+                    } else if (!isPdf) {
+                        val decoded = String(bytes, Charsets.UTF_8)
+                        if (decoded.isNotBlank() && decoded.toByteArray(Charsets.UTF_8).contentEquals(bytes)) {
+                            pages += com.verumomnis.forensic.engine.ai.SealedPageText(1, decoded, Sha512.hash(decoded))
+                        }
+                    }
+                    if (pages.isNotEmpty()) {
+                        fallbackDocs += com.verumomnis.forensic.engine.ai.SealedDocumentInput(
+                            id = doc.evidenceId,
+                            title = doc.fileName,
+                            sealId = doc.sealId?.takeIf { it.isNotBlank() } ?: seal.shortcode,
+                            originalSha512 = doc.sha512,
+                            pages = pages,
+                            gaps = gaps,
+                            originalBytes = bytes,
+                            track = track
+                        )
+                    }
+                }
+                val uniqueDocs = fallbackDocs.distinctBy { it.id }
+                if (uniqueDocs.isEmpty()) null else com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.runExtraction(
+                    constitution = snap,
+                    documents = uniqueDocs,
+                    model = object : com.verumomnis.forensic.engine.ai.ConstitutionalAiModel {
+                        override val modelId: String = "UNAVAILABLE_ON_DEVICE_MODEL"
+                        override fun extract(request: com.verumomnis.forensic.engine.ai.ExtractionRequest) =
+                            com.verumomnis.forensic.engine.ai.ModelExtractionBatch(
+                                failure = "ON_DEVICE_AI_MODEL_UNAVAILABLE: $aiFailureStatus"
+                            )
+                        override fun attack(
+                            candidate: com.verumomnis.forensic.engine.ai.Candidate,
+                            request: com.verumomnis.forensic.engine.ai.ExtractionRequest
+                        ) = com.verumomnis.forensic.engine.ai.AntithesisResult(
+                            verdict = "INSUFFICIENT",
+                            reasons = listOf("On-device AI model unavailable ($aiFailureStatus); antithesis not run."),
+                            failure = "AI_MODEL_UNAVAILABLE"
+                        )
+                    },
+                    reviewer = MissingHumanReviewer(),
+                    structuralInspector = structuralInspector,
+                    track = track,
+                    preparedAt = now,
+                    sealedAt = now,
+                    maxSingleExtractions = 1,
+                    maxPairedComparisons = 0
+                )
+            }.getOrNull()
+        }
+        val protocolAiForPdf = verifiedAiResult ?: protocolFallbackResult
+        vault?.let { v ->
+            if (protocolAiForPdf != null) {
+                val sourceDisplay = trackedDocuments.firstOrNull()?.fileName ?: caseName.ifBlank { "document" }
+                runCatching {
+                    val reportPdf = com.verumomnis.forensic.pdf.ProtocolV34PdfSealer.buildAndSeal(
+                        "REPORT", protocolAiForPdf.releasedReport, protocolAiForPdf.manifest
+                    )
+                    if (!reportPdf.layoutVerified) android.util.Log.e("ForensicService", "Protocol REPORT layout failed: " + reportPdf.layoutViolations.joinToString(" | "))
+                    if (reportPdf.layoutVerified && reportPdf.pdfBytes.isNotEmpty()) {
+                        val f = com.verumomnis.forensic.pdf.SealedOutputNames.createUniqueFile(
+                            v.reportsSealed,
+                            com.verumomnis.forensic.pdf.SealedOutputNames.protocolReport(sourceDisplay, reportPdf.sealId)
+                        )
+                        f.writeBytes(reportPdf.pdfBytes)
+                        protocolReportPdfPath = f.absolutePath
+                        protocolReportSealId = reportPdf.sealId
+                        protocolReportSha512 = reportPdf.sha512
+                        protocolLayoutVerified = true
+                        protocolReportPages = reportPdf.pageCount
+                        v.storeSeal("seal_${reportPdf.sealId}.json", org.json.JSONObject()
+                            .put("sealId", reportPdf.sealId).put("kind", "REPORT")
+                            .put("voSeal2Hash", reportPdf.voSeal2Hash).put("sha512", reportPdf.sha512)
+                            .put("origTextSha512", reportPdf.origTextSha512).put("pageCount", reportPdf.pageCount)
+                            .put("layoutVerified", reportPdf.layoutVerified).put("dateLine", reportPdf.dateLine)
+                            .put("anchoring", "not performed").put("verifyUrl", reportPdf.verifyUrl)
+                            .put("protocolSealId", protocolAiForPdf.manifest.protocolSealId).toString())
+                        v.storeFinding("protocol_report_${reportPdf.sealId}.txt", protocolAiForPdf.releasedReport)
+                    }
+                }.onFailure { android.util.Log.e("ForensicService", "Protocol REPORT PDF seal threw", it) }
+                runCatching {
+                    val ledgerPdf = com.verumomnis.forensic.pdf.ProtocolV34PdfSealer.buildAndSeal(
+                        "LEDGER", protocolAiForPdf.ledgerReport, protocolAiForPdf.manifest
+                    )
+                    if (!ledgerPdf.layoutVerified) android.util.Log.e("ForensicService", "Protocol LEDGER layout failed: " + ledgerPdf.layoutViolations.joinToString(" | "))
+                    if (ledgerPdf.layoutVerified && ledgerPdf.pdfBytes.isNotEmpty()) {
+                        val f = com.verumomnis.forensic.pdf.SealedOutputNames.createUniqueFile(
+                            v.reportsSealed,
+                            com.verumomnis.forensic.pdf.SealedOutputNames.protocolLedger(sourceDisplay, ledgerPdf.sealId)
+                        )
+                        f.writeBytes(ledgerPdf.pdfBytes)
+                        protocolLedgerPdfPath = f.absolutePath
+                        protocolLedgerSealId = ledgerPdf.sealId
+                        v.storeSeal("seal_${ledgerPdf.sealId}.json", org.json.JSONObject()
+                            .put("sealId", ledgerPdf.sealId).put("kind", "LEDGER")
+                            .put("voSeal2Hash", ledgerPdf.voSeal2Hash).put("sha512", ledgerPdf.sha512)
+                            .put("origTextSha512", ledgerPdf.origTextSha512).put("pageCount", ledgerPdf.pageCount)
+                            .put("layoutVerified", ledgerPdf.layoutVerified).put("dateLine", ledgerPdf.dateLine)
+                            .put("anchoring", "not performed").put("verifyUrl", ledgerPdf.verifyUrl)
+                            .put("protocolSealId", protocolAiForPdf.manifest.protocolSealId).toString())
+                        v.storeFinding("protocol_ledger_${ledgerPdf.sealId}.txt", protocolAiForPdf.ledgerReport)
+                    }
+                }.onFailure { android.util.Log.e("ForensicService", "Protocol LEDGER PDF seal threw", it) }
+            }
+        }
         val aiOut = verifiedAiResult
         return ScanResult(
             findings = councilFindings,
@@ -295,7 +445,16 @@ object ForensicService {
             g3Registry = g3Review.registry,
             constitutionalAiResult = aiOut,
             constitutionalAiStatus = aiOut?.status ?: g3Review.status,
-            constitutionalAiJsonPath = constitutionalAiJsonPath
+            constitutionalAiJsonPath = constitutionalAiJsonPath,
+            protocolExtractionResult = protocolAiForPdf,
+            protocolReportPdfPath = protocolReportPdfPath,
+            protocolReportSealId = protocolReportSealId,
+            protocolReportSha512 = protocolReportSha512,
+            protocolLedgerPdfPath = protocolLedgerPdfPath,
+            protocolLedgerSealId = protocolLedgerSealId,
+            protocolLayoutVerified = protocolLayoutVerified && protocolLedgerPdfPath != null,
+            protocolReportPages = protocolReportPages,
+            b2VisualSummary = trackedDocuments.flatMap { it.visualForensicSummary }
         )
     }
 

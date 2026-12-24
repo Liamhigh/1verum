@@ -2916,6 +2916,7 @@ class VerumViewModel(
                 gemmaNarrative = (report.gemmaNarrative + "\n\nEXTERNAL RESEARCH SUMMARY (advisory only):\n" + researchSummary).trim()
             )
         } else report
+
         val signedReport = reportWithResearch.copy(seal = signAndUpdateSeal(reportWithResearch.seal))
         vault.storeReport(signedReport)
         vault.storeSeal(

@@ -40,10 +40,15 @@ object ConstitutionalPrompt {
         append(V527Prompt.corePrinciplesAndAlignment)
     }
 
-    /** Prompt for the shared model's report-writing role. */
+    /**
+     * Prompt for the shared model's report-writing role. Governing report specification is sealed
+     * Forensic Legal Analysis Report Engine Prompt v2.1 (seal VO-465462861DE4); the full verbatim prompt text,
+     * boundary overlay and section 12 configuration block are assembled by V21PromptBuilder, with coreDirective()
+     * as the 10-word system directive under Constitution v8.0 Directive 14.
+     */
     fun reportWriter(): String =
         preamble("LFM3", "forensic report writer") +
-            "\nSPECIALISE AS REPORT WRITER: produce review-ready reports with contradiction indicators, chronologies, legal frameworks, and per-page SHA-512 seals. Distinguish automated screening results from proven facts or legal findings."
+            "\nSPECIALISE AS REPORT WRITER: write the forensic legal analysis report under sealed Forensic Legal Analysis Report Engine Prompt v2.1 (seal ${V21ReportPrompt.SEAL_ID}, prompt text SHA-256 ${V21ReportPrompt.PROMPT_TEXT_SHA256}), anchored verbatim to PDF page, person, date and seal ID. Distinguish automated screening results from proven facts. Verdicts are reserved for the court."
 
     /** Prompt for the shared model's communication role. */
     fun communicatorStandard(): String =

@@ -1,6 +1,13 @@
 package com.verumomnis.forensic.ui
 
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.core.content.FileProvider
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -16,6 +23,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,7 +62,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.verumomnis.forensic.crypto.Sha512
 import com.verumomnis.forensic.ui.theme.JetBrainsMono
+import com.verumomnis.forensic.ui.theme.VoGreenBright
+import com.verumomnis.forensic.ui.theme.VoRedText
 import com.verumomnis.forensic.ui.theme.VoAccentBlue
 import com.verumomnis.forensic.ui.theme.VoBackground
 import com.verumomnis.forensic.ui.theme.VoGold
@@ -66,14 +78,60 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
+
+/**
+ * Which Constitution a reader view shows. v8.0 is the primary view; v6.1 and
+ * v6.0 stay reachable as earlier versions.
+ */
+private enum class ConstitutionEdition(
+    val chip: String,
+    val textAsset: String?,
+    val pdfAsset: String,
+    val note: String
+) {
+    V8(
+        chip = "v8.0",
+        textAsset = "constitution-v8.md",
+        pdfAsset = "constitution-v8.pdf",
+        note = "Verum Omnis Constitution v8.0 — sealed"
+    ),
+    V6_1(
+        chip = "v6.1 · EARLIER VERSION",
+        textAsset = "constitution.md",
+        pdfAsset = "",
+        note = "Earlier version — v6.1, the engine's operating instrument"
+    ),
+    V6_0(
+        chip = "v6.0 · EARLIER VERSION",
+        textAsset = null,
+        pdfAsset = "constitution.pdf",
+        note = "Earlier version — v6.0, the version filed with the Constitutional Court"
+    )
+}
+
+/** Seal ID of the sealed Constitution v8.0 PDF published at verumglobal.foundation. */
+private const val CONSTITUTION_V8_SEAL_ID = "VO-9A4F3C5E825C"
+
+/** SHA-512 of the sealed v8.0 PDF file itself, as served at verumglobal.foundation/constitution-v8.pdf. */
+private const val CONSTITUTION_V8_PDF_SHA512 =
+    "3360e3844641ec889b9718dfc645831a16a58802388a68086ca106ae45a598170ef9a74e64301385cf22061236beaebb22637d2c82f0a18c0fd16728df341b4b"
+
+private const val CONSTITUTION_V8_DOWNLOAD_NAME = "Verum-Omnis-Constitution-v8.0-sealed.pdf"
 
 /**
  * Full-bleed constitution reader (verumglobal.foundation style).
  *
- * Pages of assets/constitution.pdf are rendered as full-width bitmaps with
- * pinch-to-zoom and double-tap zoom (pan while zoomed, state resets on page
- * change). The shared VerumTopBar supplies the slim top bar (logo + title);
- * this screen is just the reader canvas plus the bottom page bar.
+ * The primary view is Constitution v8.0: its text (assets/constitution-v8.md,
+ * copied byte-for-byte from the repo's CONSTITUTION-v8.md) and the sealed v8.0
+ * PDF (assets/constitution-v8.pdf, byte-for-byte the file published at
+ * verumglobal.foundation/constitution-v8.pdf). v6.1 text and the v6.0 sealed
+ * PDF stay reachable, labelled as earlier versions.
+ *
+ * Pages of the PDF are rendered as full-width bitmaps with pinch-to-zoom and
+ * double-tap zoom (pan while zoomed, state resets on page change). The shared
+ * VerumTopBar supplies the slim top bar (logo + title); this screen is the
+ * reader canvas plus the bottom page bar.
  */
 @Composable
 fun ConstitutionScreen() {
@@ -82,36 +140,62 @@ fun ConstitutionScreen() {
     var page by remember { mutableIntStateOf(0) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    // The governing text is the repo's CONSTITUTION.md, copied into assets by the
-    // syncConstitution Gradle task, so what a user reads here is what the
-    // repository says. The sealed PDF remains available as the signed artifact,
-    // but it is a separate sealing that has drifted from the text before, so it
-    // is not the default view.
+    var edition by remember { mutableStateOf(ConstitutionEdition.V8) }
     var showSealedPdf by remember { mutableStateOf(false) }
     var blocks by remember { mutableStateOf<List<ConstitutionBlock>>(emptyList()) }
+    // Runtime SHA-512 check of the bundled v8.0 PDF: null while checking.
+    var v8PdfHash by remember { mutableStateOf<String?>(null) }
+    var v8PdfChecked by remember { mutableStateOf(false) }
+
+    // v6.0 has only the sealed PDF in the app.
+    val pdfView = showSealedPdf || edition.textAsset == null
 
     LaunchedEffect(Unit) {
+        v8PdfHash = withContext(Dispatchers.IO) {
+            runCatching {
+                context.assets.open(ConstitutionEdition.V8.pdfAsset).use { Sha512.hash(it) }
+            }.getOrNull()
+        }
+        v8PdfChecked = true
+    }
+
+    LaunchedEffect(edition) {
+        page = 0
+        bitmap = null
+        pageCount = 0
+        blocks = emptyList()
+        val asset = edition.textAsset ?: return@LaunchedEffect
         blocks = withContext(Dispatchers.IO) {
             runCatching {
                 ConstitutionMarkdown.parse(
-                    context.assets.open("constitution.md").bufferedReader().use { it.readText() }
+                    context.assets.open(asset).bufferedReader().use { it.readText() }
                 )
             }.getOrDefault(emptyList())
         }
     }
 
-    LaunchedEffect(page, showSealedPdf) {
-        if (!showSealedPdf) return@LaunchedEffect
-        val (bmp, count) = renderConstitutionPage(context, page)
+    LaunchedEffect(page, pdfView, edition) {
+        if (!pdfView) return@LaunchedEffect
+        val (bmp, count) = renderConstitutionPage(context, edition.pdfAsset, page)
         if (count > 0) pageCount = count
         if (bmp != null) bitmap = bmp
     }
 
     Column(modifier = Modifier.fillMaxSize().background(VoBackground)) {
+        EditionBar(edition = edition, onSelect = { edition = it; showSealedPdf = false })
         ReaderModeBar(
-            showSealedPdf = showSealedPdf,
+            edition = edition,
+            showSealedPdf = pdfView,
             onSelect = { showSealedPdf = it }
         )
+        if (edition == ConstitutionEdition.V8) {
+            V8SealPanel(
+                pdfHash = v8PdfHash,
+                checked = v8PdfChecked,
+                onDownload = { downloadConstitutionV8(context) },
+                onShare = { shareConstitutionV8(context) }
+            )
+        }
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -119,7 +203,7 @@ fun ConstitutionScreen() {
                 .clipToBounds(),
             contentAlignment = Alignment.Center
         ) {
-            if (showSealedPdf) {
+            if (pdfView) {
                 val bmp = bitmap
                 if (bmp == null) CircularProgressIndicator(color = VoAccentBlue)
                 else ZoomablePage(bitmap = bmp, page = page)
@@ -128,7 +212,7 @@ fun ConstitutionScreen() {
                 else ConstitutionText(blocks)
             }
         }
-        if (showSealedPdf && pageCount > 0) {
+        if (pdfView && pageCount > 0) {
             PageBar(
                 page = page,
                 pageCount = pageCount,
@@ -139,19 +223,142 @@ fun ConstitutionScreen() {
     }
 }
 
-/** Switches between the governing text and the sealed PDF artifact. */
+/** Chooses v8.0 (primary) or an earlier version. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReaderModeBar(showSealedPdf: Boolean, onSelect: (Boolean) -> Unit) {
+private fun EditionBar(edition: ConstitutionEdition, onSelect: (ConstitutionEdition) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().background(VoSurface)) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ConstitutionEdition.values().forEach { e ->
+                ModeChip(e.chip, selected = e == edition) { onSelect(e) }
+            }
+        }
+        Text(
+            edition.note,
+            color = if (edition == ConstitutionEdition.V8) VoGold else VoTextMuted,
+            fontFamily = JetBrainsMono,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
+        )
+    }
+}
+
+/** Switches between the text and the sealed PDF artifact. */
+@Composable
+private fun ReaderModeBar(edition: ConstitutionEdition, showSealedPdf: Boolean, onSelect: (Boolean) -> Unit) {
+    if (edition != ConstitutionEdition.V8) return
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(VoSurface)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ModeChip("TEXT", selected = !showSealedPdf) { onSelect(false) }
         ModeChip("SEALED PDF", selected = showSealedPdf) { onSelect(true) }
+    }
+}
+
+/** Seal ID, PDF SHA-512, the runtime check result, and download / share for the v8.0 PDF. */
+@Composable
+private fun V8SealPanel(pdfHash: String?, checked: Boolean, onDownload: () -> Unit, onShare: () -> Unit) {
+    val matches = pdfHash == CONSTITUTION_V8_PDF_SHA512
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(VoSurface)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            "Seal ID: $CONSTITUTION_V8_SEAL_ID",
+            color = VoTextPrimary, fontFamily = JetBrainsMono, fontSize = 10.sp
+        )
+        Text(
+            "Sealed PDF SHA-512:",
+            color = VoTextMuted, fontFamily = JetBrainsMono, fontSize = 10.sp
+        )
+        Text(
+            CONSTITUTION_V8_PDF_SHA512,
+            color = VoTextPrimary, fontFamily = JetBrainsMono, fontSize = 9.sp, lineHeight = 12.sp
+        )
+        Text(
+            when {
+                !checked -> "Checking bundled PDF…"
+                matches -> "✓ Bundled PDF SHA-512 matches (checked on this device)"
+                else -> "✗ Bundled PDF SHA-512 does not match" +
+                    (pdfHash?.let { " (got $it)" } ?: " (PDF could not be read)")
+            },
+            color = when {
+                !checked -> VoTextMuted
+                matches -> VoGreenBright
+                else -> VoRedText
+            },
+            fontFamily = JetBrainsMono, fontSize = 10.sp, lineHeight = 13.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModeChip("▼ DOWNLOAD PDF", selected = false, onClick = onDownload)
+            ModeChip("↗ SHARE PDF", selected = false, onClick = onShare)
+        }
+    }
+}
+
+/** Copies the bundled sealed v8.0 PDF byte-for-byte to [out]. */
+private fun copyV8Pdf(context: Context, out: OutputStream) {
+    context.assets.open(ConstitutionEdition.V8.pdfAsset).use { input -> input.copyTo(out) }
+}
+
+/** Saves the sealed v8.0 PDF to the device's Downloads folder. */
+private fun downloadConstitutionV8(context: Context) {
+    val message = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, CONSTITUTION_V8_DOWNLOAD_NAME)
+                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Downloads unavailable")
+            resolver.openOutputStream(uri)?.use { copyV8Pdf(context, it) } ?: error("Cannot write")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } else {
+            // minSdk is 29, so this branch is only a safety net.
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            dir.mkdirs()
+            File(dir, CONSTITUTION_V8_DOWNLOAD_NAME).outputStream().use { copyV8Pdf(context, it) }
+        }
+        "Saved to Downloads: $CONSTITUTION_V8_DOWNLOAD_NAME"
+    }.getOrElse { "Could not save the Constitution PDF to Downloads." }
+    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+}
+
+/** Opens the Android share sheet with the sealed v8.0 PDF attached. */
+private fun shareConstitutionV8(context: Context) {
+    runCatching {
+        val dir = File(context.cacheDir, "constitution").apply { mkdirs() }
+        val file = File(dir, CONSTITUTION_V8_DOWNLOAD_NAME)
+        file.outputStream().use { copyV8Pdf(context, it) }
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Verum Omnis Constitution v8.0 (sealed $CONSTITUTION_V8_SEAL_ID)")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, "Share Constitution v8.0"))
+    }.onFailure {
+        Toast.makeText(context, "Android could not open the sharing menu.", Toast.LENGTH_LONG).show()
     }
 }
 
@@ -353,7 +560,7 @@ private fun constrainPan(offset: Offset, scale: Float, size: IntSize): Offset {
     return Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
 }
 
-/** Bottom bar: "‹ PREVIOUS" | "PAGE N / TOTAL" | "NEXT ›" — 48dp, horizontal. */
+/** Bottom bar: "‹ PREVIOUS" | "PAGE N / 13" | "NEXT ›" — 48dp, horizontal. */
 @Composable
 private fun PageBar(page: Int, pageCount: Int, onPrev: () -> Unit, onNext: () -> Unit) {
     Row(
@@ -395,16 +602,17 @@ private fun PageBar(page: Int, pageCount: Int, onPrev: () -> Unit, onNext: () ->
 }
 
 /**
- * Renders one page of assets/constitution.pdf as a full-width bitmap
+ * Renders one page of the bundled PDF [assetName] as a full-width bitmap
  * (width = screen width at 2x density for sharp pinch-zoom, height
  * proportional). Returns the bitmap and the total page count.
  */
-private suspend fun renderConstitutionPage(context: Context, pageIndex: Int): Pair<Bitmap?, Int> =
+private suspend fun renderConstitutionPage(context: Context, assetName: String, pageIndex: Int): Pair<Bitmap?, Int> =
     withContext(Dispatchers.IO) {
         runCatching {
-            val file = File(context.cacheDir, "constitution_reader_v8.pdf")
+            // One cache file per bundled PDF, so switching versions never shows stale pages.
+            val file = File(context.cacheDir, "constitution_reader_$assetName")
             if (!file.exists()) {
-                context.assets.open("constitution.pdf").use { input ->
+                context.assets.open(assetName).use { input ->
                     FileOutputStream(file).use { output -> input.copyTo(output) }
                 }
             }

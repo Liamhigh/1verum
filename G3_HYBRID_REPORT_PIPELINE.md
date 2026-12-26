@@ -1,148 +1,61 @@
-# G3 Hybrid Report Pipeline (GHRP)
+# Hybrid Protocol v2 Constitutional AI Report Pipeline
 
-## Document Metadata
+## Status
+
 - **System**: Verum Omnis Constitutional Forensic Platform
-- **Component**: Findings JSON contract + Gemma 3 narration layer over the sealed vault
-- **Version**: 1.0.0
-- **Status**: RATIFIED — BINDING (founder directive, 2026-07-14)
-- **Constitutional Authority**: Prime Directive 2 (Evidence Before Narrative), Prime Directive 4 (Determinism), Prime Directive 13 (Ordinal Confidence Only), 3-Layer Output Model, Article X Section 3
-- **Author**: Drafted with the founder, 2026-07-14
+- **Governing method document**: **Hybrid Protocol v2** (23 December 2026, seal `VO-AD96C92E8278`, file SHA-512 `ad96c92e8278e799bccbefec1a00895aafd7ea107f1d6feac6feb9b6fa8516bacaf2ce6e64f09899600892dccc2668c694be97806ed0d85debefb42e2f6c8033`). It expressly replaces Hybrid Protocol v1 (`VO-6AB34363A676`) as the governing method document.
+- **Updated**: 2026-12-24
+- **Implementation**: `engine/ai/ConstitutionalExtractionEngine.kt`, `engine/ai/GemmaConstitutionalAiModel.kt`, `engine/ai/SourceStructuralInspector.kt`, `engine/ForensicService.kt`, `engine/ReportGenerator.kt`, `engine/G3ReviewPass.kt`
 
----
+Hybrid Protocol v2's settled position: **the AI is the contradiction engine; the forensic engine is the confirmation engine.** Under Constitution v8.0 (SHA-512 `1170e37a9bd30530658774f6e4150ad4cff0d3146fca3cc89341c9a6d5d41880de053d1db2dfffd1d9da370ca34eeeee8a58f910436e52232b133db5daa05f9e`), AI intelligence reads the human-collected, human-sealed bundle and explains what the documents mean (the paralegal function). The deterministic engine checks source presence — byte-for-byte anchor relocation, quote hashes, arithmetic and temporal checks — and never adjudicates meaning.
 
-## 1. What This Document Covers
+Constitutional Court record honesty (§01, §10): the 528-page sealed file and 111 contradictions in CCT237/20 & CCT19/20 were acknowledged by the Registrar on 9 July 2026 and held 75 days (order 22 September 2026); the application was **dismissed on standing only, merits untouched**. The platform never states or implies that any court endorsed, validated, or approved the platform, the Constitution, or the method.
 
-Gemma 3 (G3) must never access raw evidence. But the forensic engine cannot catch everything, and G3 writes the reports — so G3 needs read access to the **sealed vault**: the findings JSON plus the sealed evidence bundles. This document defines that hybrid pipeline:
+## Two mandatory gates (§03)
 
-1. The engine emits exactly what it found as structured findings JSON.
-2. Everything is sealed into the vault (AES-256-GCM, SHA-512 per artefact).
-3. G3 reads the sealed vault and writes the report in plain English.
-4. Contradictions G3 spots that the engine missed are added as **G3-RAISED CANDIDATES** — anchored, hashed, flagged for verification — never presented as engine-verified.
-5. Where extraction battled (OCR failures, image-only pages), G3 flags the gap in the report instead of writing around it.
+1. **Anti-hallucination gate (Gate A)** — every quotation, date, figure and page reference is relocated byte-for-byte in the sealed source. Cross-page rule (§07): if a quotation is absent from the cited page but occurs **exactly once on another page of the same sealed document**, the finding is **kept** and relocated there with `matchMethod = EXACT_OTHER_PAGE`, `citedPage`, and a `pageCorrectionNote` naming the correct PDF page.
+2. **Forgery-claim gate (Gate B)** — an AI tampering suggestion is `INTEGRITY_SIGNAL` with a direct-examination note unless a structural inspection of the file's own structure (e.g. VO-SEAL2 self-integrity recomputation via `SourceStructuralInspector`) proves alteration, which alone yields `TAMPER_ESTABLISHED`. Neither status identifies who caused an alteration.
 
-## 2. The Pipeline
+## False pairings and the [D] test (§06)
 
-```
-Raw documents
-   |
-   v
-B2 Document Brain - extraction (text layer -> OCR -> vision fallback)
-   |
-   v
-Nine-Brain Engine - deterministic detection (B1-B8)
-   |
-   v
-FINDINGS JSON  <- exactly what the engine found, nothing more
-   |
-   v
-SEALED VAULT (AES-256-GCM; SHA-512 per artefact; read-only downstream)
-   |
-   v
-Gemma 3 (G3) reads: FINDINGS JSON + sealed bundles
-   |
-   v
-FORENSIC REPORT - plain English, anchored, sealed
-```
+- A two-sided entry is `[D]` only when criterion 4 is met: B negates A and the conflict states explicitly **"cannot both be true because"** (rendered in the report as `"These cannot both be true because …"`).
+- Where both quotations can be true — different occasions, different documents or subjects, or one merely adds context — or where the `[D]` sentence is not stated explicitly, the entry is held as **`[I]` context with the reason stated**.
+- `[I]` entries are **never cut**. False pairings are caught by the antithesis pass plus mandatory human review, never by the engine alone; Gate A never validates the substance of a contradiction.
 
-**Boundary:** G3 never touches raw incoming documents. Raw material exists only behind B2. Everything G3 reads has already been hashed and sealed - nothing G3 does can contaminate the evidence, and the vault proves what it saw.
+## Never delete a finding (§07) — "Findings in, findings out"
 
-## 3. The Findings JSON Contract (engine -> G3)
+- An entry that fails antithesis, human review, or a gate check is **re-tiered to `[I]` context or flagged with the reason stated**, and stays in `manifest.findings`, in `ledgerReport`, and in the readable context/flagged sections of `releasedReport`.
+- Only an **unsupported line** (a quotation or proposition line that cannot be relocated in the sealed source) is removed as a verified anchor/line. It is listed in the **rejection ledger with its reason** (`stage = GATE_A_UNSUPPORTED_LINE`, `citedQuotes` holds the removed line). The finding it belonged to is **kept**:
+  - if Side A still relocates: kept in `manifest.findings` with `contextTier = "I"` (or `propositionVerified = false`);
+  - if Side A itself cannot be relocated (so no verified `ResolvedAnchor` exists): kept in `manifest.retainedFlagged` as a `RetainedFlaggedFinding` with tier `[I]`, reason, and `removedLines`.
+- Dedup merges and track/structural exclusions are each recorded in `manifest.rejections` with a reason and counted in `manifest.excludedCandidateCount`, so `rawCandidateCount = findings.size + retainedFlagged.size + excludedCandidateCount` (`ZERO_SILENT_DROPS`).
 
-One record per contradiction. No prose, no interpretation, no percentages. Ordinal severity/confidence only. Every record carries its anchor (document, page, line, hash). If it is not anchored, it is not emitted.
+## Two-document output (§09 and page 8)
 
-```json
-{
-  "contradiction_id": "VO-SB-013",
-  "type": "TEMPORAL_PRECEDENCE_CONFLICT",
-  "severity": "CRITICAL",
-  "confidence": "MODERATE",
-  "proposition_a_text": "C&D 'previously served to your client on 23/04/2025'",
-  "proposition_a_actor": "Faimy Amar & Co (Saqib Rizwan, 16 Jul 2025)",
-  "proposition_b_text": "C&D letter dated 30 April 2025",
-  "proposition_b_actor": "Faimy Amar & Co",
-  "source_page": 57,
-  "sha512_anchor": "<hash of source artefact>",
-  "conflict_description": "A letter dated 30 April cannot have been served 23 April.",
-  "verification_status": "ENGINE-VERIFIED"
-}
-```
+Every run produces two strings on `ConstitutionalExtractionResult` and `ForensicService` persists both alongside `constitutional_ai_*.json`:
 
-Formal schema: `FINDINGS_JSON_SCHEMA.json` (this repo).
-Emitters: `findings_json_emitter.py` (1verum standalone), engine SECTION 14 `FindingsJsonEmitter` (1verum engine-native), `app/.../engine/contradiction/FindingsJsonEmitter.kt` (Android), `fraud-firewall/src/pipeline/findingsJsonEmitter.ts` + `g3HybridPipeline.ts` (firebase).
-Worked example: `examples/standardbank_findings_v531c.json` - 20 records produced from the 1,047-page Standard Bank master evidence bundle on 2026-07-14.
+1. **The Report — `releasedReport`** (short, readable, **always populated**). Human-review pending never blanks it. Sequence:
+   - Executive synthesis (AI paralegal reading; the engine adds nothing to it);
+   - `1. THE STORY THE RECORD TELLS` + `ONE CHRONOLOGY` (one consolidated, deduplicated timeline);
+   - `2. WHAT THE DOCUMENTS ACTUALLY SAY` (material findings in full template + `[I]` context and retained-flagged entries with reasons);
+   - `3. WHERE THE RECORD CONTRADICTS ITSELF` (side-by-side `[D]` Quote A vs Quote B: verified Contradiction register requires `[D]` test + antithesis PASS + human review PASS; `[D]`-test pairs still awaiting verification are shown separately with `ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING`, never promoted);
+   - `4. WHAT THE RECORD DOES NOT SHOW` (missing documents, unanswered verification questions, extraction limits and gaps);
+   - Background charter or contract schedule (compact table: clause, page, one-line effect — no per-clause court questions), Duplicate map (table of repeated non-blank page texts), Tables (financial reconciliation of currency strings, missing documents, rejected or not-found register listing removed lines with reasons), Engine verification ledger (appendix relocation table), Coverage ledger (exclusions, blank/image-only pages, extraction gaps, disclaimer pages, rejected items with stage and reason).
+2. **The Ledger — `ledgerReport`** (complete record). Keeps every finding, every entry and every line, whatever its tier: full template for all `findings` (including flagged/context and raw proposition text clearly labelled as unverified when flagged), all `retainedFlagged` with `removedLines`, the full rejection ledger with `citedQuotes`, statute leads (`UNVERIFIED LEAD ONLY`), complete decision trail with timestamps and response hashes, model response SHA-512 list, and document/page hash binding.
 
-## 4. Two-Tier Rule - How G3 Adds Missed Contradictions
+`release.completeReportSha512` equals `SHA-512(releasedReport)`; `manifest.ledgerSha512` equals `SHA-512(ledgerReport)`. `ForensicService` also persists `constitutional_report_*.txt` and `constitutional_ledger_*.txt` in the vault.
 
-G3 reads the sealed bundles alongside the findings JSON. When it spots a contradiction the engine did not emit:
+## Status discipline (§10)
 
-1. It MAY add it to the report - but only as a **G3-RAISED CANDIDATE**.
-2. The candidate gets its own anchor (document, page, line) and is hashed like any other artefact.
-3. It is labelled in the report: `CANDIDATE - raised by G3 from sealed bundle; pending engine/human verification`.
-4. It never masquerades as engine-verified. Verification happens by engine re-run (with updated detectors) or human sign-off; only then does it promote to DetectedFact tier.
+- **Three states never collapse**: `engineState` (`ENGINE-ACCEPTED`), `constitutionalState` (`CONSTITUTIONALLY VERIFIED` only when antithesis PASS and human PASS on a non-context item; otherwise `ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING`), `materialityState` (`LEGALLY MATERIAL` only with explicit human materiality attestation and complete verified legal references, else `NOT ATTESTED`). AI never self-promotes.
+- **Release gate**: `release.authorized` is the release gate. It stays **CLOSED** until all seven release checks pass (including `REVIEW_RECORD_AND_DECISION_TRAIL` with identifiable reviewer identity, strict ISO timestamp, reasons, human PASS on released items, and hash-consistent persisted decision trail, re-verified by `ForensicService` from the vault). Membership alone never releases. A closed release gate sets `release.authorized = false`; it never blanks `releasedReport` or `ledgerReport`.
+- **Anchoring**: stated only as it is. Unless an OpenTimestamps `.ots` receipt is present (`SealedDocumentInput.hasOtsReceipt`), both documents state `Anchoring: not performed`. Neutral line: `Verify at verumglobal.foundation/verify.html`. Human document verification is only via `https://verumglobal.foundation/verify.html`.
+- **No scores or percentages** appear in the constitutional Report or Ledger or in the sealed `ReportGenerator` body (actor `/10` scores, `Confidence:` labels, behavioural scores and tax percentages are omitted).
+- **Civil and criminal tracks stay separate** in every document. Cross-track candidates are excluded with `TRACK_SEPARATION` and their quotations are not borrowed into the track's Report or Ledger. Track selection (`LegalTrackSelection`) is honoured by `SealDocumentScreen` and `ForensicReportWorker`; interactive `VerumViewModel.runScan` currently uses the `ForensicService.scan` default (`CIVIL`) — a known limitation.
+- **Anchoring fields (§08)** name real document, person and PDF page, plus sender/recipient/date/subject for emails or document type/author/date/clause for other documents. Missing fields print `Not stated in source`; they are never invented.
+- **Exact final line**: both `releasedReport` and `ledgerReport` end with nothing after:
+  `The verdict on any named person is reserved for the court.`
 
-Mapping to the 3-Layer Output Model:
+## Division of labour
 
-| Tier | Source | Status in report |
-|---|---|---|
-| DetectedFact | Engine findings JSON | ENGINE-VERIFIED |
-| LogicalPattern | G3 candidates from sealed vault | G3-RAISED CANDIDATE (pending verification) |
-| LegalHypothesis | Statutory/offence suggestions | HYPOTHESIS - always flagged |
-
-Court-defensibility: opposing counsel cannot claim "the AI invented findings." The report shows which tier every finding sits in, and the seal proves the source.
-
-## 5. G3 as Gap-Detector (Not Gap-Filler)
-
-If a sealed bundle contains image-only pages, thin OCR, or missing text layers, G3 must NOT write around the hole. It adds an extraction-integrity note:
-
-> "Extraction incomplete on pages 797-800 (image-only exhibit). Re-run vision/OCR pass. Annexure originals preserved separately (see bundle index p800)."
-
-The reader sees the gap is known and managed. Silence about gaps is what gets reports torn apart in cross-examination.
-
-## 6. G3 System Prompt (Report Writing)
-
-Full prompt block: `G3_SYSTEM_PROMPT.md` (this repo). Constitutional requirement: under 10 words per instruction.
-
-## 7. What Stays Unchanged
-
-- B1-B8 engines: untouched. Deterministic detection remains the spine.
-- Raw-evidence quarantine: untouched. G3 never sees unsealed material.
-- B7 OJRS (court-record retrieval): untouched - runs off extracted entities/keywords, independent of OCR quality; G3 narrates its output like any other sealed input.
-- Report sealing: unchanged - final PDF/A-3B, SHA-512 footer, QR verification.
-
-## 8. Verification Flow for Candidates
-
-```
-G3 spots missed contradiction in sealed bundle
-   |
-   v
-Record raised as G3-RAISED CANDIDATE (anchored + hashed)
-   |
-   v
-Appears in report under Candidate tier, clearly labelled
-   |
-   v
-Engine re-run with updated detector OR human sign-off
-   |
-   v
-Promoted to ENGINE-VERIFIED (DetectedFact) - or rejected with reason logged
-```
-
-Rejected candidates are never deleted; they are sealed with their rejection reason. The record of what was considered and why is itself evidence of diligence.
-
----
-
-## 9. Signature Block
-
-This document is part of the Verum Omnis Constitutional Governance Framework.
-Ratified by the founder on 2026-07-14. GHRP functionality is bound by CONSTITUTION.md.
-
-**System Version**: v5.3.1c
-**Document Version**: 1.0.0
-**Drafted**: 2026-07-14
-**Status**: RATIFIED - BINDING (founder directive, 2026-07-14)
-**Ratified**: 2026-07-14
-
-```
-VERUM OMNIS - G3 HYBRID REPORT PIPELINE
-"The engine finds. The vault seals. Gemma narrates. Every tier is labelled."
-```
+`THE AI READS AND EXPLAINS. THE ENGINE CHECKS SOURCE PRESENCE. IDENTIFIABLE HUMANS REVIEW AND RELEASE. THE COURT DECIDES.`

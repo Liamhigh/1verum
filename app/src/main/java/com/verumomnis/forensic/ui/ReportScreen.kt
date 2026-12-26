@@ -290,6 +290,7 @@ fun ReportScreen(
         if (state.g3Candidates.isNotEmpty()) {
             G3CandidateCard(state, viewModel)
         }
+        ConstitutionalReviewCard(state, viewModel)
 
         val report = state.report
         if (report == null) {

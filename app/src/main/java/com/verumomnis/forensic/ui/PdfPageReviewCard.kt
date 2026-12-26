@@ -128,7 +128,7 @@ fun PdfPageReviewCard(state: UiState, viewModel: VerumViewModel) {
                 }
                 Text(attemptLabel, color = if (it.cancelled) VoGold else VoAccentBlue, fontSize = 10.sp)
             }
-            VerumSecondaryButton(label = "Review pages: ${record.fileName}", enabled = !busy,
+            VerumSecondaryButton(label = "Review pages: ${com.verumomnis.forensic.pdf.SealedOutputNames.cleanDisplayPdfName(record.fileName)}", enabled = !busy,
                 onClick = { reviewPage = null; review = record }, modifier = Modifier.fillMaxWidth())
             if (attempt != null) {
                 val stage = recovery?.stage ?: PdfRetryRecoveryStage.EXTRACTION_ONLY

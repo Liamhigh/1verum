@@ -58,7 +58,7 @@ object EvidenceTextQuality {
                 .containsMatchIn(value)) return false
         if (Regex("""^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:table of contents|contents|claim [ab]:|thesis:|antithesis:|synthesis:)""")
                 .containsMatchIn(value)) return false
-        return Regex("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|stated|states|told|paid|received|signed|proceeded|collapsed|completed|binding|available|owns|owned|purchased|acquired)\b""")
+        return Regex("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|stated|states|told|paid|received|signed|proceeded|fell|collapsed|completed|binding|available|owns|owned|purchased|acquired)\b""")
             .containsMatchIn(value)
     }
 
@@ -86,7 +86,7 @@ object EvidenceTextQuality {
         // compensable goodwill interest, criminal intent, or inconsistent facts.
         // Require opposing assertions, not that legal inference.
         // Names/headings cannot be one side of a factual contradiction.
-        val predicate = Regex("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|told|paid|received|signed|proceeded|collapsed|completed|binding|available)\b""", RegexOption.IGNORE_CASE)
+        val predicate = Regex("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|told|paid|received|signed|proceeded|fell|collapsed|completed|binding|available)\b""", RegexOption.IGNORE_CASE)
         if (!predicate.containsMatchIn(a) || !predicate.containsMatchIn(b)) return false
         val failedTransaction = Regex("""\b(?:deal|transaction)\s+(?:fell through|collapsed|did not proceed)\b""", RegexOption.IGNORE_CASE)
         val completedTransaction = Regex("""\b(?:completed|finalised|finalized|proceeded with)\s+(?:(?:the|that)\s+)?(?:deal|transaction)\b""", RegexOption.IGNORE_CASE)

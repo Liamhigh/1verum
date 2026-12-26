@@ -199,6 +199,24 @@ fun SealDocumentScreen(
                 !state.sealPdfLoading && state.sealResult == null) {
             SealingModeSelector(selected = state.sealMode, onSelect = viewModel::setSealMode)
             if (state.sealMode == "forensic") {
+                var selectedTrack by remember { mutableStateOf(com.verumomnis.forensic.engine.ai.LegalTrackSelection.current) }
+                Spacer(Modifier.height(14.dp))
+                Label("Legal track — kept separate in every document")
+                ModeCard(
+                    icon = Icons.Filled.Shield,
+                    title = "Civil track",
+                    body = "Civil extraction and civil contradictions only. Criminal-track content is never borrowed into this document.",
+                    active = selectedTrack == "CIVIL",
+                    onClick = { selectedTrack = "CIVIL"; com.verumomnis.forensic.engine.ai.LegalTrackSelection.set("CIVIL") }
+                )
+                Spacer(Modifier.height(8.dp))
+                ModeCard(
+                    icon = Icons.Filled.Shield,
+                    title = "Criminal track",
+                    body = "Criminal extraction and criminal contradictions only. Findings are stated as fact once verified; verdicts belong to the court.",
+                    active = selectedTrack == "CRIMINAL",
+                    onClick = { selectedTrack = "CRIMINAL"; com.verumomnis.forensic.engine.ai.LegalTrackSelection.set("CRIMINAL") }
+                )
                 Spacer(Modifier.height(14.dp))
                 CaseVenueSelector(
                     selectedVenueCode = state.selectedVenueCode,
@@ -341,7 +359,7 @@ fun SealDocumentScreen(
             }
             if (state.sealPipeline.any { it.status != SealPipelineStepStatus.PENDING } || state.sealBusy) {
                 Spacer(Modifier.height(24.dp))
-                PipelineSection(state.sealPipeline)
+                PipelineSection(state.sealPipeline, showForensicStep = !state.sealForensicRequested)
             }
             if (state.sealForensicRequested) {
                 ForensicScanStatus(state = state, onOpenReport = onNavigateReport,
@@ -553,7 +571,7 @@ private fun SealingModeSelector(selected: String, onSelect: (String) -> Unit) {
         ModeCard(
             icon = Icons.Filled.Search,
             title = "Seal document with forensic report",
-            body = "Everything above, plus on-device Nine-Brain analysis and a separate sealed forensic report PDF. Document content stays on your device.",
+            body = "Everything above, plus Hybrid Protocol analysis: AI as paralegal under Constitution v8.0 reads the sealed input, the deterministic engine verifies quotations and file structure, and human review completes findings. Content stays on your device.",
             active = selected == "forensic",
             onClick = { onSelect("forensic") }
         )
@@ -862,7 +880,7 @@ private fun PasswordSection(
         ) {
             Checkbox(
                 checked = enabled,
-                onCheckedChange = { onToggle(it); expanded = it },
+                onCheckedChange = { onToggle(it); expanded = !enabled },
                 colors = CheckboxDefaults.colors(checkedColor = VoGold, checkmarkColor = VoBackground, uncheckedColor = VoBorder)
             )
             Spacer(Modifier.width(6.dp))
@@ -984,19 +1002,19 @@ private fun SealButton(label: String, enabled: Boolean, busy: Boolean, onClick: 
 }
 
 @Composable
-private fun PipelineSection(pipeline: List<SealPipelineStep>) {
+private fun PipelineSection(pipeline: List<SealPipelineStep>, showForensicStep: Boolean = true) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(VoSurfaceAlt.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .border(1.dp, VoBorder.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-            .padding(16.dp)
+            .padding(12.dp)
     ) {
-        Text("Sealing Pipeline", fontFamily = Cormorant, fontSize = 20.sp, color = VoHeading)
-        Spacer(Modifier.height(14.dp))
-        pipeline.forEach { step ->
+        Text("Sealing Pipeline", fontFamily = Cormorant, fontSize = 18.sp, color = VoHeading)
+        Spacer(Modifier.height(8.dp))
+        pipeline.filter { showForensicStep || it.name != "Forensic report" }.forEach { step ->
             PipelineStepRow(step)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -1017,16 +1035,16 @@ private fun PipelineStepRow(step: SealPipelineStep) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
-                    .border(2.dp, iconColor, RoundedCornerShape(12.dp)),
+                    .size(22.dp)
+                    .border(1.5.dp, iconColor, RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(icon, color = iconColor, fontSize = 12.sp)
+                Text(icon, color = iconColor, fontSize = 11.sp)
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column {
-                Text(step.name, color = VoTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(step.detail, color = VoAccentBlue, fontSize = 11.sp)
+                Text(step.name, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(step.detail, color = VoAccentBlue, fontSize = 10.5.sp, lineHeight = 14.sp)
             }
         }
     }

@@ -43,6 +43,6 @@ class LinkedDocumentVaultUiTest {
         compose.onNodeWithText("Seal certificate not saved").performScrollTo().assertExists()
         compose.onNodeWithText("Timestamp proof not saved").performScrollTo().assertExists()
         compose.onNodeWithText("Create or retry report PDF").performScrollTo().assertExists()
-        compose.onRoot().captureRoboImage("build/screenshots/linked-document-vault.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/linked-document-vault.png")
     }
 }

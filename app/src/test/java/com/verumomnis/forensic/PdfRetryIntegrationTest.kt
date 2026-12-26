@@ -7,7 +7,9 @@ import com.verumomnis.forensic.model.PageReadStatus.*
 import com.verumomnis.forensic.pdf.SealedOutputNames
 import com.verumomnis.forensic.vault.EvidenceVault
 import kotlinx.serialization.json.Json
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,6 +34,15 @@ class PdfRetryIntegrationTest {
         PageExtraction(2, FAILED, "page_render_or_ocr_failed", ocrAttempted = true),
         PageExtraction(3, SKIPPED, "ocr_page_limit")
     ))
+
+    @Before @After fun resetFileProviderRootCache() {
+        // AndroidX caches roots by authority across Robolectric tests, while each
+        // test receives a fresh application/cache directory. Clear that process
+        // cache so no share URI can point at the preceding test's root.
+        val cache = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+        cache.isAccessible = true
+        (cache.get(null) as MutableMap<*, *>).clear()
+    }
     private fun source(vault: EvidenceVault, previous: PdfExtractionCoverage = coverage): DocumentExtractionCoverage {
         val hash = vault.preservePdfSource(bytes)
         vault.storePdfExtraction("DOC001", "original.pdf", hash, previous)
@@ -66,11 +77,17 @@ class PdfRetryIntegrationTest {
         )), now).findings, "Original", now)
         val originalReportFile = vault.storeReport(old)
         vault.storeSealedReport("prior-sealed.pdf", "synthetic prior sealed bytes".toByteArray())
-        val before = root.walkTopDown().filter { it.isFile }.associate { it.relativeTo(root).path to Sha512.hash(it) }
+        val manifestFile = File(vault.findings, "integrity_manifest.json")
+        val manifestBefore = manifestFile.readLines()
+        val before = root.walkTopDown().filter { it.isFile && it != manifestFile }
+            .associate { it.relativeTo(root).path to Sha512.hash(it) }
 
         val first = service(vault).retry(source, listOf(2), old.reference, now)
         val second = service(vault).retry(first.record, listOf(3), old.reference, now.plusSeconds(1))
         before.forEach { (path, hash) -> assertEquals("Must retain $path", hash, Sha512.hash(File(root, path))) }
+        val manifestAfter = manifestFile.readLines()
+        assertTrue(manifestAfter.size >= manifestBefore.size)
+        assertEquals("Existing integrity entries are append-only", manifestBefore, manifestAfter.take(manifestBefore.size))
         assertEquals(old.body, Json.decodeFromString(ForensicReport.serializer(), originalReportFile.readText()).body)
         val firstReport = requireNotNull(first.report)
         assertTrue(first.canSharePair)

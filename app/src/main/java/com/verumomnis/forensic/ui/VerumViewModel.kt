@@ -21,9 +21,14 @@ import com.verumomnis.forensic.core.DeviceTier
 import com.verumomnis.forensic.core.Llm
 import com.verumomnis.forensic.core.LlmRole
 import com.verumomnis.forensic.core.ModelLoader
+import com.verumomnis.forensic.engine.ai.Candidate
+import com.verumomnis.forensic.engine.ai.ConstitutionalReviewStore
+import com.verumomnis.forensic.engine.ai.ReviewResult
 import com.verumomnis.forensic.engine.llm.Gemma3NativeReportWriter
 import com.verumomnis.forensic.engine.llm.LlamaModel
 import com.verumomnis.forensic.engine.llm.ModelCatalog
+import com.verumomnis.forensic.engine.llm.SharedModelHolder
+import com.verumomnis.forensic.engine.llm.ModelAutoProvisioner
 import com.verumomnis.forensic.engine.llm.ModelDownloadManager
 import com.verumomnis.forensic.llm.Gemma3RuntimeProvider
 import com.verumomnis.forensic.llm.LlamaCppGemma3Runtime
@@ -82,6 +87,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -378,6 +384,7 @@ class VerumViewModel(
     @Volatile private var disposed = false
 
     private val documents = mutableListOf<EvidenceDocument>()
+    private var activeCaseName: String = "Matter"
     private val audios = mutableListOf<AudioEvidence>()
     private val medias = mutableListOf<MediaEvidence>()
     private val harassmentMonitor = AntiHarassmentMonitor()
@@ -409,7 +416,7 @@ class VerumViewModel(
                 // Whichever variant is on disk — the slot may hold either size.
                 val spec = ModelCatalog.variantsForName(llm.name)
                     .firstOrNull { modelDownloadManager.isVerified(it) } ?: continue
-                val loaded = LlamaModel.load(modelDownloadManager.modelFile(spec), llm.name) ?: continue
+                val loaded = SharedModelHolder.getOrLoad(modelDownloadManager.modelFile(spec), nCtx = 24576) ?: continue
                 if (llm.role == LlmRole.REPORT_WRITER) reportWriterModel = loaded
                 if (llm.name == communicatorName) communicatorModel = loaded
                 _state.update {
@@ -418,6 +425,12 @@ class VerumViewModel(
                         modelDownloadProgress = it.modelDownloadProgress + (llm.name to 1f)
                     )
                 }
+            }
+            if (reportWriterModel == null && communicatorModel == null) {
+                // Manual/legacy side-loading uses one instance as well; MainActivity
+                // deliberately does not open a second copy before this ViewModel runs.
+                LlamaCppGemma3Runtime.discover(getApplication<Application>().filesDir)
+                    ?.let { Gemma3RuntimeProvider.runtime = it }
             }
             adoptFallbackCommunicator()
             installHybridEngineRuntime()
@@ -454,9 +467,46 @@ class VerumViewModel(
      * forensic work); the communicator is used when it is the only one loaded.
      * The SAME loaded instance is wrapped — never a second copy of the weights.
      */
+    private var autoReadyAnnounced = false
+
+    /**
+     * Installing/opening the APK automatically provisions the one on-device AI model via
+     * WorkManager (network-constrained, SHA-256 verified) and adopts the shared loaded
+     * instance into this ViewModel without loading a second copy of the weights.
+     */
+    private fun observeAutoModelProvisioning() {
+        runCatching { ModelAutoProvisioner.enqueueAutoDownload(getApplication<Application>()) }
+        viewModelScope.launch {
+            ModelAutoProvisioner.status.collect { st ->
+                val spec = ModelCatalog.forName("LFM3") ?: return@collect
+                val llmName = spec.displayName
+                if (st.state == com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.RUNNING) {
+                    _state.update { it.copy(modelDownloadProgress = it.modelDownloadProgress + (llmName to st.progress)) }
+                } else if (st.isReady) {
+                    SharedModelHolder.currentModel()?.let { shared ->
+                        if (reportWriterModel == null) reportWriterModel = shared
+                        if (communicatorModel == null) communicatorModel = shared
+                    }
+                    _state.update {
+                        it.copy(
+                            modelsLoaded = it.modelsLoaded + llmName,
+                            modelDownloadProgress = it.modelDownloadProgress + (llmName to 1f)
+                        )
+                    }
+                    adoptFallbackCommunicator()
+                    installHybridEngineRuntime()
+                    if (!autoReadyAnnounced) {
+                        autoReadyAnnounced = true
+                        postAi("Verum Omnis is loaded and ready.")
+                    }
+                }
+            }
+        }
+    }
+
     private fun installHybridEngineRuntime() {
-        val model = reportWriterModel ?: communicatorModel ?: return
-        Gemma3RuntimeProvider.runtime = LlamaCppGemma3Runtime.wrap(model)
+        val model = reportWriterModel ?: communicatorModel ?: SharedModelHolder.currentModel() ?: return
+        Gemma3RuntimeProvider.runtime = LlamaCppGemma3Runtime.wrap(model, SharedModelHolder.MODEL_PUBLIC_NAME)
     }
 
     fun downloadAndLoadModels() {
@@ -471,7 +521,7 @@ class VerumViewModel(
                 val file = modelDownloadManager.download(spec) { progress ->
                     _state.update { it.copy(modelDownloadProgress = it.modelDownloadProgress + (llm.name to progress)) }
                 }
-                val loaded = file?.let { LlamaModel.load(it, llm.name) }
+                val loaded = file?.let { SharedModelHolder.getOrLoad(it, nCtx = 24576) }
                 if (loaded == null) {
                     postAi(
                         "The on-device forensic model failed to download or verify. " +
@@ -511,7 +561,7 @@ class VerumViewModel(
         }
     }
 
-    /** Mirrors the PHR3/G4 system prompt (ON_DEVICE_LLM_ARCHITECTURE.md section 8). */
+    /** Shared-model communication contract in ON_DEVICE_LLM_ARCHITECTURE.md. */
     private fun buildCommunicatorPrompt(query: String, findings: ForensicFindings?): String = buildString {
         // Identity stated as fact, because the model cannot be trained to know it.
         // Given only a job description ("the forensic evidence communicator for
@@ -579,6 +629,7 @@ class VerumViewModel(
         initializeIdentity()
         configureDevice(detectDeviceRamGb())
         loadInstalledModels()
+        observeAutoModelProvisioning()
         if (seedSampleCase) seedSampleCase()
 
         // The case record persists. A matter runs for months, so the thread of
@@ -792,8 +843,12 @@ class VerumViewModel(
                     report = report,
                     scanResult = scan?.let { saved ->
                         ScanResult(
-                            saved.findings, saved.seal,
-                            com.verumomnis.forensic.engine.contradiction.G3CandidateRegistry.restore(saved.candidates)
+                            findings = saved.findings,
+                            seal = saved.seal,
+                            g3Registry = com.verumomnis.forensic.engine.contradiction.G3CandidateRegistry.restore(saved.candidates),
+                            constitutionalAiResult = saved.constitutionalAi,
+                            constitutionalAiStatus = saved.constitutionalAiStatus,
+                            constitutionalAiJsonPath = saved.constitutionalAiJsonPath
                         )
                     },
                     findingsJsonPath = report?.findingsJsonPath.orEmpty(),
@@ -1132,13 +1187,9 @@ class VerumViewModel(
     fun configureDevice(ramGb: Int) {
         val models = ModelLoader.loadModels(ramGb)
         val communicator = ModelLoader.communicator(models)
-        val prompt = when {
-            communicator.name == "Gemma 4" && communicator.flagship ->
-                ConstitutionalPrompt.communicatorFlagship()
-            communicator.name == "Phi-3" ->
-                ConstitutionalPrompt.communicatorStandard()
-            else ->
-                ConstitutionalPrompt.coreDirective()
+        val prompt = when (communicator.name) {
+            "LFM3", "MiniCPM5" -> ConstitutionalPrompt.communicatorStandard()
+            else -> ConstitutionalPrompt.coreDirective()
         }
         _state.update {
             it.copy(
@@ -1403,7 +1454,8 @@ class VerumViewModel(
         getApplication<Application>().cacheDir,
         pdfPageRetry,
         reportPdfWriter,
-        signReport = { it.copy(seal = signAndUpdateSeal(it.seal)) }
+        signReport = { it.copy(seal = signAndUpdateSeal(it.seal)) },
+        constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(getApplication())
     )
 
     @Synchronized
@@ -2708,6 +2760,7 @@ class VerumViewModel(
     }
 
     fun runScan(now: Instant = Instant.now(), caseName: String = "Matter") {
+        activeCaseName = caseName
         if (documents.isEmpty() && audios.isEmpty() && medias.isEmpty()) {
             _state.update { it.copy(scanLog = "No evidence to scan. Upload documents first.") }
             return
@@ -2717,7 +2770,8 @@ class VerumViewModel(
             documents, audios, medias, now,
             vault = vault,
             caseName = caseName,
-            selectedVenueCode = _state.value.selectedVenueCode
+            selectedVenueCode = _state.value.selectedVenueCode,
+            constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(getApplication())
         )
         val findingsJsonName = FindingsJsonEmitter.findingsFileName(caseName, now)
         val findingsJsonPath = java.io.File(vault.findings, findingsJsonName).absolutePath
@@ -2758,6 +2812,48 @@ class VerumViewModel(
                 )
             )
         }
+    }
+
+    fun saveConstitutionalReview(candidate: Candidate, review: ReviewResult) {
+        val manifest = _state.value.scanResult?.constitutionalAiResult?.manifest ?: run {
+            _state.update { it.copy(scanLog = "Run the AI extraction before saving a review.") }
+            return
+        }
+        try {
+            val file = ConstitutionalReviewStore.save(
+                vault = vault,
+                candidate = candidate,
+                sourceDocumentSha512 = manifest.sourceDocumentSha512,
+                pageTextSha512 = manifest.pageTextSha512,
+                review = review,
+                recordedAt = review.reviewedAt
+            )
+            _state.update {
+                it.copy(scanLog = "Source-bound human review saved as ${file.name}. Apply saved reviews to rerun the checks.")
+            }
+        } catch (error: Exception) {
+            _state.update {
+                it.copy(scanLog = "Review was not saved: ${error.message ?: error.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun applyConstitutionalReviews() {
+        if (documents.isEmpty() && audios.isEmpty() && medias.isEmpty()) {
+            _state.update {
+                it.copy(scanLog = "Reopen the original evidence before applying reviews to a restored report.")
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                report = null,
+                reportPdfFile = null,
+                reportPdfError = "",
+                scanLog = "Applying persisted human reviews and rerunning constitutional AI checks…"
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) { runScan(Instant.now(), activeCaseName) }
     }
 
     fun generateReport(
@@ -2806,7 +2902,9 @@ class VerumViewModel(
             publicKeyFingerprint = device?.publicKeyFingerprint ?: "",
             findingsJsonPath = _state.value.findingsJsonPath,
             narrativeWriter = narrativeWriter,
-            judicialFindings = judicialFindings
+            judicialFindings = judicialFindings,
+            constitutionalAi = _state.value.scanResult?.constitutionalAiResult,
+            constitutionalAiStatus = _state.value.scanResult?.constitutionalAiStatus ?: "NOT_RUN"
         )
 
         // If research exists, append the human-readable research summary to the
@@ -3181,9 +3279,11 @@ class VerumViewModel(
             type = "affidavit",
             content = "From: AllFuels\n" +
                 "Sworn before the Constitutional Court (CCT237/20, para 27): operators have no compensable goodwill.\n" +
-                "The MOU was never countersigned by AllFuels.\n" +
+                "The MOU was not countersigned by AllFuels.\n" +
+                "The affidavit has no jurat and no oath.\n" +
                 "We comply with PPA requirements in all franchise matters.\n" +
-                "Gary was grateful and agreed to exit gracefully."
+                "Gary was grateful and agreed to exit gracefully.\n" +
+                "The petroleum export deal fell through."
         )
         ingestText(
             fileName = "contemporaneous_record.txt",
@@ -3194,7 +3294,10 @@ class VerumViewModel(
                 "AllFuels collected rent under the binding MOU terms for 7 years.\n" +
                 "The lease was presented as binding to Gary.\n" +
                 "There was no Section 12B referral to Gary Highcock.\n" +
-                "Gary was non-committal and negotiated for more time; three executives removed his only witness."
+                "Gary was non-committal and negotiated for more time; three executives removed his only witness.\n" +
+                "Kevin's Export proceeded with the deal.\n" +
+                "The MOU was countersigned by AllFuels.\n" +
+                "The goodwill has value."
         )
         addAudioNote()
         addPhotoNote()
@@ -3224,7 +3327,7 @@ class VerumViewModel(
             [00:18] Speaker B: Calm down. It's just business.
             [00:22] Speaker A: You took everything. The site, the goodwill... my wife left.
             [00:28] Speaker B: The goodwill has no value. You know that.
-            [00:33] Speaker A: Then why did you make me sign the forfeiture clause? Why did I pay R3.8 million?
+            [00:33] Speaker A: You made me sign the forfeiture clause. I paid R3.8 million for the goodwill.
             [00:39] Speaker B: That was for the extension. Different thing entirely.
         """.trimIndent()
         val audio = ForensicService.ingestAudio(

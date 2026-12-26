@@ -42,6 +42,6 @@ class PdfCoverageScreenshotTest {
         compose.setContent { VerumOmnisTheme { ReportScreen(vm.state.value, vm) } }
         compose.onAllNodesWithText("WARNING — incomplete PDF coverage.", substring = true)[0]
             .performScrollTo().assertIsDisplayed()
-        compose.onRoot().captureRoboImage("build/screenshots/pdf-coverage-warning.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/pdf-coverage-warning.png")
     }
 }

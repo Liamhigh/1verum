@@ -29,18 +29,17 @@ class ConstitutionalPromptTest {
     }
 
     @Test
-    fun reportWriterPromptNamesGemma3() {
+    fun reportWriterPromptNamesSharedModel() {
         val prompt = ConstitutionalPrompt.reportWriter()
-        assertTrue(prompt.contains("Gemma 3"))
+        assertTrue(prompt.contains("LFM3"))
         assertTrue(prompt.contains("forensic report writer"))
     }
 
     @Test
-    fun communicatorPromptsDifferByTier() {
+    fun communicatorRolesShareOnePromptAndOneModel() {
         val standard = ConstitutionalPrompt.communicatorStandard()
         val flagship = ConstitutionalPrompt.communicatorFlagship()
-        assertTrue(standard.contains("Phi-3"))
-        assertTrue(flagship.contains("Gemma 4"))
-        assertTrue(flagship.contains("flagship"))
+        assertTrue(standard.contains("LFM3"))
+        assertEquals(standard, flagship)
     }
 }

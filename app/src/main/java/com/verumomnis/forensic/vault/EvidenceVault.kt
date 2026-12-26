@@ -148,6 +148,52 @@ class EvidenceVault(
         return target to hash
     }
 
+    fun hasEvidence(fileName: String): Boolean = evidenceFile(fileName).isFile
+
+    /** Preserve any original under its content identity, without replacing an existing slot. */
+    @Synchronized
+    fun preserveOriginal(bytes: ByteArray): String {
+        val hash = Sha512.hash(bytes)
+        val name = "original_$hash"
+        if (!hasEvidence(name)) storeEvidence(name, bytes)
+        check(authenticateStoredHash(name) == hash) { "Content-addressed original failed authentication." }
+        return hash
+    }
+
+    /** Streaming counterpart for large imports; the declared ingestion hash is also checked. */
+    @Synchronized
+    fun preserveOriginal(file: File, expectedSha512: String? = null): String {
+        require(file.isFile) { "Original document not found: ${file.path}" }
+        val hash = Sha512.hash(file)
+        if (expectedSha512 != null) {
+            check(hash.equals(expectedSha512, ignoreCase = true)) {
+                "Original bytes do not match the declared ingestion SHA-512."
+            }
+        }
+        val name = "original_$hash"
+        if (!hasEvidence(name)) {
+            check(storeEvidenceStreaming(name, file.inputStream()).second == hash) {
+                "Content-addressed streaming hash mismatch."
+            }
+        }
+        check(authenticateStoredHash(name) == hash) { "Content-addressed original failed authentication." }
+        return hash
+    }
+
+    private fun authenticateStoredHash(fileName: String): String {
+        val file = evidenceFile(fileName)
+        require(file.isFile) { "Evidence not found: $fileName" }
+        val current = if (VaultEncryption.isEncryptedEvidence(file)) {
+            VaultEncryption.hashEvidence(file, keyProvider())
+        } else {
+            Sha512.hash(file)
+        }
+        expectedHash(fileName)?.let { expected ->
+            check(current == expected) { "Evidence integrity check failed: $fileName" }
+        }
+        return current
+    }
+
     /** Original-byte length, excluding the fixed AES-GCM evidence framing. */
     fun evidenceSize(fileName: String): Long {
         val file = evidenceFile(fileName)
@@ -172,6 +218,17 @@ class EvidenceVault(
             check(Sha512.hash(plaintext) == expected) { "Evidence integrity check failed: $fileName" }
         }
         return plaintext
+    }
+
+    /** Reads an original by vault-relative provenance path and authenticates vaulted evidence. */
+    fun readDocumentBytes(path: String): ByteArray {
+        val file = resolveDocumentPath(path)
+        require(file.isFile) { "Original document not found: $path" }
+        return if (file.canonicalFile.parentFile == evidenceRaw.canonicalFile) {
+            readEvidence(file.name)
+        } else {
+            file.readBytes()
+        }
     }
 
     /**
@@ -284,9 +341,9 @@ class EvidenceVault(
         require(sha512.matches(Regex("[a-fA-F0-9]{128}")))
         val existing = listPdfExtractions().filter { it.sha512 == sha512 }
         val revision = existing.maxOfOrNull { it.revision }?.plus(1) ?: 0
-        val record = com.verumomnis.forensic.model.DocumentExtractionCoverage(
+        val record = withPageTextHashes(com.verumomnis.forensic.model.DocumentExtractionCoverage(
             evidenceId, fileName, sha512, coverage, revision, clock().toString()
-        )
+        ))
         val original = File(findings, "pdf_extraction_${sha512}.json")
         // Re-import may repair unknown counts or legacy missing page text. Keep both
         // snapshots instead of silently discarding the repair or rewriting history.
@@ -294,6 +351,14 @@ class EvidenceVault(
             else File(findings, "pdf_extraction_${sha512}_${java.util.UUID.randomUUID()}.json")
         writePdfCoverage(target, record)
     }
+
+    private fun withPageTextHashes(
+        record: com.verumomnis.forensic.model.DocumentExtractionCoverage
+    ): com.verumomnis.forensic.model.DocumentExtractionCoverage = record.copy(
+        pageTextSha512 = record.coverage.pages.associate { page ->
+            page.page to Sha512.hash(page.extractedText.orEmpty())
+        }
+    )
 
     private fun writePdfCoverage(target: File, record: com.verumomnis.forensic.model.DocumentExtractionCoverage) {
         val json = Json { encodeDefaults = true }.encodeToString(
@@ -309,7 +374,7 @@ class EvidenceVault(
         val id = requireNotNull(record.coverage.retryAttempt).id
         require(id.matches(Regex("[A-Za-z0-9-]+")) && record.sha512.matches(Regex("[a-fA-F0-9]{128}")))
         val revision = (listPdfExtractions().filter { it.sha512 == record.sha512 }.maxOfOrNull { it.revision } ?: -1) + 1
-        val saved = record.copy(revision = revision, recordedAt = clock().toString())
+        val saved = withPageTextHashes(record.copy(revision = revision, recordedAt = clock().toString()))
         writePdfCoverage(File(findings, "pdf_retry_${record.sha512}_$id.json"), saved)
         return saved
     }

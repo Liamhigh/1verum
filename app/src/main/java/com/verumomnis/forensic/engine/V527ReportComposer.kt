@@ -431,30 +431,46 @@ object V527ReportComposer {
         )
     }
 
+    /**
+     * One engine-verified current statutory provision used for screening only.
+     * [jurisdiction], [provision] and [scope] are the fields the v2.1 prompt's VERIFIED STATUTE TABLE prints.
+     */
+    data class VerifiedStatute(
+        val jurisdiction: String,
+        val provision: String,
+        val scope: String,
+        internal val question: String,
+        internal val keys: List<String>
+    )
+
+    private val VERIFIED_STATUTES = listOf(
+        VerifiedStatute("UAE", "Federal Decree-Law 32/2021 (Commercial Companies), Arts 22, 84, 92(2) and 100", "Management standards, accountability, information and meeting protections", "Whether management and partner-information duties under these provisions bear on the anchored corporate record once native minutes and registry records are produced.", listOf("share", "director", "meeting", "moa")),
+        VerifiedStatute("UAE", "Federal Decree-Law 31/2021 (Crimes and Penalties), Art 451", "Fraudulent misrepresentation and deceptive conduct elements", "Whether representations and underlying transaction records raise any issue requiring criminal-jurisdiction assessment once native shipping and bank records are produced.", listOf("invoice", "payment", "fraud", "order")),
+        VerifiedStatute("UAE", "Federal Decree-Law 34/2021 (Cybercrimes)", "Protection of electronic systems and data", "Whether any documented electronic-data access or interference issue falls for assessment once native platform audit logs and device records are obtained.", listOf("access", "data", "archive", "email")),
+        VerifiedStatute("UAE", "Federal Decree-Law 42/2023 (Commercial Fraud)", "Commercial fraud provisions in trade transactions", "Whether invoicing or trade-representation evidence engages commercial-fraud screening once original trade documents are verified.", listOf("invoice", "contract", "trade", "goods")),
+        VerifiedStatute("South Africa", "Companies Act 71 of 2008, sections 76 and 163", "Standards of directors' conduct and relief from unfairly prejudicial conduct", "Whether the documented governance events bear on directors' conduct or relief provisions under South African company law once applicable entity jurisdiction is confirmed.", listOf("share", "director", "board", "meeting")),
+        VerifiedStatute("South Africa", "Electronic Communications and Transactions Act 25 of 2002 (ECTA), sections 11 to 13 and 22", "Legal recognition of data messages, electronic signatures and electronic agreements", "What evidentiary weight attaches to the electronic messages and electronic agreements after native metadata and authentication records are verified.", listOf("email", "whatsapp", "electronic", "signed")),
+        VerifiedStatute("South Africa", "Cybercrimes Act 19 of 2020", "Unlawful access, interception and interference with data", "Whether native logs and original message metadata establish any unauthorised data-access issue within South African jurisdiction.", listOf("access", "data", "archive", "screenshot"))
+    )
+
+    /** The verified statute table rows, in the same order the V5.2.7 report lists them (no jurisdiction filter). */
+    fun verifiedStatutes(): List<VerifiedStatute> = VERIFIED_STATUTES
+
     private fun jurisdictionRows(pageTexts: Map<Int, String>, jurisdictionLabel: String): List<List<String>> {
-        data class Stat(val jur: String, val prov: String, val scope: String, val q: String, val keys: List<String>)
-        val all = listOf(
-            Stat("UAE", "Federal Decree-Law 32/2021 (Commercial Companies), Arts 22, 84, 92(2) and 100", "Management standards, accountability, information and meeting protections", "Whether management and partner-information duties under these provisions bear on the anchored corporate record once native minutes and registry records are produced.", listOf("share", "director", "meeting", "moa")),
-            Stat("UAE", "Federal Decree-Law 31/2021 (Crimes and Penalties), Art 451", "Fraudulent misrepresentation and deceptive conduct elements", "Whether representations and underlying transaction records raise any issue requiring criminal-jurisdiction assessment once native shipping and bank records are produced.", listOf("invoice", "payment", "fraud", "order")),
-            Stat("UAE", "Federal Decree-Law 34/2021 (Cybercrimes)", "Protection of electronic systems and data", "Whether any documented electronic-data access or interference issue falls for assessment once native platform audit logs and device records are obtained.", listOf("access", "data", "archive", "email")),
-            Stat("UAE", "Federal Decree-Law 42/2023 (Commercial Fraud)", "Commercial fraud provisions in trade transactions", "Whether invoicing or trade-representation evidence engages commercial-fraud screening once original trade documents are verified.", listOf("invoice", "contract", "trade", "goods")),
-            Stat("South Africa", "Companies Act 71 of 2008, sections 76 and 163", "Standards of directors' conduct and relief from unfairly prejudicial conduct", "Whether the documented governance events bear on directors' conduct or relief provisions under South African company law once applicable entity jurisdiction is confirmed.", listOf("share", "director", "board", "meeting")),
-            Stat("South Africa", "Electronic Communications and Transactions Act 25 of 2002 (ECTA), sections 11 to 13 and 22", "Legal recognition of data messages, electronic signatures and electronic agreements", "What evidentiary weight attaches to the electronic messages and electronic agreements after native metadata and authentication records are verified.", listOf("email", "whatsapp", "electronic", "signed")),
-            Stat("South Africa", "Cybercrimes Act 19 of 2020", "Unlawful access, interception and interference with data", "Whether native logs and original message metadata establish any unauthorised data-access issue within South African jurisdiction.", listOf("access", "data", "archive", "screenshot"))
-        )
+        val all = VERIFIED_STATUTES
         val jurFilter = jurisdictionLabel.lowercase()
         val selected = all.filter { s ->
             if (jurFilter.isBlank()) true
             else when {
-                jurFilter.contains("uae") || jurFilter.contains("emirates") || jurFilter.contains("rakez") -> s.jur == "UAE"
-                jurFilter.contains("south africa") || jurFilter.contains("saps") -> s.jur == "South Africa"
+                jurFilter.contains("uae") || jurFilter.contains("emirates") || jurFilter.contains("rakez") -> s.jurisdiction == "UAE"
+                jurFilter.contains("south africa") || jurFilter.contains("saps") -> s.jurisdiction == "South Africa"
                 else -> true
             }
         }.ifEmpty { all }
         return selected.map { s ->
             val pages = pageTexts.filterValues { txt -> s.keys.any { k -> txt.contains(k, ignoreCase = true) } }.keys.sorted().take(8)
             val pagesLabel = if (pages.isEmpty()) "Human review required (no keyword page anchor)" else pages.joinToString(", ") { "PDF page: $it" }
-            listOf(s.jur, s.prov, s.scope, pagesLabel, s.q)
+            listOf(s.jurisdiction, s.provision, s.scope, pagesLabel, s.question)
         }
     }
 

@@ -377,7 +377,7 @@ object ForensicService {
                     constitution = snap,
                     documents = uniqueDocs,
                     model = object : com.verumomnis.forensic.engine.ai.ConstitutionalAiModel {
-                        override val modelId: String = "UNAVAILABLE_ON_DEVICE_MODEL"
+                        override val modelId: String = com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.NO_MODEL_ID
                         override fun extract(request: com.verumomnis.forensic.engine.ai.ExtractionRequest) =
                             com.verumomnis.forensic.engine.ai.ModelExtractionBatch(
                                 failure = "ON_DEVICE_AI_MODEL_UNAVAILABLE: $aiFailureStatus"

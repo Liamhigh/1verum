@@ -239,7 +239,7 @@ object V527IntegrityAudit {
             byDenominator.isEmpty() -> "No embedded fractional seal counters detected"
             else -> "Embedded page counters sequential within each seal layer (${byDenominator.keys.sorted().joinToString(", ")} page layer denominators checked)"
         }
-        summary += "B2 SEAL AUDIT: $n PDF page(s) audited — ${allSeals.size} distinct page-level/component seal ID(s) observed (${allSeals.take(12).joinToString(", ")}); $eofCount %%EOF marker(s); Producer \"${producer ?: "not stated"}\"; Creator \"${creator ?: "not stated"}\"; CreationDate ${creationText ?: "not stated"}; ModDate ${modificationText ?: "not stated"}."
+        summary += "B2 SEAL AUDIT: $n PDF page(s) audited — ${allSeals.size} distinct page-level/component seal ID(s) observed${if (allSeals.isEmpty()) "" else allSeals.take(12).joinToString(", ", " (", ")")}; end-of-file markers: $eofCount; Producer \"${producer ?: "not stated"}\"; Creator \"${creator ?: "not stated"}\"; CreationDate ${creationText ?: "not stated"}; ModDate ${modificationText ?: "not stated"}."
         summary += "B2 SEAL RANGE COUNT: ${ranges.size} contiguous seal-range row(s) recorded for the report integrity table; $counterSummary."
         return AuditResult(ranges, indicators, summary, outerFromSubject ?: allSeals.firstOrNull(), counterSummary)
     }

@@ -187,6 +187,15 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-020: Faults in the First Fast Report from a Phone — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED
+- **Description of the faults:** Two passages that agreed were printed as a contradiction, because a refusal in one sentence was read as denying the request in another. A person named on one side of a pair was named as the speaker of both. The timeline was out of order, without pages, stopped at 40 entries, repeated copies and gave bare "Date:" lines. Pairs were printed while three counts said 0. A report made without AI also said that the AI had read part of the file. Where the record named two countries only one country's law was listed. Notes stood up to three times, text was cut in the middle of words, the rule between indicators ran through their headings and a label on the cover was cut.
+- **Fix description:** `EvidenceTextQuality` compares denial only in the sentences that carry the shared words. `ContradictionClaim.speaker` holds who made each statement, only where its own page says so. `DatedPassages` builds the timeline from whole sentences in date order, each once with every page it stands on, and gives a date that is alone on its line with the sender and the words that follow; a wrapped recipient is never taken for the sender. The counts include the engine's own pairs. Without a model the report and the Ledger say once that no AI read the record. The law table lists every country the record names.
+- **Rule for new code:** quoted evidence is printed with `V527Block.Bullets(verbatim = true)`; `sanitizeProse` is for the report's own words only. Shorten text with `DatedPassages.cutAtWord`, never `take`.
+- **Tests:** `DatedPassagesTest`, `V527ReportComposerTest`, `EngineQualityGuardrailsTest`, `ForensicEvidenceMatchingTest`, `ProtocolReportWorkerIntegrationTest`
+- **Date resolved:** 2026-12-31
+
 ### BUG-019: The Report Looked Frozen at "Running the forensic checks on every page" — FIXED
 - **Severity:** HIGH
 - **Status:** FIXED (to be confirmed on the same phone)

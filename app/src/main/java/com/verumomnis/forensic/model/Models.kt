@@ -86,7 +86,9 @@ data class ContradictionClaim(
     val page: Int = 0,
     val line: Int = 0,
     val sha512: String,
-    val statementType: StatementType = StatementType.CLAIM
+    val statementType: StatementType = StatementType.CLAIM,
+    /** Who made this statement, only where the page itself says so. */
+    val speaker: String? = null
 )
 
 /** A jurisdiction-checked legal citation, with an official source or explicit review status. */

@@ -110,6 +110,18 @@ class ForensicEvidenceMatchingTest {
         })
     }
 
+    @Test fun eachSideOfAPairNamesOnlyTheSpeakerItsOwnPageGives() {
+        val pages = listOf("Case summary\nThe export agreement was binding on the buyer.", "From: Dana Mokoena\nThe export agreement was not binding on the buyer.")
+        val coverage = PdfExtractionCoverage(totalPages = 2, pages = pages.mapIndexed { i, t ->
+            PageExtraction(i + 1, PageReadStatus.TEXT_LAYER, "embedded_text", t.length, t.length, extractedText = t)
+        })
+        val found = ForensicService.scan(listOf(EvidenceDocument(
+            "DOC001", "bundle.pdf", "pdf", pages.joinToString("\n\n"), "a".repeat(128), extractionCoverage = coverage
+        )), now).findings.contradictions
+        assertTrue(found.isNotEmpty())
+        found.flatMap { listOf(it.claimA, it.claimB) }.forEach { assertEquals(if (it.page == 2) "Dana Mokoena" else null, it.speaker) }
+    }
+
     @Test fun wrappedClauseRetainsScopeAndStartingLine() {
         val text = "7.\nThe Operator shall not be entitled to goodwill under any circumstances, at the end of the Contract\nPeriod which is for Five (5) years only."
         val spans = SourceStatements.spans(text)

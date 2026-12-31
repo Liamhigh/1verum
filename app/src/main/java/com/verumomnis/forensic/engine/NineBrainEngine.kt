@@ -279,11 +279,12 @@ object NineBrainEngine {
     ): Contradiction {
         val claimA = anchorClaim(c.claimA, documents, lines)
         val claimB = anchorClaim(c.claimB, documents, lines)
-        val explicitAuthors = listOf(claimA, claimB).mapNotNull { claim ->
+        val authors = listOf(claimA, claimB).map { claim ->
             documentsForSource(claim.source, claim.evidenceId, documents)?.let { doc ->
                 EntityExtractor.authorOfClaim(doc, claim.text, claim.page, claim.line)
             }
-        }.distinctBy { it.lowercase() }
+        }
+        val explicitAuthors = authors.filterNotNull().distinctBy { it.lowercase() }
         // The detector's proposed actor must agree with an explicit source
         // attribution; merely being the only named speaker in a file is not enough.
         fun resolveName(name: String): com.verumomnis.forensic.model.ExtractedPerson? =
@@ -309,8 +310,8 @@ object NineBrainEngine {
         return c.copy(
             anchoredPerson = person,
             respondent = person?.name ?: if (mentioned != null) "Unidentified person (possible reference: ${mentioned.name})" else "Unidentified person",
-            claimA = claimA,
-            claimB = claimB,
+            claimA = claimA.copy(speaker = authors[0]),
+            claimB = claimB.copy(speaker = authors[1]),
             jurisdiction = jurisdictionSource.jurisdiction,
             applicableLaw = legalReferences.map { it.citation },
             legalReferences = legalReferences,

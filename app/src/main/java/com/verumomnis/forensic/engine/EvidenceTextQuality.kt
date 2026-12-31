@@ -106,7 +106,14 @@ object EvidenceTextQuality {
         if (binding.containsMatchIn(comparisonKey(a)) && binding.containsMatchIn(comparisonKey(b))) return true
         val substantiveA = aw.filter { it.length >= 4 && it !in nonSpecific && it !in negations }.toSet()
         val substantiveB = bw.filter { it.length >= 4 && it !in nonSpecific && it !in negations }.toSet()
-        return shared.size >= 2 &&
+        // A refusal in another sentence does not deny this one: "She asked for a meeting. He refused."
+        // agrees with "She asked for a meeting".
+        fun deniedWhereShared(text: String): Boolean {
+            val sentences = text.split(rx("""[.!?;]\s+""")).map(::words)
+            val most = sentences.maxOf { sentence -> sentence.count { it in shared } }
+            return sentences.any { sentence -> sentence.count { it in shared } == most && sentence.any { it in negations } }
+        }
+        return shared.size >= 2 && deniedWhereShared(a) != deniedWhereShared(b) &&
             shared.size.toDouble() / minOf(substantiveA.size, substantiveB.size).coerceAtLeast(1) >= 0.6
     }
 }

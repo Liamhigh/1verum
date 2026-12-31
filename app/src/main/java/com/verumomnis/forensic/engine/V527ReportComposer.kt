@@ -20,7 +20,10 @@ sealed class V527Block {
     data class Callout(val label: String, val body: String) : V527Block()
     data class Heading(val number: String, val title: String) : V527Block()
     data class Paragraph(val text: String) : V527Block()
-    data class Bullets(val items: List<String>) : V527Block()
+    /** [verbatim]: the items quote the evidence, so no word in them is replaced. */
+    data class Bullets(val items: List<String>, val verbatim: Boolean = false) : V527Block() {
+        fun lines(): List<String> = if (verbatim) items else items.map(V527ReportComposer::sanitizeProse)
+    }
     object Divider : V527Block()
     data class Table(val headers: List<String>, val rows: List<List<String>>, val weights: List<Float>) : V527Block()
 }
@@ -61,6 +64,8 @@ data class V527ReportInput(
 
 /** Pure-JVM composer for AI Rules v5.2.7 (v3-4 aligned) report layout. */
 object V527ReportComposer {
+    private const val MAX_ENGINE_PAIRS = 60
+    private const val MAX_DATED = 250
     private val DASH_STRIP = charArrayOf('-', '–', '—')
     val finalLine: String get() = V527Prompt.CLOSING_LINE
 
@@ -119,7 +124,7 @@ object V527ReportComposer {
                 listOf("PDF Timestamps", "CreationDate: ${input.creationDateText ?: "not stated"}; ModDate: ${input.modificationDateText ?: "not stated"}"),
                 listOf("Instruction Specification", "AI Rules v5.2.7 (v3-4 aligned), sealed handover seal ${V527Prompt.HANDOVER_SEAL_ID}"),
                 listOf("Governing Protocol Seal", "Hybrid Protocol v3-4 (protocol seal VO-33126E9986AC, carrying forward v3-3)"),
-                listOf("Anchoring", anchor),
+                listOf("Anchoring", anchor.removePrefix("Anchoring: ").replaceFirstChar { it.uppercase() }),
                 listOf("AI Model and Where It Ran", input.aiModelLine.cleanInline()),
                 listOf("Governing Standard", "AI and Forensic Engine Standard v2.0 (seal ${com.verumomnis.forensic.core.StandardV2Prompt.SEAL_ID})")
             ),
@@ -139,9 +144,9 @@ object V527ReportComposer {
         } else {
             blocks += V527Block.Paragraph("No per-page seal footer ranges were parsed from extracted page text; outer seal ID and page counts are recorded in section 01.")
         }
-        if (input.b2SummaryLines.isNotEmpty()) {
-            blocks += V527Block.Bullets(input.b2SummaryLines.take(14).map { sanitizeProse(it) })
-        }
+        // Limits of the reading ("cap") are given once, in section 06.
+        val (limitLines, auditLines) = input.b2SummaryLines.map { shortTitle(it, docTitle) }.distinct().partition { "cap " in it }
+        if (auditLines.isNotEmpty()) blocks += V527Block.Bullets(auditLines.take(14))
 
         // 03 Quorum, identity & chronology
         blocks += V527Block.Heading("03", "Corroboration Quorum, Chronology & Who Knew What When")
@@ -172,7 +177,11 @@ object V527ReportComposer {
             if (reason == "PROMOTE" && b != null) promoted += f to reason else contextItems += f to reason
         }
 
-        blocks += V527Block.Paragraph("Quorum status summary: ${promoted.size} contradiction entry/entries promoted to [D]; ${contextItems.size} context or re-tiered entry/entries retained in [I] with reasons.")
+        // Pairs the engine found by its own rules, printed in section 04 when no AI entry stands there.
+        val enginePairs = if (manifestFindings.isEmpty()) input.legacyFindings?.contradictions.orEmpty().take(MAX_ENGINE_PAIRS) else emptyList()
+        val contextCount = contextItems.size + enginePairs.size
+
+        blocks += V527Block.Paragraph("Quorum status summary: ${promoted.size} contradiction entry/entries promoted to [D]; $contextCount context or re-tiered entry/entries retained in [I] with reasons.")
         val chronology = manifest?.chronology.orEmpty()
         if (chronology.isNotEmpty()) {
             blocks += V527Block.Paragraph("Chronology (dated events in record order, each anchored):")
@@ -194,11 +203,14 @@ object V527ReportComposer {
                 weights = listOf(0.18f, 0.2f, 0.42f, 0.2f)
             )
         } else {
-            val legacyTimeline = input.legacyFindings?.timeline.orEmpty()
-            if (legacyTimeline.isNotEmpty()) {
-                blocks += V527Block.Bullets(legacyTimeline.take(40).map { t ->
-                    "${t.dateTime.cleanInline().ifBlank { "Date not stated" }} — ${t.description.cleanInline()}"
-                })
+            val dated = DatedPassages.from(input.pageTexts)
+            if (dated.isNotEmpty()) {
+                val day = DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH)
+                blocks += V527Block.Paragraph("Chronology: what the record says under each date, in date order. Words in quotation marks are the document's own. Each entry gives every page it stands on.")
+                blocks += V527Block.Bullets(dated.take(MAX_DATED).map { e ->
+                    "${e.date.format(day)} — " + (if (e.quoted) "\"${e.text}\"" else e.text) + " (PDF page: ${e.pages.joinToString(", ")})"
+                }, verbatim = true)
+                if (dated.size > MAX_DATED) blocks += V527Block.Paragraph("${dated.size - MAX_DATED} later dated passage(s) are not printed here.")
             } else {
                 blocks += V527Block.Paragraph("No date-explicit quotation survived anchored chronology extraction. Undated anchored statements are presented in context entries below with dates marked as Not stated.")
             }
@@ -208,16 +220,15 @@ object V527ReportComposer {
         blocks += V527Block.Heading("04", "Contradiction, Omission & Concealment Analysis")
         blocks += V527Block.Paragraph("Tags used: [D] documentary contradiction passing antithesis and quorum; [I] inference or context (quorum not met, antithesis or review not PASS, or single-source context); [E] extraction or integrity observation.")
         if (input.legacyFindings != null && manifestFindings.isEmpty()) {
-            val legacyC = input.legacyFindings.contradictions
-            if (legacyC.isNotEmpty()) {
+            if (enginePairs.isNotEmpty()) {
                 blocks += V527Block.Paragraph("Deterministic nine-brain engine pairs below are held as [I] context for review because on-device AI antithesis review was not completed for them; none are deleted.")
-                legacyC.take(60).forEachIndexed { idx, cc ->
+                enginePairs.forEachIndexed { idx, cc ->
                     val aPage = cc.claimA.page.takeIf { it > 0 }
                     val bPage = cc.claimB.page.takeIf { it > 0 }
                     blocks += V527Block.Paragraph("[I-LEG-${idx + 1}] — ${cc.type.name.cleanInline()} [I] — quorum status: held in [I] context awaiting AI antithesis review")
-                    if (aPage != null) blocks += V527Block.Paragraph("Statement A: \"${cc.claimA.text.cleanInline()}\" || ${anchorLabel("A", docTitle, "Recorded document statement", cc.respondent.ifBlank { "Not stated on PDF page: $aPage" }, "", "", aPage)}")
-                    if (bPage != null) blocks += V527Block.Paragraph("Statement B: \"${cc.claimB.text.cleanInline()}\" || ${anchorLabel("B", docTitle, "Recorded document statement", cc.respondent.ifBlank { "Not stated on PDF page: $bPage" }, "", "", bPage)}")
-                    blocks += V527Block.Paragraph("Reason held in [I]: deterministic engine pairing without completed AI antithesis and human review; ${sanitizeProse(cc.legalSignificance).take(180)}")
+                    if (aPage != null) blocks += V527Block.Paragraph("Statement A: \"${cc.claimA.text.cleanInline()}\" || ${anchorLabel("A", docTitle, "Recorded document statement", cc.claimA.speaker.orEmpty(), "", "", aPage)}")
+                    if (bPage != null) blocks += V527Block.Paragraph("Statement B: \"${cc.claimB.text.cleanInline()}\" || ${anchorLabel("B", docTitle, "Recorded document statement", cc.claimB.speaker.orEmpty(), "", "", bPage)}")
+                    blocks += V527Block.Paragraph("Reason held in [I]: deterministic engine pairing without completed AI antithesis and human review; ${sanitizeProse(DatedPassages.cutAtWord(cc.legalSignificance.cleanInline(), 240))}")
                 }
             } else {
                 blocks += V527Block.Paragraph("No paired contradiction candidate survived engine extraction in this run; extraction coverage and record gaps are stated in sections 06 and 08.")
@@ -267,9 +278,8 @@ object V527ReportComposer {
 
         val manifestIn = manifestFindings.size
         val manifestOut = contextItems.size + promoted.size
-        val legacyRendered = if (manifest == null && input.legacyFindings != null) input.legacyFindings.contradictions.take(60).size else 0
-        val countIn = if (manifest != null) manifestIn else legacyRendered
-        val countOut = if (manifest != null) manifestOut else legacyRendered
+        val countIn = manifestIn + enginePairs.size
+        val countOut = manifestOut + enginePairs.size
         blocks += V527Block.Paragraph(
             "Post-processing count conservation (count in = count out): $countIn engine-retained finding(s) entered report post-processing and $countOut are rendered above after re-tiering and context placement. Count in = count out verified: ${if (countIn == countOut) "Yes" else "No"}. Gate A excluded or duplicate candidate count logged in the companion Ledger: ${manifest?.excludedCandidateCount ?: 0}."
         )
@@ -292,7 +302,9 @@ object V527ReportComposer {
         blocks += V527Block.Heading("06", "Record Gaps & Missing Evidence — INDETERMINATE DUE TO CONCEALMENT")
         val concealmentItems = linkedSetOf<String>()
         manifest?.missingDocuments?.filter { it.isNotBlank() }?.forEach { concealmentItems += "${sanitizeProse(it).take(220)} (cited in the record; not in the bundle)" }
-        val coverageNotes = (manifest?.coverageWarnings.orEmpty() + input.b2SummaryLines.filter { "cap " in it }).distinct()
+        // The engine's own notes come back with the document's number in front; each is given once.
+        val coverageNotes = (manifest?.coverageWarnings.orEmpty().map { shortTitle(it, docTitle).replace(Regex("^DOC\\d+ document: "), "") } + limitLines)
+            .distinct().filterNot { it in auditLines }
         val unreadNotes = input.unreadPageNumbers.take(40).map { p ->
             "Coverage limit: PDF page $p could not be read reliably. No finding is reported for this page because its content could not be read reliably. This is a limit of the examination. It does not mean that it holds nothing relevant."
         } + if (input.unreadPageNumbers.size > 40) listOf("Coverage limit: additional unread source pages beyond the first 40 listed (${input.unreadPageNumbers.size} total)") else emptyList()
@@ -324,15 +336,15 @@ object V527ReportComposer {
         gaps += "Native handset databases, original message export files, unedited image or video media files, and server-side metadata are not embedded in a flattened PDF bundle unless specifically attached."
         manifest?.missingDocuments?.forEach { gaps += "Referred-to but unsupplied document: ${sanitizeProse(it).take(180)}" }
         if (input.unreadPageNumbers.isNotEmpty()) gaps += "Legible content on ${input.unreadPageNumbers.size} page(s) not recovered by text extraction (pages listed in section 06)."
-        manifest?.coverageWarnings?.take(12)?.forEach { gaps += sanitizeProse(it).take(200) }
-        gaps.forEach { blocks += V527Block.Bullets(listOf(it)) }
+        if (coverageNotes.isNotEmpty()) gaps += "What the limits of this reading, listed in section 06, may have left unseen."
+        blocks += V527Block.Bullets(gaps.toList())
 
         // 09 Closing
         blocks += V527Block.Heading("09", "Conclusion, Evidentiary Gaps & Forensic Seal Validation Method")
         blocks += V527Block.Bullets(
             listOf(
                 "Composite record read: ${input.totalPages} source PDF page(s) examined across ${input.pagesStructurallyInspected} structurally parsed page(s); ${textLayerSummary(input)}.",
-                "Documentary contradictions promoted to [D]: ${promoted.size}; retained [I] context/re-tiered entries: ${contextItems.size}; integrity indicators [E]: ${fiItems.size}.",
+                "Documentary contradictions promoted to [D]: ${promoted.size}; retained [I] context/re-tiered entries: $contextCount; integrity indicators [E]: ${fiItems.size}.",
                 "Review and release gate: identifiable human review and release are required before court submission; the release gate status in the sealed v3-4 record is ${if (input.constitutional?.release?.authorized == true) "open on recorded release" else "closed awaiting identifiable human review and release"}."
             )
         )
@@ -348,10 +360,10 @@ object V527ReportComposer {
             blocks = blocks,
             plainText = text,
             promotedDCount = promoted.size,
-            contextICount = contextItems.size,
+            contextICount = contextCount,
             indicatorCount = fiItems.size,
-            manifestInCount = manifestIn,
-            manifestOutCount = manifestOut,
+            manifestInCount = countIn,
+            manifestOutCount = countOut,
             sourceHasReceipt = input.hasOtsReceipt
         )
     }
@@ -402,12 +414,13 @@ object V527ReportComposer {
         val groups = linkedMapOf<String, MutableList<Pair<String, Int?>>>()
         for (s in rawSignals) {
             val code = s.substringBefore(':').trim()
-            val page = Regex("""PDF page (\d+)""").find(s)?.groupValues?.get(1)?.toIntOrNull()
-            groups.getOrPut(code) { mutableListOf() }.add(s to page)
+            val listed = Regex("""PDF pages \[([\d, ]+)]""").find(s)?.groupValues?.get(1)?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
+            val pages = listed ?: listOf(Regex("""PDF page (\d+)""").find(s)?.groupValues?.get(1)?.toIntOrNull())
+            pages.forEach { groups.getOrPut(code) { mutableListOf() }.add(s to it) }
         }
         groups.forEach { (code, items) ->
             val pages = items.mapNotNull { it.second }.distinct().sorted()
-            val sample = sanitizeProse(items.first().first.substringAfter(':', items.first().first)).take(220)
+            val sample = DatedPassages.cutAtWord(sanitizeProse(shortTitle(items.first().first.substringAfter(':', items.first().first), docTitle)), 320)
             val pagePart = when {
                 pages.isEmpty() -> "Source document: $docTitle"
                 pages.size == 1 -> "PDF page: ${pages.first()}"
@@ -429,9 +442,13 @@ object V527ReportComposer {
         val code = s.substringBefore(' ').ifBlank { "FI" }
         val body = s.removePrefix(code).trim()
         val idxRec = body.lastIndexOf("Recommended examination:")
-        val pagesMatch = Regex("""PDF page: \d+(?:, PDF page: \d+)*""").findAll(body).map { it.value }.toList()
-        val pageLabel = if (pagesMatch.isNotEmpty()) pagesMatch.first() else "PDF page: Not stated in index"
-        val observation = sanitizeProse(if (idxRec >= 0) body.substring(0, idxRec) else body).trim().trimEnd('.', '—', '-')
+        val beforeExamination = if (idxRec >= 0) body.substring(0, idxRec) else body
+        // The page list stands once, in the heading of the indicator.
+        val listed = Regex("""(?:\s*Source: .*?;)?\s*Pages: (PDF page: \d+(?:, PDF page: \d+)*(?: \(plus \d+ further page\(s\)\))?)\.?\s*$""").find(beforeExamination)
+        val pageLabel = listed?.groupValues?.get(1)
+            ?: Regex("""PDF page: \d+(?:, PDF page: \d+)*""").find(body)?.value ?: "PDF page: Not stated in index"
+        val observation = sanitizeProse(beforeExamination.substring(0, listed?.range?.first ?: beforeExamination.length).removePrefix("[E] — "))
+            .trim().trimEnd('.', '—', '-')
         val expert = if (idxRec >= 0) sanitizeProse(body.substring(idxRec + "Recommended examination:".length)).trim().trimEnd('.') else ""
         val safeExpert = expert.ifBlank { "Digital forensics examiner to examine the original native file" }
         return listOf(
@@ -469,12 +486,13 @@ object V527ReportComposer {
     private fun jurisdictionRows(pageTexts: Map<Int, String>, jurisdictionLabel: String): List<List<String>> {
         val all = VERIFIED_STATUTES
         val jurFilter = jurisdictionLabel.lowercase()
+        val namesUae = listOf("uae", "emirates", "rakez").any { it in jurFilter }
+        val namesSouthAfrica = listOf("south africa", "saps").any { it in jurFilter }
         val selected = all.filter { s ->
             if (jurFilter.isBlank()) true
             else when {
-                jurFilter.contains("uae") || jurFilter.contains("emirates") || jurFilter.contains("rakez") -> s.jurisdiction == "UAE"
-                jurFilter.contains("south africa") || jurFilter.contains("saps") -> s.jurisdiction == "South Africa"
-                else -> true
+                !namesUae && !namesSouthAfrica -> true
+                else -> (namesUae && s.jurisdiction == "UAE") || (namesSouthAfrica && s.jurisdiction == "South Africa")
             }
         }.ifEmpty { all }
         return selected.map { s ->
@@ -484,12 +502,21 @@ object V527ReportComposer {
         }
     }
 
-    private fun jurisdictionGuess(input: V527ReportInput): String {
-        val sample = input.pageTexts.values.take(40).joinToString(" ")
-        val uae = listOf("RAKEZ", "UAE", "Sharjah", "Dubai", "Emirates", "dirham", "AED").any { sample.contains(it, ignoreCase = true) }
-        val sa = listOf("South Africa", "SAPS", "Rand", "Magistrates", "KwaZulu-Natal", "Western Cape").any { sample.contains(it, ignoreCase = true) }
-        return listOfNotNull(if (uae) "United Arab Emirates" else null, if (sa) "South Africa" else null).ifEmpty { listOf("Unspecified — jurisdiction mapping is screening only") }.joinToString(" and ")
-    }
+    private fun jurisdictionGuess(input: V527ReportInput): String = jurisdictionsNamed(input.pageTexts.values)
+        .ifBlank { "Unspecified — jurisdiction mapping is screening only" }
+
+    private val UAE_WORDS = Regex("""\b(?:RAKEZ|UAE|Sharjah|Dubai|Emirates|dirhams?|AED)\b""", RegexOption.IGNORE_CASE)
+    private val SOUTH_AFRICA_WORDS = Regex("""\b(?:South Africa|SAPS|KwaZulu[- ]Natal|Western Cape|Gauteng)\b""", RegexOption.IGNORE_CASE)
+
+    /** The countries the record itself names, anywhere in it. */
+    fun jurisdictionsNamed(pageTexts: Collection<String>): String = listOfNotNull(
+        "United Arab Emirates".takeIf { pageTexts.any(UAE_WORDS::containsMatchIn) },
+        "South Africa".takeIf { pageTexts.any(SOUTH_AFRICA_WORDS::containsMatchIn) }
+    ).joinToString(" and ")
+
+    /** The file name is on the cover and in every anchor; repeating it in each note hides the note. */
+    private fun shortTitle(note: String, docTitle: String): String =
+        note.cleanInline().replace("$docTitle — ", "").replace("$docTitle ", "")
 
     /** Report prose sanitiser — never applied to verbatim quotes. */
     fun sanitizeProse(value: String): String = value.cleanInline()
@@ -535,7 +562,7 @@ object V527ReportComposer {
                     out.appendLine()
                 }
                 is V527Block.Paragraph -> out.appendLine(paragraphText(b))
-                is V527Block.Bullets -> b.items.forEach { out.appendLine("• ${sanitizeProse(it)}") }
+                is V527Block.Bullets -> b.lines().forEach { out.appendLine("• $it") }
                 is V527Block.Table -> {
                     out.appendLine("Table: ${b.headers.joinToString(" | ")}")
                     b.rows.forEach { row -> out.appendLine(row.joinToString(" | ") { sanitizeProse(it) }) }

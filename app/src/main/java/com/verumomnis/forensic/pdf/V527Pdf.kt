@@ -289,8 +289,8 @@ object V527PdfSealer {
                         y -= 5f
                     }
                     is V527Block.Bullets -> {
-                        block.items.forEach { item ->
-                            val lines = wrap(V527ReportComposer.sanitizeProse(item), fonts.body, 9f, CONTENT_W - 14f)
+                        block.lines().forEach { item ->
+                            val lines = wrap(item, fonts.body, 9f, CONTENT_W - 14f)
                             lines.forEachIndexed { idx, l ->
                                 ensureSpace(12.6f)
                                 if (idx == 0) currentOps.add(DrawOp.Text("•", fonts.bold, 9f, GOLD_MUTED(), LEFT + 2f, y))
@@ -320,12 +320,16 @@ object V527PdfSealer {
                             y -= rh
                         }
 
-                        ensureSpace(52f)
+                        val rowCells = block.rows.map { row ->
+                            List(cols) { i -> wrap(V527ReportComposer.sanitizeProse(row.getOrElse(i) { "" }), fonts.body, 8.1f, colWs[i] - 2 * pad) }
+                        }
+                        fun rowHeight(cells: List<List<String>>) = (cells.maxOf { it.size } * 10.8f + 8f).coerceAtLeast(19f)
+
+                        // The headings never stand at the foot of a page without the first row.
+                        ensureSpace(32f + (rowCells.firstOrNull()?.let(::rowHeight) ?: 20f))
                         drawHeaderRow()
-                        block.rows.forEachIndexed { rIdx, row ->
-                            val cells = (0 until cols).map { i -> row.getOrElse(i) { "" } }
-                            val cellLines = cells.mapIndexed { i, txt -> wrap(V527ReportComposer.sanitizeProse(txt), fonts.body, 8.1f, colWs[i] - 2 * pad) }
-                            val rh = (cellLines.maxOf { it.size } * 10.8f + 8f).coerceAtLeast(19f)
+                        rowCells.forEachIndexed { rIdx, cellLines ->
+                            val rh = rowHeight(cellLines)
                             if (y - rh < MIN_BODY_Y) {
                                 newPage()
                                 drawHeaderRow()
@@ -343,9 +347,10 @@ object V527PdfSealer {
                         y -= 8f
                     }
                     V527Block.Divider -> {
-                        if (y - 8f < MIN_BODY_Y) newPage()
-                        currentOps.add(DrawOp.Rect(LEFT, y - 2f, CONTENT_W, 0.5f, GRID))
-                        y -= 8f
+                        // Clear of the capitals of the line below it.
+                        if (y - 30f < MIN_BODY_Y) newPage()
+                        currentOps.add(DrawOp.Rect(LEFT, y + 4f, CONTENT_W, 0.5f, GRID))
+                        y -= 10f
                     }
                 }
             }
@@ -443,9 +448,10 @@ object V527PdfSealer {
             val label = row.getOrElse(0) { "" }
             val value = row.getOrElse(1) { "" }
             val valueLines = wrap(value, fonts.body, 8.4f, CONTENT_W - 210f).take(3)
-            val rowH = maxOf(24f, valueLines.size * 11f + 8f)
+            val labelLines = wrap(label.uppercase(), fonts.mono, 7.5f, 146f)
+            val rowH = maxOf(24f, valueLines.size * 11f + 8f, labelLines.size * 10f + 8f)
             if (my - rowH < 96f) break
-            ops += DrawOp.Text(safeText(fonts.mono, label.uppercase()).take(34), fonts.mono, 7.5f, GOLD, LEFT + 16f, my)
+            labelLines.forEachIndexed { i, l -> ops += DrawOp.Text(l, fonts.mono, 7.5f, GOLD, LEFT + 16f, my - i * 10f) }
             var vy = my
             valueLines.forEach { l ->
                 ops += DrawOp.Text(l, fonts.body, 8.4f, WHITE, LEFT + 170f, vy)

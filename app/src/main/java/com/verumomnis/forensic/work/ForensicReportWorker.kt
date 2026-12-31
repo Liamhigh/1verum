@@ -395,12 +395,7 @@ class ForensicReportWorker @JvmOverloads constructor(
             val textLayerCount = effectiveCoverage.pages.count { it.textLayerChars > 0 || it.status == com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER }
             val ocrCount = effectiveCoverage.pages.count { it.status == com.verumomnis.forensic.model.PageReadStatus.OCR }
             val unreadPages = effectiveCoverage.pages.filter { it.status == com.verumomnis.forensic.model.PageReadStatus.UNREAD || it.status == com.verumomnis.forensic.model.PageReadStatus.FAILED }.map { it.page }
-            val jurText = (effectiveCoverage.pages.mapNotNull { it.extractedText }.joinToString(" ").take(20000)).let { sample ->
-                listOfNotNull(
-                    if (listOf("RAKEZ", "UAE", "Dubai", "Sharjah").any { sample.contains(it, ignoreCase = true) }) "United Arab Emirates" else null,
-                    if (listOf("South Africa", "SAPS", "Rand", "R0").any { sample.contains(it, ignoreCase = true) }) "South Africa" else null
-                ).joinToString(" and ")
-            }
+            val jurText = com.verumomnis.forensic.engine.V527ReportComposer.jurisdictionsNamed(pageTextsMap.values)
             val v527Composed = com.verumomnis.forensic.engine.V527ReportComposer.build(
                 com.verumomnis.forensic.engine.V527ReportInput(
                     sourceName = sourceName,
@@ -434,7 +429,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     aiModelLine = run {
                         val m = (scan.constitutionalAiResult ?: scan.protocolExtractionResult)?.manifest?.modelId
                         when {
-                            m.isNullOrBlank() || m == "UNAVAILABLE_ON_DEVICE_MODEL" ->
+                            m.isNullOrBlank() || m == com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.NO_MODEL_ID ->
                                 "AI model: none ran for this report (" + (if (aiNote == NOTE_AI_OFF) "the AI on this phone is turned off" else "no on-device model was available") + "). The findings were produced by the deterministic forensic engine on this device. Evidence was processed on this device."
                             else ->
                                 "AI model: $m, run on this device. Evidence was processed on this device and was not sent off the device for analysis."

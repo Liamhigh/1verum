@@ -6,6 +6,7 @@ import com.verumomnis.forensic.engine.V527ReportComposer
 import com.verumomnis.forensic.engine.V527ReportInput
 import com.verumomnis.forensic.engine.V527ReportVerifier
 import com.verumomnis.forensic.engine.ai.*
+import com.verumomnis.forensic.model.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
@@ -72,7 +73,7 @@ class V527ReportComposerTest {
             constitutional = r,
             reportSealId = "VO-REPORT12345",
             integrityIndicators = listOf("WEEKDAY_DATE_MISMATCH [E] — Mismatched weekday pairing. Pages: PDF page: 1. Recommended examination: Forensic document examiner to compare original bank record"),
-            b2SummaryLines = listOf("B2 SEAL AUDIT: 2 PDF page(s) audited; 1 %%EOF marker(s).")
+            b2SummaryLines = listOf("B2 SEAL AUDIT: 2 PDF page(s) audited; end-of-file markers: 1.")
         )
         val composed = V527ReportComposer.build(input)
         assertEquals(1, composed.promotedDCount)
@@ -111,6 +112,64 @@ class V527ReportComposerTest {
         assertTrue(v.failedTests.joinToString(), v.passed)
         assertTrue(composed.plainText.contains("failed source-presence re-check"))
         assertFalse(composed.plainText.contains("[D-01]"))
+    }
+
+    private fun enginePair() = Contradiction(
+        contradictionId = "C1", brainSource = "B1", type = ContradictionType.IMPLIED_CONTRADICTION, respondent = "Dana Mokoena",
+        claimA = ContradictionClaim("Told the deal collapsed.", "f.pdf", "DOC001", page = 1, sha512 = "a"),
+        claimB = ContradictionClaim("The deal went ahead.", "f.pdf", "DOC001", page = 2, sha512 = "a", speaker = "Dana Mokoena"),
+        severity = Severity.HIGH, legalSignificance = "The statements differ on whether the transaction proceeded; " + "considered ".repeat(30),
+        timestamp = "2026-12-31T00:00:00Z"
+    )
+
+    private fun engineOnlyInput() = V527ReportInput(
+        sourceName = "Case.pdf", sourceSha512 = "ab", sourceSizeBytes = 100L, totalPages = 2,
+        pageTexts = mapOf(
+            1 to "Told the deal collapsed. The licence was issued in Dubai on 9 March 2025. The 5% deposit was critical on 2 May 2025.",
+            2 to "The deal went ahead. A complaint was opened in South Africa on 1 March 2025."
+        ),
+        legacyFindings = ForensicFindings(
+            documentsAnalyzed = 1, evidenceAtoms = emptyList(), contradictions = listOf(enginePair()), timeline = emptyList(),
+            legalMappings = emptyList(), jurisdiction = "", brainVerdicts = emptyMap()
+        ),
+        integrityIndicators = listOf("PAGE_FONT_SET_CHANGE: Case.pdf PDF pages [3, 42, 43] (274 page(s) total) use fonts absent from PDF page 1 — integrity signal; new chapters or appended pages also change fonts, examine original"),
+        b2SummaryLines = listOf("B2 SEAL AUDIT: 2 PDF page(s) audited", "B2 VISUAL COVERAGE: Case.pdf — 1 of 2 page(s) screened (page cap 1)")
+    )
+
+    @Test
+    fun enginePairsAreCountedEverywhereAndEachStatementNamesOnlyItsOwnSpeaker() {
+        val composed = V527ReportComposer.build(engineOnlyInput())
+        val text = composed.plainText
+        val v = V527ReportVerifier.verifyText(text, engineOnlyInput().pageTexts)
+        assertTrue("Acceptance failures: ${v.failedTests}", v.passed)
+        assertTrue(text.contains("promoted to [D]; 1 context"))
+        assertTrue(text.contains("1 engine-retained finding(s) entered report post-processing and 1 are rendered"))
+        assertTrue(text.contains("context/re-tiered entries: 1;"))
+        assertTrue(text.lines().single { it.startsWith("Statement A:") }.contains("Person: Not stated on PDF page: 1"))
+        assertTrue(text.lines().single { it.startsWith("Statement B:") }.contains("Person: Dana Mokoena"))
+        assertTrue("no word is cut in half", text.lines().single { it.startsWith("Reason held") }.endsWith(" considered…"))
+    }
+
+    @Test
+    fun timelineIsInDateOrderWithPagesAndKeepsTheDocumentsOwnWords() {
+        val entries = V527ReportComposer.build(engineOnlyInput()).plainText.lines().filter { it.startsWith("• ") && it.contains("2025 — ") }
+        assertEquals(listOf("1 March 2025", "9 March 2025", "2 May 2025"), entries.map { it.removePrefix("• ").substringBefore(" — ") })
+        assertTrue(entries[0].endsWith("(PDF page: 2)"))
+        assertTrue("evidence is never reworded", entries[2].contains("\"The 5% deposit was critical on 2 May 2025.\""))
+    }
+
+    @Test
+    fun eachCountryTheRecordNamesHasItsLawAndEachNoteStandsOnce() {
+        val text = V527ReportComposer.build(engineOnlyInput()).plainText
+        assertTrue(text.contains("Jurisdictions Mapped | United Arab Emirates and South Africa"))
+        assertTrue(text.lines().any { it.startsWith("UAE | ") } && text.lines().any { it.startsWith("South Africa | ") })
+        val onlyUae = V527ReportComposer.build(engineOnlyInput().copy(jurisdictionLabel = "United Arab Emirates")).plainText
+        assertFalse(onlyUae.lines().any { it.startsWith("South Africa | ") })
+        assertEquals(1, Regex("page cap 1").findAll(text).count())
+        assertTrue(text.contains("FI-01 [PAGE_FONT_SET_CHANGE] [E] — Pages: PDF page: 3, PDF page: 42, PDF page: 43 "))
+        assertTrue(text.contains("examine original.\n"))
+        assertFalse(text.contains("Anchoring | Anchoring"))
+        assertFalse(text.contains("Observation: [E]"))
     }
 
     @Test

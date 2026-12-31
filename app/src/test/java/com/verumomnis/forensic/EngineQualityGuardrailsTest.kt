@@ -69,6 +69,14 @@ class EngineQualityGuardrailsTest {
         assertTrue(findings.contradictions.isEmpty())
     }
 
+    @Test fun aRefusalInAnotherSentenceDoesNotDenyTheRequest() {
+        val asked = "Dana requested a private shareholder meeting multiple times. Sam refused, it was not held."
+        assertFalse(EvidenceTextQuality.hasOpposingProposition(asked, "Dana requested a private shareholder meeting with Sam, which was ignored"))
+        assertTrue(EvidenceTextQuality.hasOpposingProposition(
+            "Dana requested a private shareholder meeting multiple times. It was held at noon.",
+            "Dana never requested a private shareholder meeting with Sam"))
+    }
+
     @Test fun explicitOpposingFactsAreNotLost() {
         assertTrue(EvidenceTextQuality.hasOpposingProposition(
             "The agreement was never binding.", "The agreement was binding and enforceable."

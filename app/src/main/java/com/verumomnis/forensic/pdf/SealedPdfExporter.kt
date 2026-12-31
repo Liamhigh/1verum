@@ -6,7 +6,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import androidx.core.content.FileProvider
+import com.verumomnis.forensic.model.OtsStatus
+import com.verumomnis.forensic.seal.SealedExportGateway
 import com.verumomnis.forensic.R
 import com.verumomnis.forensic.model.DocumentExtractionCoverage
 import com.verumomnis.forensic.model.ForensicReport
@@ -86,19 +87,21 @@ class SealedPdfExporter(
         return file
     }
 
-    fun share(file: File) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = when {
-                file.extension.equals("pdf", ignoreCase = true) -> "application/pdf"
-                file.extension.equals("ots", ignoreCase = true) -> "application/vnd.opentimestamps.ots"
-                else -> "application/octet-stream"
-            }
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "Share sealed PDF").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    fun share(
+        file: File,
+        otsStatus: OtsStatus? = null,
+        requireOtsAccepted: Boolean = false,
+        wrapIfUnsealed: Boolean = true
+    ): SealedExportGateway.ExportDecision {
+        return SealedExportGateway.share(
+            context = context,
+            sourceFile = file,
+            chooserTitle = "Share sealed PDF",
+            subject = file.nameWithoutExtension,
+            otsStatus = otsStatus,
+            requireOtsAccepted = requireOtsAccepted,
+            wrapIfUnsealed = wrapIfUnsealed
+        )
     }
 
     /**
@@ -141,62 +144,56 @@ class SealedPdfExporter(
         requireReadable(findingsJson, "matching findings JSON")
 
         val shareCache = RetryShareCache(context.cacheDir)
-        val cleanup = shareCache.cleanExpired()
-        if (cleanup.failures > 0) {
-            android.util.Log.w("RetryShareCache", "Some expired sharing copies could not be cleared.")
-        }
-        val shareDirectory = shareCache.directory
-        if (!shareDirectory.isDirectory && !shareDirectory.mkdirs()) {
-            throw java.io.IOException("Unable to prepare temporary files for sharing.")
-        }
+        shareCache.cleanExpired()
         val sourceStem = safeShareName(source.fileName.substringBeforeLast('.', source.fileName))
         val attemptStem = safeShareName(attemptId)
         val shareStem = "VerumOmnis_${sourceStem}_retry_$attemptStem"
-        val pdfCopy = File.createTempFile("${shareStem}_report_", ".pdf", shareDirectory)
-        var jsonCopy: File? = null
-        try {
-            val preparedJson = File.createTempFile("${shareStem}_findings_", ".json", shareDirectory)
-            jsonCopy = preparedJson
-            reportPdf.copyTo(pdfCopy, overwrite = true)
-            findingsJson.copyTo(preparedJson, overwrite = true)
-            check(pdfCopy.length() == reportPdf.length() && preparedJson.length() == findingsJson.length()) {
-                "A complete copy of both retry files could not be prepared."
-            }
 
-            val pdfUri = FileProvider.getUriForFile(
-                context, "${context.packageName}.fileprovider", pdfCopy
-            )
-            val jsonUri = FileProvider.getUriForFile(
-                context, "${context.packageName}.fileprovider", preparedJson
-            )
-            val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                type = "*/*"
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "application/json"))
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf<Uri>(pdfUri, jsonUri))
-                putExtra(
-                    Intent.EXTRA_SUBJECT,
-                    "Verum Omnis OCR retry · ${source.fileName} · attempt $attemptId"
-                )
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    "Source PDF: ${source.fileName}\nRetry attempt: $attemptId"
-                )
-                clipData = ClipData.newUri(
-                    context.contentResolver, "Verum Omnis retry files", pdfUri
-                ).apply {
-                    addItem(ClipData.Item(jsonUri))
-                }
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            launchChooser(
-                Intent.createChooser(send, "Share retry PDF and findings JSON")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            )
-        } catch (error: Exception) {
-            pdfCopy.delete()
-            jsonCopy?.delete()
-            throw error
+        val reportDecision = SealedExportGateway.prepareForExport(
+            context = context,
+            sourceFile = reportPdf,
+            displayName = "${shareStem}_report.pdf",
+            wrapIfUnsealed = true
+        )
+        require(reportDecision is SealedExportGateway.ExportDecision.Allowed) {
+            "Could not stage sealed retry report PDF for sharing."
         }
+        // Nothing leaves the app unsealed: wrap the findings JSON into a sealed PDF.
+        val findingsDecision = SealedExportGateway.prepareForExport(
+            context = context,
+            sourceFile = findingsJson,
+            displayName = "${shareStem}_findings_sealed.pdf",
+            wrapIfUnsealed = true
+        )
+        require(findingsDecision is SealedExportGateway.ExportDecision.Allowed) {
+            "Could not wrap findings JSON into a sealed PDF for sharing."
+        }
+
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "application/pdf"
+            putParcelableArrayListExtra(
+                Intent.EXTRA_STREAM,
+                arrayListOf<Uri>(reportDecision.uri, findingsDecision.uri)
+            )
+            putExtra(
+                Intent.EXTRA_SUBJECT,
+                "Verum Omnis sealed OCR retry · ${source.fileName} · attempt $attemptId"
+            )
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "Attached are the sealed OCR retry report PDF and sealed findings PDF."
+            )
+            clipData = ClipData.newUri(
+                context.contentResolver, "Verum Omnis sealed retry files", reportDecision.uri
+            ).apply {
+                addItem(ClipData.Item(findingsDecision.uri))
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        launchChooser(
+            Intent.createChooser(send, "Share sealed retry PDFs")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        )
     }
 
     private fun requireReadable(file: File, label: String) {

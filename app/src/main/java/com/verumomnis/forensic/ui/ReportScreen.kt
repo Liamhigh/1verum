@@ -361,7 +361,7 @@ fun ReportScreen(
                 lineHeight = 17.sp
             )
             Spacer(Modifier.height(8.dp))
-            SelectionContainer {
+            // Quotes and report text leave the app only via the sealed PDF.
                 Text(
                     report.body,
                     color = VoTextPrimary,
@@ -369,7 +369,6 @@ fun ReportScreen(
                     fontSize = 10.sp,
                     lineHeight = 15.sp
                 )
-            }
         }
 
         VoCard(

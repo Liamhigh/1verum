@@ -148,7 +148,8 @@ class MainActivity : ComponentActivity() {
      */
     private fun openConstitution() {
         runCatching {
-            val dest = File(cacheDir, "constitution.pdf")
+            val dir = File(cacheDir, "constitution").apply { mkdirs() }
+            val dest = File(dir, "constitution.pdf")
             if (!dest.exists() || dest.length() == 0L) {
                 assets.open("constitution.pdf").use { input ->
                     dest.outputStream().use { output -> input.copyTo(output) }

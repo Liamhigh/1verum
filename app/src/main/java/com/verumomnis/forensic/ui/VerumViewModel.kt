@@ -327,6 +327,10 @@ data class UiState(
     /** Deep research findings from OJRS + web search. */
     val researchFindings: ResearchFindings? = null,
     val researching: Boolean = false,
+    /** On-device sealed deep research report state. */
+    val deepResearchProgress: com.verumomnis.forensic.research.ResearchProgress? = null,
+    val sealedDeepResearchResult: com.verumomnis.forensic.research.SealedDeepResearchResult? = null,
+    val deepResearchStatusNotice: String = "",
     /** External legal authority citation-check results (web sources — NOT part of the sealed record). */
     val citationCheckReport: com.verumomnis.forensic.model.CitationCheckReport? = null,
     val checkingCitations: Boolean = false,
@@ -1098,6 +1102,204 @@ class VerumViewModel(
      * to the sealed evidence. Results are stored in [researchFindings] and can be
      * incorporated into reports.
      */
+    private var sealedDeepResearchJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Launch an on-device Deep Research Report from Ask Verum Omnis chat.
+     * Searches free public sources (Option A1), synthesises strictly on-device (Option B1),
+     * automatically seals the PDF (VO-SEAL2), and submits the digest to OpenTimestamps.
+     */
+    fun startSealedDeepResearch(
+        question: String,
+        jurisdiction: String = _state.value.jurisdiction.ifBlank { "Global" },
+        includeSealedVaultDocs: Boolean = false,
+        now: Instant = Instant.now()
+    ) {
+        val trimmed = question.trim()
+        if (trimmed.isBlank()) return
+        val assessment = GuardianBrain.validatePrompt(trimmed)
+        if (assessment.hardStopRequired) {
+            blockForGuardian(assessment)
+            return
+        }
+        sealedDeepResearchJob?.cancel()
+        _state.update {
+            it.copy(
+                chat = it.chat + ChatMessage("You", "Deep research: $trimmed", fromUser = true),
+                researching = true,
+                deepResearchStatusNotice = "",
+                deepResearchProgress = com.verumomnis.forensic.research.ResearchProgress(
+                    com.verumomnis.forensic.research.ResearchStage.PLANNING,
+                    "Starting on-device deep research…",
+                    0, 7
+                )
+            )
+        }
+        val activeModel = communicatorModel ?: reportWriterModel
+        val completer = activeModel?.let { m ->
+            com.verumomnis.forensic.research.OnDeviceTextCompleter { prompt, maxTokens ->
+                m.complete(prompt, maxTokens)
+            }
+        }
+        val modelLabel = activeModel?.let { "On-device ${it.name} (llama.cpp)" }
+            ?: "On-device deterministic anchored extractor"
+        val vaultInputs = if (includeSealedVaultDocs) {
+            documents.map { doc ->
+                com.verumomnis.forensic.research.VaultDocumentInput(
+                    fileName = doc.fileName,
+                    sealId = _state.value.scanResult?.seal?.sealId ?: "VAULT-RECORDED",
+                    sha512 = doc.sha512,
+                    pageCount = 1,
+                    extractedText = doc.text
+                )
+            }
+        } else emptyList()
+
+        sealedDeepResearchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val pipeline = com.verumomnis.forensic.research.DeepResearchPipeline(
+                    completer = completer,
+                    modelName = modelLabel,
+                    nowProvider = { now }
+                )
+                val result = pipeline.run(
+                    context = getApplication(),
+                    vault = vault,
+                    request = com.verumomnis.forensic.research.ResearchRequest(
+                        question = trimmed,
+                        jurisdiction = jurisdiction,
+                        includeSealedVaultDocs = includeSealedVaultDocs,
+                        vaultDocuments = vaultInputs,
+                        timestampMs = now.toEpochMilli()
+                    ),
+                    onProgress = { prog ->
+                        _state.update { it.copy(deepResearchProgress = prog) }
+                    }
+                )
+                _state.update {
+                    it.copy(
+                        researching = false,
+                        deepResearchProgress = null,
+                        sealedDeepResearchResult = result,
+                        deepResearchStatusNotice = ""
+                    )
+                }
+                refreshVaultStats()
+                postAi(
+                    "Deep research report sealed (${result.sealId}) with ${result.report.findings.size} anchored finding(s) " +
+                        "from ${result.report.externalSources.size} external web source(s). ${result.otsMessage}"
+                )
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                _state.update {
+                    it.copy(
+                        researching = false,
+                        deepResearchProgress = null,
+                        deepResearchStatusNotice = "Deep research cancelled. No unsealed report was saved."
+                    )
+                }
+                postAi("Deep research cancelled. No unsealed report was saved.")
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        researching = false,
+                        deepResearchProgress = null,
+                        deepResearchStatusNotice = "Deep research failed: ${e.message ?: "unknown error"}"
+                    )
+                }
+                postAi("Deep research could not complete: ${e.message ?: "unknown error"}. Nothing unsealed was saved.")
+            }
+        }
+    }
+
+    fun cancelDeepResearch() {
+        sealedDeepResearchJob?.cancel()
+        sealedDeepResearchJob = null
+    }
+
+    fun openSealedDeepResearch(context: Context) {
+        val res = _state.value.sealedDeepResearchResult ?: return
+        when (val d = com.verumomnis.forensic.seal.SealedExportGateway.openExternal(
+            context = context,
+            sourceFile = res.sealedPdfFile,
+            otsStatus = res.otsStatus,
+            requireOtsAccepted = true,
+            wrapIfUnsealed = false
+        )) {
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held ->
+                _state.update { it.copy(deepResearchStatusNotice = d.reason) }
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked ->
+                _state.update { it.copy(deepResearchStatusNotice = d.reason) }
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed ->
+                _state.update { it.copy(deepResearchStatusNotice = "") }
+        }
+    }
+
+    fun shareSealedDeepResearch(context: Context) {
+        val res = _state.value.sealedDeepResearchResult ?: return
+        when (val d = com.verumomnis.forensic.seal.SealedExportGateway.share(
+            context = context,
+            sourceFile = res.sealedPdfFile,
+            chooserTitle = "Share sealed deep research report",
+            subject = "Verum Omnis Sealed Deep Research Report (${res.sealId})",
+            otsStatus = res.otsStatus,
+            requireOtsAccepted = true,
+            wrapIfUnsealed = false
+        )) {
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held ->
+                _state.update { it.copy(deepResearchStatusNotice = d.reason) }
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked ->
+                _state.update { it.copy(deepResearchStatusNotice = d.reason) }
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed ->
+                _state.update { it.copy(deepResearchStatusNotice = "") }
+        }
+    }
+
+    fun retryDeepResearchOts() {
+        val current = _state.value.sealedDeepResearchResult ?: return
+        if (!current.sealedPdfFile.isFile) return
+        _state.update { it.copy(deepResearchStatusNotice = "Retrying OpenTimestamps submission…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = current.sealedPdfFile.readBytes()
+            when (val ots = documentSealServices.anchorDelivered(bytes)) {
+                is OpenTimestampsClient.OtsResult.Success -> {
+                    if (ots.proof.isNotEmpty()) {
+                        vault.storeOtsProof(current.sealId, java.util.Base64.getEncoder().encodeToString(ots.proof))
+                        val binFile = File(vault.seals, "${current.sealId}_delivered.ots").apply { writeBytes(ots.proof) }
+                        _state.update {
+                            it.copy(
+                                sealedDeepResearchResult = current.copy(
+                                    otsStatus = ots.status,
+                                    otsProofFile = binFile,
+                                    otsMessage = "OpenTimestamps calendar accepted digest (${ots.calendar.ifBlank { "public calendar" }}). Ready to share."
+                                ),
+                                deepResearchStatusNotice = ""
+                            )
+                        }
+                    }
+                }
+                is OpenTimestampsClient.OtsResult.Failure -> {
+                    _state.update {
+                        it.copy(deepResearchStatusNotice = "Still unable to reach OpenTimestamps: ${ots.error}")
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun setDeepResearchUiPreview(
+        progress: com.verumomnis.forensic.research.ResearchProgress? = null,
+        result: com.verumomnis.forensic.research.SealedDeepResearchResult? = null,
+        notice: String = ""
+    ) {
+        _state.update {
+            it.copy(
+                deepResearchProgress = progress,
+                sealedDeepResearchResult = result,
+                deepResearchStatusNotice = notice
+            )
+        }
+    }
+
     fun deepResearch(now: Instant = Instant.now()) {
         if (!SettingsRepository(getApplication()).ojrsEnabled) {
             postAi("Online Judicial Retrieval (OJRS) is disabled. Enable it in Settings to run deep research.")
@@ -3102,13 +3304,21 @@ class VerumViewModel(
         runCatching {
             val context = getApplication<Application>()
             val file = SealedPdfExporter(context).exportEmail(sealed)
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val staged = com.verumomnis.forensic.seal.SealedExportGateway.prepareForExport(
+                context = context,
+                sourceFile = file,
+                wrapIfUnsealed = true
+            )
+            if (staged !is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed) {
+                _state.update { it.copy(emailStatus = "Draft sealed but export was blocked by the seal gate.") }
+                return
+            }
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/pdf"
                 putExtra(Intent.EXTRA_EMAIL, arrayOf(sealed.draft.recipient))
                 putExtra(Intent.EXTRA_SUBJECT, sealed.draft.subject)
-                putExtra(Intent.EXTRA_TEXT, sealed.draft.body)
-                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, "Please find the Verum Omnis sealed correspondence PDF attached.")
+                putExtra(Intent.EXTRA_STREAM, staged.uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(

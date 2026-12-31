@@ -327,6 +327,9 @@ data class UiState(
     /** Deep research findings from OJRS + web search. */
     val researchFindings: ResearchFindings? = null,
     val researching: Boolean = false,
+    /** External legal authority citation-check results (web sources — NOT part of the sealed record). */
+    val citationCheckReport: com.verumomnis.forensic.model.CitationCheckReport? = null,
+    val checkingCitations: Boolean = false,
     /** QR seal scanner state. */
     val scanSealQrPayload: com.verumomnis.forensic.seal.QrScanPayload? = null,
     val scanSealPdfBytes: ByteArray? = null,
@@ -570,11 +573,12 @@ class VerumViewModel(
         // A fabricated human name attached to forensic output discredits everything
         // around it. Constitution §4's 10-word cap governs *behaviour* instructions;
         // this is a fact the model must be given, and it costs four words.
-        appendLine("You are Verum Omnis.")
+        appendLine("You are Verum Omnis, acting as a forensic paralegal under Engine Prompt v2.1 (seal VO-465462861DE4).")
         appendLine("Never use any other name for yourself, and never invent a persona.")
-        appendLine("You are the forensic evidence communicator for Verum Omnis.")
-        appendLine("Answer truthfully based only on the sealed evidence below. Cite anchors for every claim.")
-        appendLine("Flag legal interpretations as HYPOTHESIS. Do not invent findings not listed here.")
+        appendLine("Explain what the sealed bundle shows. Everything in the bundle is sealed and anchored to the Bitcoin blockchain and cannot be altered.")
+        appendLine("Alibi Lock: a seal proves the truth of the record — an exact byte-for-byte copy of the evidence at the anchored timestamp.")
+        appendLine("State facts anchored to document and page. Never accuse, never assess intent, and never give a verdict — the court draws the conclusion.")
+        appendLine("External web citation checks verify legal authorities (cases and statutes) only; they are never part of the sealed record.")
         if (findings == null) {
             // Standalone chat: the vault is empty. The model must not imply it has
             // read anything, but it may still answer general/legal questions.
@@ -1143,6 +1147,90 @@ class VerumViewModel(
                 _state.update { it.copy(researching = false) }
                 postAi("Deep research encountered an error: ${e.message}. The sealed evidence remains intact. " +
                     "You can retry research or proceed with the existing findings.")
+            }
+        }
+    }
+
+    /**
+     * External legal authority citation check (v2.1 Paralegal Standard).
+     *
+     * Extracts formal case and statute citations on-device from [queryText] (if it contains
+     * citations) or from the sealed bundle's documents and active report. Only the normalized
+     * citation strings leave the device — never document text, file names, or personal data.
+     *
+     * Starting jurisdiction is resolved from the scan's GPS coordinates (or selected venue),
+     * plus every additional jurisdiction engaged by the cited authorities (e.g. SA + UAE).
+     * Results are stored strictly outside the sealed report body as external web sources.
+     */
+    fun checkCitations(
+        queryText: String? = null,
+        service: com.verumomnis.forensic.ojrs.CitationCheckService = com.verumomnis.forensic.ojrs.CitationCheckService()
+    ) {
+        if (!SettingsRepository(getApplication()).ojrsEnabled) {
+            postAi("Online legal citation checking is disabled because Online Judicial Retrieval (OJRS) is off in Settings. Enable OJRS in Settings to check legal authorities online.")
+            return
+        }
+        val stateSnap = _state.value
+        val (startingCountry, _) = com.verumomnis.forensic.ojrs.LegalCitationExtractor.resolveStartingJurisdiction(
+            gps = stateSnap.gps,
+            venueCode = stateSnap.selectedVenueCode ?: stateSnap.jurisdiction
+        )
+        val fromQuery = queryText?.let {
+            com.verumomnis.forensic.ojrs.LegalCitationExtractor.extractFromText(
+                text = it,
+                sourceDocument = "Chat query",
+                defaultJurisdiction = startingCountry
+            )
+        }.orEmpty()
+        val citations = if (fromQuery.isNotEmpty()) {
+            fromQuery
+        } else {
+            val fromDocs = com.verumomnis.forensic.ojrs.LegalCitationExtractor.extractFromDocuments(
+                documents = documents.toList(),
+                defaultJurisdiction = startingCountry
+            )
+            val fromReport = stateSnap.report?.let { rep ->
+                val legalText = (rep.legalFramework + listOf(rep.body)).joinToString("\n")
+                com.verumomnis.forensic.ojrs.LegalCitationExtractor.extractFromText(
+                    text = legalText,
+                    sourceDocument = rep.reference,
+                    defaultJurisdiction = startingCountry
+                )
+            }.orEmpty()
+            (fromDocs + fromReport).distinctBy { "${it.jurisdiction}|${it.kind}|${it.normalizedCitation.uppercase()}" }
+        }
+
+        if (citations.isEmpty()) {
+            postAi("No formal case or statute citations were found to check. Seal a document containing legal authorities, or type a citation such as 'check citation [2020] ZASCA 60'.")
+            return
+        }
+
+        _state.update { it.copy(checkingCitations = true) }
+        postAi("Checking ${citations.size} legal citation(s) against free open legal databases… Only the citation strings leave this device; your sealed record stays on-device.")
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val checkReport = service.checkAll(
+                    citations = citations,
+                    gps = stateSnap.gps,
+                    venueCode = stateSnap.selectedVenueCode ?: stateSnap.jurisdiction
+                )
+                val renderedSection = service.formatReportSection(checkReport)
+                _state.update { cur ->
+                    cur.copy(
+                        citationCheckReport = checkReport,
+                        checkingCitations = false,
+                        // Attach outside the sealed body so the sealed record is never altered.
+                        report = cur.report?.copy(
+                            citationChecks = checkReport.results,
+                            citationCheckSection = renderedSection
+                        )
+                    )
+                }
+                postAi(service.formatChatSummary(checkReport))
+            } catch (e: Exception) {
+                _state.update { it.copy(checkingCitations = false) }
+                postAi("External citation check encountered an error: ${e.message}. Your sealed record is unchanged.")
             }
         }
     }
@@ -3129,6 +3217,13 @@ class VerumViewModel(
         val q = query.lowercase()
 
         return when {
+            // External legal authority citation-check queries
+            "check citation" in q || "verify citation" in q || "citation check" in q -> {
+                "Running external legal authority verification (only citation strings leave this device; the sealed record is unchanged)…"
+            }
+            "citation" in q && _state.value.citationCheckReport != null -> {
+                com.verumomnis.forensic.ojrs.CitationCheckService().formatChatSummary(_state.value.citationCheckReport!!)
+            }
             // Research-related queries
             "research" in q || "precedent" in q || "case law" in q || "search cases" in q -> {
                 if (research == null) {

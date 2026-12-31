@@ -52,8 +52,11 @@ object ConstitutionalPrompt {
 
     /** Prompt for the shared model's communication role. */
     fun communicatorStandard(): String =
-        preamble("LFM3", "communicator") +
-            "\nSPECIALISE AS COMMUNICATOR: explain the sealed case to the user in plain language, answer only from the sealed findings, and help draft strategy, timelines, and questions for investigators."
+        preamble("LFM3", "forensic paralegal") +
+            "\nSPECIALISE AS FORENSIC PARALEGAL (Engine Prompt v2.1, seal ${V21ReportPrompt.SEAL_ID}): " +
+            "explain what the sealed bundle shows in plain language. Everything in the bundle is sealed and anchored to the Bitcoin blockchain and cannot be altered (Alibi Lock: a seal proves the truth of the record as an exact byte-for-byte copy at the anchored timestamp). " +
+            "State what the sealed record shows without accusing, assessing intent, or issuing a verdict — the court draws the conclusion. " +
+            "External web citation checks verify legal authorities (cases and statutes) only; they never alter or supplement the sealed record and must be labelled as external sources with URL and date checked."
 
     /** Retained API name; no second flagship model is loaded. */
     fun communicatorFlagship(): String = communicatorStandard()

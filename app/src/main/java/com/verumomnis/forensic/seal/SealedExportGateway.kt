@@ -134,7 +134,8 @@ object SealedExportGateway {
     /** True when [file] is a valid binary or base64-encoded OpenTimestamps (.ots) receipt. */
     fun isValidOtsProof(file: File): Boolean {
         if (!file.isFile || !file.canRead() || file.length() == 0L) return false
-        if (!file.extension.equals("ots", ignoreCase = true)) return false
+        val otsName = file.extension.equals("ots", ignoreCase = true) || file.name.endsWith(".ots.txt", ignoreCase = true)
+        if (!otsName) return false
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return false
         if (hasOtsHeader(bytes)) return true
         val decoded = runCatching {
@@ -179,13 +180,17 @@ object SealedExportGateway {
         val dir = shareDirectory(context)
 
         // 1. Valid OpenTimestamps (.ots) receipt paired with a sealed document.
-        if (sourceFile.extension.equals("ots", ignoreCase = true)) {
+        val otsTextCopy = sourceFile.name.endsWith(".ots.txt", ignoreCase = true)
+        if (sourceFile.extension.equals("ots", ignoreCase = true) || otsTextCopy) {
             if (!isValidOtsProof(sourceFile)) {
                 return ExportDecision.Blocked("The .ots file is not a valid OpenTimestamps proof.")
             }
-            val staged = stageBytes(dir, safeFileName(displayName ?: sourceFile.name, "ots"), sourceFile.readBytes())
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", staged)
-            return ExportDecision.Allowed(staged, uri, "application/vnd.opentimestamps.ots", wrappedIntoSealedPdf = false)
+            val stagedName = if (otsTextCopy) {
+                safeFileName((displayName ?: sourceFile.name).removeSuffix(".txt"), "ots") + ".txt"
+            } else safeFileName(displayName ?: sourceFile.name, "ots")
+            val staged = stageBytes(dir, stagedName, sourceFile.readBytes())
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", staged)
+            return ExportDecision.Allowed(staged, uri, if (otsTextCopy) "text/plain" else "application/vnd.opentimestamps.ots", wrappedIntoSealedPdf = false)
         }
 
         // 2. Existing PDF: verify seal integrity.
@@ -462,4 +467,111 @@ object SealedExportGateway {
             .ifBlank { "sealed_export" }
         return if (clean.endsWith(".$ext", ignoreCase = true)) clean else "$clean.$ext"
     }
+
+    fun prepareBundleForExport(
+        context: Context,
+        sealId: String,
+        files: List<File>,
+        zipPassword: String? = null
+    ): ExportDecision {
+        if (files.isEmpty()) return ExportDecision.Blocked("There are no sealed files to put in a bundle.")
+        val accepted = mutableListOf<Pair<String, File>>()
+        var sawSealedPdf = false
+        for (file in files) {
+            if (!file.isFile || file.length() <= 0L) continue
+            if (SealedShareBundle.isPrivateCertificate(file.name)) continue
+            val ext = file.extension.lowercase()
+            if (ext == "ots") {
+                if (!isValidOtsProof(file)) return ExportDecision.Blocked("The .ots file is not a valid OpenTimestamps proof.")
+                accepted += file.name to file
+                continue
+            }
+            if (ext != "pdf") {
+                return ExportDecision.Blocked("Nothing leaves the app unsealed: " + file.name + " is not a sealed PDF or an .ots receipt.")
+            }
+            val bytes = file.readBytes()
+            when (val check = verifySealedPdf(bytes)) {
+                is PdfSealCheck.SealedV2, is PdfSealCheck.SealedLegacy -> {
+                    sawSealedPdf = true
+                    accepted += file.name to file
+                }
+                is PdfSealCheck.Tampered -> return ExportDecision.Blocked(check.reason)
+                is PdfSealCheck.Unsealed -> {
+                    if (isBundleCertificate(bytes) || isPasswordProtectedSealedPdf(file, bytes)) {
+                        if (isPasswordProtectedSealedPdf(file, bytes)) sawSealedPdf = true
+                        accepted += file.name to file
+                    } else {
+                        return ExportDecision.Blocked("Nothing leaves the app unsealed: " + file.name + " is not a sealed PDF.")
+                    }
+                }
+            }
+        }
+        if (!sawSealedPdf) return ExportDecision.Blocked("The bundle needs the sealed document.")
+        val entries = SealedShareBundle.collect(sealId, accepted, !zipPassword.isNullOrEmpty())
+        if (entries.none { it.name.endsWith(".pdf", true) }) {
+            return ExportDecision.Blocked("The bundle needs the sealed document.")
+        }
+        if (!zipPassword.isNullOrEmpty()) {
+            val protectedPdf = files.firstOrNull { it.name.contains("sealed-protected", ignoreCase = true) }
+            if (protectedPdf != null) {
+                val opens = runCatching {
+                    PDDocument.load(protectedPdf, zipPassword).use { true }
+                }.getOrDefault(false)
+                if (!opens) {
+                    return ExportDecision.Blocked("That password does not open the sealed PDF, so the ZIP was not encrypted.")
+                }
+            }
+        }
+        val zip = SealedShareBundle.build(entries, zipPassword?.takeIf { it.isNotEmpty() })
+        cleanExpired(context)
+        val dir = shareDirectory(context)
+        val staged = stageBytes(dir, safeFileName(SealedShareBundle.bundleName(sealId), "zip"), zip)
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", staged)
+        return ExportDecision.Allowed(staged, uri, "application/zip")
+    }
+
+    fun shareBundle(
+        context: Context,
+        sealId: String,
+        files: List<File>,
+        zipPassword: String? = null,
+        chooserTitle: String = "Share sealed bundle",
+        launchChooser: (Intent) -> Unit = { chooser ->
+            context.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    ): ExportDecision {
+        val decision = prepareBundleForExport(context, sealId, files, zipPassword)
+        if (decision is ExportDecision.Allowed) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, decision.uri)
+                putExtra(Intent.EXTRA_SUBJECT, decision.stagedFile.nameWithoutExtension)
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Sealed bundle. Verify the document at https://verumglobal.foundation/verify.html. The private certificate is not included."
+                )
+                clipData = ClipData.newUri(context.contentResolver, "Verum Omnis sealed bundle", decision.uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            launchChooser(
+                Intent.createChooser(intent, chooserTitle).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        }
+        return decision
+    }
+
+    private fun isBundleCertificate(bytes: ByteArray): Boolean {
+        val subject = runCatching {
+            PDDocument.load(bytes).use { it.documentInformation?.subject.orEmpty() }
+        }.getOrDefault("")
+        if (subject.startsWith("PRIVATE-CERT|")) return false
+        return subject.startsWith("SEAL-CERT|") || subject.startsWith("ANCHOR-CERT|") ||
+            subject.startsWith("ANCHOR-CERT-CONFIRMED|")
+    }
+
+    private fun isPasswordProtectedSealedPdf(file: File, bytes: ByteArray): Boolean {
+        if (!file.name.contains("sealed-protected", ignoreCase = true)) return false
+        return SealVerifier.isEncrypted(bytes)
+    }
+
 }

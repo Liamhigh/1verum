@@ -462,6 +462,22 @@ object SealedExportGateway {
         return target
     }
 
+
+    /** An unchanged recording may leave only beside a certificate that names its SHA-512. */
+    private fun audioCoveredByCertificate(file: File, files: List<File>): Boolean {
+        if (!AudioSeal.isAudioOrVideo(file.name)) return false
+        val sha = SealHasher.sha512Hex(file.readBytes())
+        return files.any { other ->
+            other.isFile && other.extension.equals("pdf", true) && runCatching {
+                PDDocument.load(other).use { doc ->
+                    val subject = doc.documentInformation.subject.orEmpty()
+                    val text = com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc).filterNot { it.isWhitespace() }
+                    subject.contains(sha, ignoreCase = true) || text.contains(sha, ignoreCase = true)
+                }
+            }.getOrDefault(false)
+        }
+    }
+
     private fun safeFileName(raw: String, ext: String): String {
         val clean = raw.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('.', '_').take(80)
             .ifBlank { "sealed_export" }
@@ -487,6 +503,11 @@ object SealedExportGateway {
                 continue
             }
             if (ext != "pdf") {
+                if (audioCoveredByCertificate(file, files)) {
+                    accepted += file.name to file
+                    sawSealedPdf = true
+                    continue
+                }
                 return ExportDecision.Blocked("Nothing leaves the app unsealed: " + file.name + " is not a sealed PDF or an .ots receipt.")
             }
             val bytes = file.readBytes()

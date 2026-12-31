@@ -176,7 +176,7 @@ No confirmed critical bugs at this time.
 
 ---
 
-### BUG-014: Other Alphabets on Three Remaining Pages
+### BUG-014: Other Alphabets on the Remaining Pages
 - **Severity:** LOW
 - **Status:** OPEN
 - **Area:** Sealing

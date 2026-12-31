@@ -27,11 +27,14 @@ import com.verumomnis.forensic.vault.EvidenceVault
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 
@@ -52,7 +55,8 @@ class ForensicReportWorker @JvmOverloads constructor(
     private val anchorReport: (String) -> com.verumomnis.forensic.model.OtsAnchorResult =
         { hash -> com.verumomnis.forensic.blockchain.OpenTimestampsService.anchor(hash) },
     private val ensureAiModel: suspend (Context) -> com.verumomnis.forensic.engine.llm.ModelProvisionOutcome =
-        { ctx -> com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.ensureForReport(ctx) }
+        { ctx -> com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.ensureForReport(ctx) },
+    private val aiLimitMillis: Long = ReportAiRun.LIMIT_MILLIS
 ) : CoroutineWorker(context, params) {
     companion object {
         const val INPUT_SOURCE_SHA512 = "source_sha512"
@@ -71,6 +75,8 @@ class ForensicReportWorker @JvmOverloads constructor(
         const val PROGRESS_PERCENT = "percent"
         const val PROGRESS_PAGE = "page"
         const val PROGRESS_TOTAL_PAGES = "total_pages"
+        /** True while the AI is at work, so the report can be finished early. */
+        const val PROGRESS_AI_WORKING = "ai_working"
 
         const val OUTPUT_REFERENCE = "report_reference"
         const val OUTPUT_REPORT_PATH = "report_path"
@@ -235,7 +241,8 @@ class ForensicReportWorker @JvmOverloads constructor(
                 }
                 if (outcome?.ready != true) {
                     aiNote = "This report was made without the on-device AI. " +
-                        (outcome?.status?.detail ?: "The AI model could not be prepared.")
+                        (outcome?.status?.detail ?: "The AI model could not be prepared.") +
+                        " When Settings says the model is loaded, scan the document again."
                 }
             }
             publish(
@@ -257,6 +264,8 @@ class ForensicReportWorker @JvmOverloads constructor(
                     com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime = it
                 }
             }
+            val runtime = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime
+            val aiRun = ReportAiRun(aiLimitMillis, setModelStopped = runtime::setStopped)
             // Report time is the time of THIS analysis, never the earlier seal time.
             val now = Instant.now()
             val pageSealReferences = com.verumomnis.forensic.seal.PresealedDocumentCheck.findPageSealReferences(
@@ -297,15 +306,19 @@ class ForensicReportWorker @JvmOverloads constructor(
                 sealId = linkForReport.sealId,
                 track = legalTrack
             )
-            val scan = ForensicService.scan(
-                documents = listOf(document),
-                now = now,
-                vault = vault,
-                caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
-                selectedVenueCode = venueCode,
-                constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext),
-                track = legalTrack
-            )
+            val scan = withAi(aiRun) {
+                ForensicService.scan(
+                    documents = listOf(document),
+                    now = now,
+                    vault = vault,
+                    caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
+                    selectedVenueCode = venueCode,
+                    constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext),
+                    track = legalTrack,
+                    aiRun = aiRun
+                )
+            }
+            if (aiNote == null) aiNote = aiRun.note()
             val signedScanSeal = identity.signSeal(scan.seal)?.let { scan.seal.copy(identityProof = it) }
                 ?: scan.seal
             val snapshotFile = File(vault.findings, "report_work_$id.json")
@@ -322,7 +335,9 @@ class ForensicReportWorker @JvmOverloads constructor(
             val caseStem = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName)
             val findingsName = FindingsJsonEmitter.findingsFileName(caseStem, now)
             val findingsPath = File(vault.findings, findingsName).absolutePath
-            val unsigned = ReportGenerator.generate(
+            val writeWithAi = runtime.isAvailable() && aiRun.mayStart(com.verumomnis.forensic.engine.ai.AiStage.WRITING)
+            if (writeWithAi) aiRun.starting(com.verumomnis.forensic.engine.ai.AiStage.WRITING, 0, 1)
+            val unsigned = withAi(aiRun) { ReportGenerator.generate(
                 findings = scan.findings,
                 caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
                 now = now,
@@ -332,12 +347,12 @@ class ForensicReportWorker @JvmOverloads constructor(
                 narrativeWriter = com.verumomnis.forensic.engine.NarrativeWriterSelector.select(
                     reportWriterModel = null,
                     hasResearch = false,
-                    gemma3RuntimeAvailable = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()
+                    gemma3RuntimeAvailable = writeWithAi
                 ),
                 sourceProvenance = provenance,
                 constitutionalAi = scan.constitutionalAiResult ?: scan.protocolExtractionResult,
                 constitutionalAiStatus = scan.constitutionalAiStatus
-            )
+            ) }
             val signedReport = identity.signSeal(unsigned.seal)?.let { proof ->
                 unsigned.copy(seal = unsigned.seal.copy(identityProof = proof))
             } ?: unsigned
@@ -507,12 +522,49 @@ class ForensicReportWorker @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Runs [work], a long call into the AI, while showing what it is doing. The call itself
+     * cannot be interrupted, so a stopped job tells the model to give up its answer.
+     */
+    private suspend fun <T> withAi(run: ReportAiRun, work: () -> T): T = coroutineScope {
+        val runtime = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime
+        if (!runtime.isAvailable()) return@coroutineScope work()
+        ReportAiRun.register(id, run)
+        var finished = false
+        val watcher = launch(Dispatchers.IO) {
+            var shown = ""
+            try {
+                while (true) {
+                    delay(2_000)
+                    run.checkTime()
+                    val text = run.describe(runtime.progress())
+                    if (text != shown) {
+                        shown = text
+                        publish("Analysing evidence", text, 73 + 12 * run.percent() / 100, aiWorking = !run.ended())
+                    }
+                }
+            } finally {
+                if (!finished) run.abandon()
+            }
+        }
+        try {
+            work()
+        } finally {
+            finished = true
+            watcher.cancel()
+            withContext(NonCancellable) { watcher.join() }
+            run.release()
+            ReportAiRun.unregister(id)
+        }
+    }
+
     private fun publish(
         stage: String,
         detail: String,
         percent: Int,
         page: Int = 0,
-        totalPages: Int = 0
+        totalPages: Int = 0,
+        aiWorking: Boolean = false
     ) {
         val progress = Data.Builder()
             .putString(PROGRESS_STAGE, stage)
@@ -520,6 +572,7 @@ class ForensicReportWorker @JvmOverloads constructor(
             .putInt(PROGRESS_PERCENT, percent)
             .putInt(PROGRESS_PAGE, page)
             .putInt(PROGRESS_TOTAL_PAGES, totalPages)
+            .putBoolean(PROGRESS_AI_WORKING, aiWorking)
             .build()
         setProgressAsync(progress)
         runCatching {

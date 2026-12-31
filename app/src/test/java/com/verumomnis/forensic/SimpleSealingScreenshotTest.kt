@@ -87,11 +87,12 @@ class SimpleSealingScreenshotTest {
         compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/forensic-page-progress.png")
     }
 
-    private fun reportCard(state: UiState, name: String, onMobileData: () -> Unit = {}, onWithoutAi: () -> Unit = {}) {
+    private fun reportCard(state: UiState, name: String, onMobileData: () -> Unit = {}, onWithoutAi: () -> Unit = {},
+                           onFinishNow: () -> Unit = {}, onStop: () -> Unit = {}) {
         compose.setContent {
             VerumOmnisTheme {
                 androidx.compose.foundation.layout.Column {
-                    com.verumomnis.forensic.ui.ForensicScanStatus(state, {}, {}, {}, onMobileData, onWithoutAi)
+                    com.verumomnis.forensic.ui.ForensicScanStatus(state, {}, {}, {}, onMobileData, onWithoutAi, onFinishNow, onStop)
                 }
             }
         }
@@ -125,5 +126,27 @@ class SimpleSealingScreenshotTest {
         compose.onNodeWithText("Make the report without the AI").performClick()
         org.junit.Assert.assertEquals(1, mobileData)
         org.junit.Assert.assertEquals(1, withoutAi)
+    }
+
+    @Test fun reportCardShowsWhereTheAiIsAndCanFinishOrStop() {
+        var finish = 0
+        var stop = 0
+        val state = UiState(
+            sealForensicRunning = true, forensicWorkStage = "Analysing evidence", forensicWorkPercent = 75,
+            forensicWorkDetail = "AI reading page 118 · 4 of 64 · at most 26 min left", forensicAiWorking = true
+        )
+        reportCard(state, "ai-reading", onFinishNow = { finish++ }, onStop = { stop++ })
+        compose.onNodeWithText(state.forensicWorkDetail).assertExists()
+        compose.onNodeWithText("Finish now with what the AI has read", ignoreCase = true).performClick()
+        compose.onNodeWithText("Stop the report").performClick()
+        org.junit.Assert.assertEquals(1, finish)
+        org.junit.Assert.assertEquals(1, stop)
+    }
+
+    @Test fun finishNowIsOfferedOnlyWhileTheAiIsAtWork() {
+        reportCard(UiState(sealForensicRunning = true, forensicWorkStage = "Extracting PDF",
+            forensicWorkDetail = "Page 3 read", forensicWorkPercent = 20), "no-ai-yet")
+        compose.onNodeWithText("Finish now with what the AI has read", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("Stop the report").assertExists()
     }
 }

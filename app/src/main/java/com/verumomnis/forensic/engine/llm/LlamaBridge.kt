@@ -14,11 +14,31 @@ internal object LlamaBridge {
         false
     }
 
-    /** Loads a GGUF model file. Returns an opaque native handle, or 0 on failure. */
-    external fun nativeLoadModel(modelPath: String, nCtx: Int, nGpuLayers: Int): Long
+    /**
+     * Where Android unpacked the app's native libraries. The bridge picks the processor build
+     * this phone can run from here. Set by VerumApplication before any model is loaded.
+     */
+    @Volatile
+    var libraryDir: String = ""
 
-    /** Blocking, greedy (deterministic) text completion. Returns the generated text only. */
-    external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int): String
+    /**
+     * Loads a GGUF model file. Returns an opaque native handle, or 0 on failure.
+     * All text crosses as UTF-8 bytes; see voinference_jni.cpp.
+     */
+    external fun nativeLoadModel(modelPath: ByteArray, nCtx: Int, nGpuLayers: Int, libraryDir: ByteArray): Long
+
+    /**
+     * Blocking, greedy (deterministic) text completion. [cuts] are byte offsets in [prompt]
+     * where governing text that later calls repeat word for word ends; the model keeps its
+     * memory of it. Null when nothing was generated: failed, too long, or stopped.
+     */
+    external fun nativeGenerate(handle: Long, prompt: ByteArray, cuts: IntArray, maxTokens: Int): ByteArray?
+
+    /** {prompt tokens read, prompt tokens in all, tokens written} of the running call. */
+    external fun nativeProgress(handle: Long): IntArray
+
+    /** Ends the running generation, and every later one until it is called with false. */
+    external fun nativeStop(handle: Long, stop: Boolean)
 
     /** Frees the model and context associated with [handle]. Safe to call once per handle. */
     external fun nativeFree(handle: Long)

@@ -29,7 +29,14 @@ class LlamaCppGemma3Runtime private constructor(
     override fun isAvailable(): Boolean = true
 
     override fun generate(prompt: String, maxTokens: Int): String? =
-        model.complete(prompt, maxTokens).takeIf { it.isNotBlank() }
+        generate(prompt, maxTokens, emptyList())
+
+    override fun generate(prompt: String, maxTokens: Int, cuts: List<Int>): String? =
+        model.complete(prompt, maxTokens, cuts).takeIf { it.isNotBlank() }
+
+    override fun progress() = model.progress()
+
+    override fun setStopped(stopped: Boolean) = model.setStopped(stopped)
 
     companion object {
 

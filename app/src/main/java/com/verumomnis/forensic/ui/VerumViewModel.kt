@@ -323,6 +323,7 @@ data class UiState(
     val sealReportReference: String = "",
     val forensicWorkStage: String = "",
     val forensicWorkDetail: String = "",
+    val forensicAiWorking: Boolean = false,
     val forensicWorkPercent: Int = 0,
     val forensicWorkPage: Int = 0,
     val forensicWorkTotalPages: Int = 0,
@@ -545,6 +546,20 @@ class VerumViewModel(
     fun useMobileDataForModel() = ModelAutoProvisioner.useMobileData(getApplication<Application>())
 
     fun continueReportWithoutAi() = ModelAutoProvisioner.continueReportWithoutAi()
+
+    private fun activeReportWork(): UUID? = reportWorkPrefs().getString(ForensicReportWorkScheduler.PREF_WORK_ID, null)
+        ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+
+    /** Ends the AI part of the running report; the report is then made from what the AI has read. */
+    fun finishReportNow() {
+        activeReportWork()?.let(com.verumomnis.forensic.work.ReportAiRun::finishNow)
+        _state.update { it.copy(forensicAiWorking = false, forensicWorkDetail = "Finishing the report with what the AI has read") }
+    }
+
+    /** Stops the running report. The sealed document stays in the vault and can be scanned again. */
+    fun stopReport() {
+        activeReportWork()?.let { WorkManager.getInstance(getApplication()).cancelWorkById(it) }
+    }
 
     /**
      * [findings] is null when nothing has been sealed yet — the standalone-chat
@@ -776,6 +791,7 @@ class VerumViewModel(
                     reportPdfGenerating = running,
                     forensicWorkStage = stage,
                     forensicWorkDetail = detail,
+                    forensicAiWorking = running && data.getBoolean(ForensicReportWorker.PROGRESS_AI_WORKING, false),
                     forensicWorkPercent = percent.coerceIn(0, 100),
                     forensicWorkPage = page,
                     forensicWorkTotalPages = totalPages,
@@ -937,6 +953,7 @@ class VerumViewModel(
         sealReportReference = "",
         reportPdfGenerating = false,
         forensicWorkStage = "",
+        forensicAiWorking = false,
         forensicWorkDetail = "",
         forensicWorkPercent = 0,
         forensicWorkPage = 0,
@@ -3475,7 +3492,8 @@ class VerumViewModel(
             vault = vault,
             caseName = caseName,
             selectedVenueCode = _state.value.selectedVenueCode,
-            constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(getApplication())
+            constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(getApplication()),
+            aiRun = com.verumomnis.forensic.work.ReportAiRun()
         )
         val findingsJsonName = FindingsJsonEmitter.findingsFileName(caseName, now)
         val findingsJsonPath = java.io.File(vault.findings, findingsJsonName).absolutePath

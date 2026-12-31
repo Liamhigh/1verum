@@ -20,8 +20,10 @@ class GemmaConstitutionalAiModel(
 
     override fun extract(request: ExtractionRequest): ModelExtractionBatch {
         if (!runtime.isAvailable()) return ModelExtractionBatch(failure = "NO_AI_MODEL")
-        val prompt = buildExtractionPrompt(request)
-        val response = runtime.generate(prompt, maxTokens = 2048)
+        val governing = governingText(request)
+        val method = methodText(request)
+        val prompt = governing + method + buildSourceText(request)
+        val response = runtime.generate(prompt, 2048, listOf(governing.length, governing.length + method.length))
             ?: return ModelExtractionBatch(failure = "MODEL_RETURNED_NO_RESPONSE")
         val responseHash = Sha512.hash(response)
         if (response.isBlank()) return ModelExtractionBatch(rawResponseSha512 = responseHash, failure = "EMPTY_MODEL_RESPONSE")
@@ -60,12 +62,8 @@ class GemmaConstitutionalAiModel(
             reasons = listOf("A standalone finding requires exactly one authenticated source context."),
             failure = "SINGLE_SOURCE_CONTEXT_REQUIRED"
         )
-        val prompt = buildString {
-            appendLine("GOVERNING CONSTITUTION — READ BEFORE THE CANDIDATE AND SEALED SOURCE")
-            appendLine(request.constitution.text)
-            appendLine("END GOVERNING CONSTITUTION")
-            appendLine("SYSTEM INSTRUCTION (Standard v2.0 section 12): ${com.verumomnis.forensic.core.StandardV2Prompt.SYSTEM_INSTRUCTION}")
-            append(com.verumomnis.forensic.core.StandardV2Prompt.reportContext())
+        val governing = governingText(request)
+        val prompt = governing + buildString {
             if (paired) {
                 appendLine("Attack this paired contradiction under Hybrid Protocol v3-4 (seal VO-33126E9986AC, carrying forward v3-3; §06). Search for false pairing: reconciliation, exception, different occasion, different document or subject, or one passage merely adding context so both quotations can be true.")
                 appendLine("Also search for missing context, misattribution, or misreading. A mechanical byte-for-byte quote match never validates the substance of a contradiction.")
@@ -82,7 +80,7 @@ class GemmaConstitutionalAiModel(
             }
             appendLine("OUTPUT ONLY JSON: {\"verdict\":\"PASS|FAIL|INSUFFICIENT\",\"reasons\":[\"...\"]}")
         }
-        val response = runtime.generate(prompt, maxTokens = 1024)
+        val response = runtime.generate(prompt, 1024, listOf(governing.length))
             ?: return AntithesisResult(
                 verdict = "INSUFFICIENT",
                 reasons = listOf("The model returned no antithesis response."),
@@ -102,15 +100,23 @@ class GemmaConstitutionalAiModel(
         }
     }
 
-    internal fun buildExtractionPrompt(request: ExtractionRequest): String = buildString {
+    /**
+     * What every prompt of a run starts with, word for word, so the model reads it once and
+     * keeps it (voinference_core.h). Nothing about a page may be added here.
+     */
+    private fun governingText(request: ExtractionRequest): String = buildString {
         appendLine("GOVERNING CONSTITUTION — READ IN FULL BEFORE ANY SEALED SOURCE TEXT")
         appendLine("Version: ${request.constitution.version}")
         appendLine("SHA-512: ${request.constitution.sha512}")
         appendLine(request.constitution.text)
         appendLine("END GOVERNING CONSTITUTION")
-        appendLine("INSTRUCTION: ${request.instruction}")
         appendLine("SYSTEM INSTRUCTION (Standard v2.0 section 12): ${com.verumomnis.forensic.core.StandardV2Prompt.SYSTEM_INSTRUCTION}")
         append(com.verumomnis.forensic.core.StandardV2Prompt.reportContext())
+    }
+
+    /** What every page and every comparison of a run shares after [governingText]. */
+    private fun methodText(request: ExtractionRequest): String = buildString {
+        appendLine("INSTRUCTION: ${request.instruction}")
         appendLine("GOVERNING METHOD: Hybrid Protocol v3-4 (seal VO-33126E9986AC, carrying forward v3-3). You are the paralegal reading the sealed record; the deterministic engine only confirms that quotes exist in the sealed source and never adjudicates meaning.")
         appendLine("LEGAL TRACK: ${request.document.track} — extract only ${request.document.track}-track material; never borrow content across civil and criminal tracks.")
         appendLine("Gate A is byte-for-byte: every quote must be an exact unique substring of a sealed page (no paraphrase, no ellipses, no normalisation, no invented text). Cite the PDF page you read it on.")
@@ -119,6 +125,12 @@ class GemmaConstitutionalAiModel(
         appendLine("Every date, figure (amount/number) and page reference in title and contradiction MUST appear inside the quoted text (and page references must match anchored page numbers); an unsupported line will be removed and logged while the finding is kept and flagged.")
         appendLine("Anchoring (§08): name actor (sender/author/speaker), recipient, anchorDate, subject, documentType and clause only when actually present in the supplied source. Leave unknown fields as empty strings — never guess or invent a field.")
         appendLine("Status and verdict discipline (§10): no scores, no percentages, no confidence bands. State documented facts; never name anyone guilty and leave verdicts to the court. allegedTampering is an integrity signal only; the engine's structural inspection decides whether alteration is established.")
+        appendLine("classification: D for direct documentary content, I for clearly labelled inference, E for extraction/integrity observation.")
+        appendLine("Legal proposals are unverified leads only. Never include structuralProof. Never invent a quotation, speaker, account, page, or statute.")
+        append(com.verumomnis.forensic.core.V527Prompt.extractionRulesBlock())
+    }
+
+    private fun buildSourceText(request: ExtractionRequest): String = buildString {
         val secondDocument = request.comparisonDocument
         val secondWindow = request.comparisonWindow
         if (secondDocument == null || secondWindow == null) {
@@ -133,9 +145,6 @@ class GemmaConstitutionalAiModel(
             appendSealedSource("SEALED SOURCE B", secondDocument, secondWindow)
             appendLine("Return paired candidates visible between these windows: true [D] contradictions (contradiction starting with 'These cannot both be true because ...') AND candidate pairs held as context (entryType CONTRADICTION with reconciliationReason explaining how both can be true). Do not return standalone findings in this paired pass.")
         }
-        appendLine("classification: D for direct documentary content, I for clearly labelled inference, E for extraction/integrity observation.")
-        appendLine("Legal proposals are unverified leads only. Never include structuralProof. Never invent a quotation, speaker, account, page, or statute.")
-        append(com.verumomnis.forensic.core.V527Prompt.extractionRulesBlock())
         appendLine("OUTPUT ONLY ONE JSON OBJECT with this shape (sideB and optional anchor fields omitted when absent or blank):")
         val sideBDocument = secondDocument ?: request.document
         val sideBWindow = secondWindow ?: request.window

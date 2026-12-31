@@ -187,6 +187,14 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-016: The Report Appeared Frozen Once the AI Model Was Loaded — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (the speed on a real phone is still to be measured)
+- **Description of the faults:** Every AI call read the Constitution, the Standard and the rules again, about 62,000 characters, before the 3,000 characters of a page. A 353-page file needs at least 112 such calls, so the report would have taken many hours or days. The screen showed one fixed sentence all that time, and the only way out was to force-stop the app. The AI library was also built without the arithmetic instructions newer phones have, and text passed to it in a form that could end the app on an emoji.
+- **Fix description:** The model keeps what it has read of the governing text and reads only what is new (`voinference_core.cpp`). Every prompt of a run starts with the same text, word for word, and nothing of a page is kept. The library is built for each generation of phone processor and the phone picks the best it can run. The AI has 30 minutes for each report (`ReportAiRun`), takes the pages with the most dates and figures first, and the report names the pages it read and the pages it did not. The other checks still cover every page. An entry the AI had no time to check is held in the [I] register. The report card shows the page, the count and the time left, with "Finish now with what the AI has read" and "Stop the report".
+- **Tests:** `ReportAiRunTest`, `ProtocolReportWorkerIntegrationTest`, `SimpleSealingScreenshotTest`; `app/src/main/cpp/hosttest` (run by hand) shows that kept memory gives the same answer as a full reading.
+- **Date resolved:** 2026-12-31
+
 ### BUG-015: The AI Model Download Could Not Be Seen or Refused — FIXED
 - **Severity:** MEDIUM
 - **Status:** FIXED

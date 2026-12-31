@@ -65,10 +65,9 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"
-                // Static libc++: voinference is the only native library we ship, so there is
-                // nothing to share a runtime with. This also drops libc++_shared.so from the
-                // APK entirely — one fewer library needing 16 KB alignment (see CMakeLists).
-                arguments += "-DANDROID_STL=c++_static"
+                // Shared libc++: llama.cpp is now several libraries that pass C++ objects to
+                // each other, and they must agree on one runtime. AGP packages it.
+                arguments += "-DANDROID_STL=c++_shared"
             }
         }
     }
@@ -163,6 +162,10 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // The processor builds are looked for as files, so they must be unpacked on install.
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }

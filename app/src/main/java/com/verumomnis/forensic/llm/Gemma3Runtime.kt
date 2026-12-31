@@ -22,6 +22,18 @@ interface Gemma3Runtime {
      * unavailable or inference fails; callers must fall back deterministically.
      */
     fun generate(prompt: String, maxTokens: Int = 1024): String?
+
+    /**
+     * As above. [cuts] are character offsets in [prompt] where governing text that later
+     * calls repeat word for word ends, so the runtime can keep it instead of reading it again.
+     */
+    fun generate(prompt: String, maxTokens: Int, cuts: List<Int>): String? = generate(prompt, maxTokens)
+
+    /** How far the running generation is, or null when the runtime cannot say. */
+    fun progress(): com.verumomnis.forensic.engine.llm.GenerationProgress? = null
+
+    /** Ends the running generation, and refuses new ones until set back to false. */
+    fun setStopped(stopped: Boolean) = Unit
 }
 
 /** Default runtime when no model is installed: always unavailable. */

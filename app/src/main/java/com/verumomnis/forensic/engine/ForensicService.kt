@@ -139,7 +139,8 @@ object ForensicService {
         structuralInspector: StructuralInspector = SourceStructuralInspector(now),
         track: String = LegalTrack.CIVIL,
         maxAiSingleWindows: Int = 64,
-        maxAiPairedWindows: Int = 48
+        maxAiPairedWindows: Int = 48,
+        aiRun: com.verumomnis.forensic.engine.ai.AiRunControl = com.verumomnis.forensic.engine.ai.UnlimitedAiRun
     ): ScanResult {
         require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         require(documents.all { it.track == null || it.track == track }) { "Evidence documents do not all belong to the selected $track track." }
@@ -235,7 +236,8 @@ object ForensicService {
             maxSingleExtractions = maxAiSingleWindows,
             preparedAt = now,
             sealedAt = now,
-            extraGapsByDoc = trackedDocuments.associate { it.evidenceId to it.visualForensicSummary }
+            extraGapsByDoc = trackedDocuments.associate { it.evidenceId to it.visualForensicSummary },
+            aiRun = aiRun
         )
         var constitutionalAiJsonPath: String? = null
         var verifiedAiResult: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null

@@ -83,11 +83,19 @@ fun CryptographicSealingScreen() {
             Spacer(Modifier.height(28.dp))
             HowToVerify()
             Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(28.dp))
+            SharingAndServing()
+            Spacer(Modifier.height(28.dp))
+            VoiceNotesGuide()
+            Spacer(Modifier.height(28.dp))
+            InvestigationsAndWork()
+            Spacer(Modifier.height(28.dp))
+            PrivacyGuide()
+            Spacer(Modifier.height(22.dp))
             VoHonestyNote(
                 title = "Scope & neutrality",
-                text = "Verum Omnis never accuses or issues verdicts. Cryptographic sealing " +
-                    "preserves the integrity, timing and chain of custody of a document, so that " +
-                    "independent reviewers, institutions and courts can examine the record on its own merits."
+                text = "A seal proves the truth of the record. The sealed original is an exact, byte-for-byte copy of the evidence as it existed at the anchored timestamp. " +
+                    "Verum Omnis never accuses or issues verdicts. The court decides."
             )
             Spacer(Modifier.height(18.dp))
             Text(
@@ -314,7 +322,7 @@ private fun OptionalPersonalDetails() {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "You can optionally embed your personal details — your name, your address, and your ID number — directly inside the front-cover QR code.",
+            "By default your name, your address, and your ID number stay on the Private Certificate. They go on the front-cover QR code only if you choose to include them.",
             color = VoHeading,
             fontFamily = SourceSans,
             fontSize = 16.sp,
@@ -323,9 +331,9 @@ private fun OptionalPersonalDetails() {
         )
         Spacer(Modifier.height(10.dp))
         Body(
-            "Putting those details in the QR gives a stronger chain of custody and a clear attribution " +
-                "of who sealed the document. A later scan of the cover can show the name, the address and " +
-                "the ID number alongside the seal reference, the time and the fingerprint."
+            "With your permission, the location of sealing, its accuracy, your device and your identity are recorded " +
+                "on the Private Certificate. They are not on the shareable cover or certificates unless you choose to include them. " +
+                "Never put the Private Certificate in a shared folder or send it with the sealed file."
         )
         Spacer(Modifier.height(12.dp))
         DetailChip("Name", "Your full name, as you want it attributed on the seal.")
@@ -531,9 +539,8 @@ private fun PasswordProtection() {
         title = "Password-protected sealed files"
     )
     Body(
-        "A sealed file can also be password protected. This turns delivery into a practical proof of " +
-            "service and human receipt. It is particularly useful when dealing with institutions, regulators " +
-            "and formal counterparties."
+        "You can lock a sealed document with a password of at least 8 characters. The recipient must ask you for it, " +
+            "and that request becomes a timestamped record. Whether a request counts as proof of service is for the court."
     )
     Spacer(Modifier.height(12.dp))
     Text(
@@ -558,15 +565,15 @@ private fun PasswordProtection() {
     )
     NumberedStep(
         "4",
-        "A record is created. That request is a clear, timestamped record that a real human received the file and actively sought to read the document."
+        "You answer. They send you the request as a PDF. Then you send the password in a separate message. The request records the Seal ID, the file name and the fingerprint of the exact locked file, plus the name and company typed and the time on their device."
     )
     Spacer(Modifier.height(8.dp))
     LayerCard(
         "Why it works as proof of service",
-        "Because the password is released when the recipient asks for it, a request shows that a real " +
-            "person received the file and actively tried to open it. The request comes back to you in writing, " +
-            "with the sender's address and the date and time, whatever channel you used to deliver the file. " +
-            "Keep that message together with your Private Certificate and the sealed bundle."
+        "A request shows that the file, or its fingerprint, reached the person or device that made the request, " +
+            "and that they asked to open it. Once confirmed, the Bitcoin block shows the request was made no later than that time. " +
+            "The name and company are what someone typed; the seal does not check who they are. No request does not prove the file did not arrive. " +
+            "Whether a request counts as proof of service is for the court."
     )
     Spacer(Modifier.height(10.dp))
     LayerCard(
@@ -607,6 +614,90 @@ private fun HowToVerify() {
         body = "Go to opentimestamps.org and upload the sealed PDF together with its .ots file (Figure 3). " +
             "For an offline check, recompute the fingerprint with sha512sum and compare it with the certificate, " +
             "or run ots verify against a Bitcoin node."
+    )
+}
+
+
+@Composable
+private fun SharingAndServing() {
+    GuideSection(number = "06", title = "Sharing and serving sealed documents")
+    Body(
+        "Share or download one ZIP with the sealed document, its certificates, its .ots receipt and short instructions for the recipient. " +
+            "If you set a password, the ZIP is locked too. Some phones cannot share a file ending in .ots. The same receipt can go as a file ending in .ots.txt. Rename it to end in .ots."
+    )
+    Spacer(Modifier.height(10.dp))
+    LayerCard(
+        "Large files",
+        "Email and WhatsApp can refuse large attachments. Use Drive or another cloud app and send the link. " +
+            "The recipient should download the file itself, not a preview or a printed copy. " +
+            "A QR page can be made for a Google Drive link, so whoever scans it can open and download the file if it is set to anyone with the link."
+    )
+    Spacer(Modifier.height(10.dp))
+    LayerCard(
+        "Send the files as they are",
+        "Do not print a locked or sealed PDF to a new PDF, and do not save it again from another app. " +
+            "That can remove the lock and the links, and the new copy no longer matches its seal."
+    )
+    Spacer(Modifier.height(10.dp))
+    LayerCard(
+        "Adding new documents to a sealed one",
+        "Put the sealed PDF and the new documents in together. The sealed PDF is checked against its seal and left exactly as it is. " +
+            "Only the new documents are sealed, with a new seal and a later time. Keep the first sealed file. It stays the sealed original of the earlier evidence."
+    )
+}
+
+@Composable
+private fun VoiceNotesGuide() {
+    GuideSection(number = "08", title = "Sealed voice notes as evidence")
+    Body(
+        "A voice note is sealed exactly as it is. The audio itself is never altered. Each recording has its own SHA-512 fingerprint and its own .ots receipt. " +
+            "The recording, its certificate, the report and their .ots receipts travel together."
+    )
+    Spacer(Modifier.height(10.dp))
+    LayerCard(
+        "The Voice-Note Evidence Report",
+        "If transcription is turned on, the recordings are transcribed after they are sealed. Long recordings are cut into pieces for this step only, and each piece shows its times. " +
+            "For transcription, the audio is sent to the website AI service. The report has its own seal and its own .ots receipt. " +
+            "The sealed audio is the evidence. The transcript is a reading aid made by a machine, so check every quoted word against the audio. Nothing in the report identifies who is speaking."
+    )
+    Spacer(Modifier.height(10.dp))
+    LayerCard(
+        "What remains for the witness and the court",
+        "A witness who recognises the voice, or other evidence, identifies the speaker. The person who made or received the recording can say when, where and how. " +
+            "What the words mean, and their weight, is for the court. Verum Omnis never accuses, never names anyone guilty and never gives a verdict."
+    )
+}
+
+@Composable
+private fun InvestigationsAndWork() {
+    GuideSection(number = "09", title = "Investigations, legal work and your own work")
+    Body(
+        "Seal statements, records, emails, photos and contracts when you receive them. A later change shows, because the copy no longer matches its seal. " +
+            "The seal proves the truth of the record: the sealed original is an exact, byte-for-byte copy of the evidence as it existed at the anchored timestamp. " +
+            "The analysis states what the record shows. The court decides."
+    )
+    Spacer(Modifier.height(10.dp))
+    LayerCard(
+        "Protecting your own work",
+        "Seal a manuscript, design, song, photo, plan or piece of writing, and you can show later that you already had that exact work. " +
+            "A seal shows that this exact file existed no later than its Bitcoin block. It does not prove who created the work, and it does not register a copyright, patent, design or trade mark. " +
+            "Making an invention public before you apply for a patent can cost you the patent. Speak to a patent attorney before you publish it."
+    )
+}
+
+@Composable
+private fun PrivacyGuide() {
+    GuideSection(number = "12", title = "Privacy")
+    Body(
+        "Your documents stay with you. Sealing and locking run on this device. Only a fingerprint goes out for the anchor: the SHA-256 of the file, never the document. " +
+            "You choose how to share, through the phone share menu or your own cloud storage."
+    )
+    Spacer(Modifier.height(10.dp))
+    LayerCard(
+        "The forensic report is different",
+        "Seal document with forensic report can send text, and audio for transcription, to AI services. " +
+            "The report states findings as fact and does not give a verdict. The court decides. " +
+            "Use the default Seal document mode for privileged or sensitive matters. That mode sends no content."
     )
 }
 

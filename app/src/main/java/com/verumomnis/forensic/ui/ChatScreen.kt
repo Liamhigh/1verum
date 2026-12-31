@@ -80,7 +80,7 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
     var showDeepResearchDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val listState = rememberLazyListState()
-    val thinking = state.researching || state.scanning
+    val thinking = state.researching || state.scanning || state.checkingCitations
     // "Empty" means the user has not said anything yet — only the welcome
     // bubble (and engine notices) are present.
     val showSuggestions = state.chat.none { it.fromUser }
@@ -195,6 +195,8 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
                     if (text.isNotBlank()) {
                         if (Regex("draft.*email", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
                             viewModel.sendChat(text); viewModel.draftAndSendEmail("admin@verumglobal.foundation", "Sealed forensic report")
+                        } else if (Regex("check citations?|verify citations?|citation check", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+                            viewModel.sendChat(text); viewModel.checkCitations(text)
                         } else if (Regex("^deep research[:\\s]+(.+)", RegexOption.IGNORE_CASE).containsMatchIn(text.trim())) {
                             val q = text.trim().replaceFirst(Regex("^deep research[:\\s]+", RegexOption.IGNORE_CASE), "").trim()
                             viewModel.startSealedDeepResearch(q)

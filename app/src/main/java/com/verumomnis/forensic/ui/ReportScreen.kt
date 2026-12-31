@@ -498,6 +498,84 @@ fun ReportScreen(
             }
         }
 
+        VoCard(title = "EXTERNAL LEGAL AUTHORITY CHECK (WEB)", icon = Icons.Filled.Description) {
+            Text(
+                "External open legal databases only — NOT part of the sealed record. Only legal citation strings leave this device; sealed document text never leaves the phone.",
+                color = VoTextMuted,
+                fontSize = 11.sp
+            )
+            val checkReport = state.citationCheckReport
+            val checks = checkReport?.results ?: report.citationChecks
+            if (checkReport != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Starting jurisdiction: ${checkReport.startingJurisdiction} (${checkReport.startingJurisdictionSource})",
+                    color = VoTextPrimary,
+                    fontSize = 11.sp
+                )
+                Text(
+                    "Engaged jurisdictions: ${checkReport.engagedJurisdictions.joinToString(", ")} · Checked ${checkReport.checkedAtUtc}",
+                    color = VoTextMuted,
+                    fontSize = 10.sp
+                )
+            }
+            if (checks.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                checks.forEach { item ->
+                    val badgeColor = when (item.status) {
+                        com.verumomnis.forensic.model.CitationCheckStatus.VERIFIED -> VoAccentBlue
+                        com.verumomnis.forensic.model.CitationCheckStatus.MISMATCH -> VoGold
+                        com.verumomnis.forensic.model.CitationCheckStatus.NOT_FOUND -> VoTextMuted
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .background(VoSurfaceAlt, RoundedCornerShape(12.dp))
+                            .border(1.dp, VoBorder, RoundedCornerShape(12.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            "[${item.status.name}] ${item.citation} (${item.jurisdiction})",
+                            color = badgeColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (item.officialTitle.isNotBlank()) {
+                            Text(item.officialTitle, color = VoTextPrimary, fontSize = 11.sp)
+                        }
+                        if (item.officialCourt.isNotBlank()) {
+                            Text("Court / Body: ${item.officialCourt}", color = VoTextMuted, fontSize = 11.sp)
+                        }
+                        if (item.pinpointRequested.isNotBlank()) {
+                            val pp = if (item.pinpointFound.isNotBlank()) "${item.pinpointRequested} — ${item.pinpointFound}" else item.pinpointRequested
+                            Text("Pinpoint: $pp", color = VoTextMuted, fontSize = 10.sp)
+                        }
+                        if (item.note.isNotBlank()) {
+                            Text(item.note, color = VoTextPrimary, fontSize = 11.sp)
+                        }
+                        if (item.sourceUrl.isNotBlank()) {
+                            SelectionContainer {
+                                Text(
+                                    "External source (${item.sourceDatabase}, ${item.checkedAtUtc}): ${item.sourceUrl}",
+                                    color = VoTextMuted,
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 9.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            VerumPrimaryButton(
+                label = if (state.checkingCitations) "Checking Legal Citations…" else "Check Legal Citations Online",
+                onClick = { viewModel.checkCitations() },
+                enabled = !state.checkingCitations,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         TrustCard(state)
 
         VoCard(title = "BITCOIN ANCHOR (OpenTimestamps)", icon = Icons.Filled.Link) {

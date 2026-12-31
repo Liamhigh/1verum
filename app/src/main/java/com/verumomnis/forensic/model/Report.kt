@@ -51,5 +51,13 @@ data class ForensicReport(
     val contractEvidence: List<ContractEvidenceObservation> = emptyList(),
     /** Fifth Edition AI result; released text is included in [body], withheld findings are not. */
     val constitutionalAi: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null,
-    val constitutionalAiStatus: String = "NOT_RUN"
+    val constitutionalAiStatus: String = "NOT_RUN",
+    /**
+     * External web verification of legal authorities (cases and statutes) cited in the
+     * bundle or report. Deliberately NOT part of the sealed [body]: external web checks
+     * never alter, supplement, or rewrite the sealed evidence record.
+     */
+    val citationChecks: List<CitationCheckResult> = emptyList(),
+    /** Rendered external legal-authority check section, kept outside the sealed [body]. */
+    val citationCheckSection: String = ""
 )

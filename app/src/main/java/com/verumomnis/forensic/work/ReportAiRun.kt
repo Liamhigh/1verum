@@ -22,7 +22,8 @@ class ReportAiRun(
 ) : AiRunControl {
     private enum class End { NONE, TIME, USER, ABANDONED }
 
-    private val startedAt = clock()
+    /** When the AI was first needed: the other checks run before it and do not use its time. */
+    @Volatile private var startedAt: Long? = null
     @Volatile private var end = End.NONE
     @Volatile private var stage = AiStage.READING
     @Volatile private var done = 0
@@ -33,9 +34,10 @@ class ReportAiRun(
 
     override val limited = true
 
-    private fun elapsed() = clock() - startedAt
+    private fun elapsed() = startedAt?.let { clock() - it } ?: 0L
 
     override fun mayStart(stage: AiStage): Boolean {
+        if (startedAt == null) startedAt = clock()
         checkTime()
         if (end == End.ABANDONED) throw CancellationException("Report work was stopped.")
         return end == End.NONE && elapsed() < limitMillis * share(stage) / 100
@@ -88,6 +90,7 @@ class ReportAiRun(
     /** What the AI is doing now, for the screen and the notification. */
     fun describe(call: GenerationProgress?): String {
         if (end != End.NONE) return "Finishing the report with what the AI has read"
+        if (total == 0) return "Running the forensic checks on every page"
         val reading = call != null && call.promptTotal > 0 && call.promptRead < call.promptTotal
         val doing = when {
             // The first call reads the Constitution and the rules. They are kept after that.

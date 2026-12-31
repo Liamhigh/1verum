@@ -72,10 +72,16 @@ class EvidenceVault(
     }
 
     fun listDocumentLinks(): List<com.verumomnis.forensic.model.LinkedDocumentRecord> =
-        documentLinks.listFiles { f -> f.isFile && f.extension == "json" }.orEmpty().map { file ->
-            Json.decodeFromString(
-                com.verumomnis.forensic.model.LinkedDocumentRecord.serializer(), file.readText()
-            )
+        documentLinks.listFiles { f -> f.isFile && f.extension == "json" }.orEmpty().mapNotNull { file ->
+            val text = try {
+                file.readText()
+            } catch (error: java.io.FileNotFoundException) {
+                // Deleted by the user between the listing and this read: it is no longer in the
+                // vault. A record that is there but cannot be read is still an error.
+                if (file.exists()) throw error
+                return@mapNotNull null
+            }
+            Json.decodeFromString(com.verumomnis.forensic.model.LinkedDocumentRecord.serializer(), text)
         }.sortedByDescending { it.createdAt }
 
     fun documentPath(file: File): String {

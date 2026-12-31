@@ -132,6 +132,7 @@ class ReportAiRunTest {
     @Test
     fun aCallThatRunsPastTheLimitIsCutOff() {
         val run = aiRun()
+        run.mayStart(AiStage.READING)
         run.starting(AiStage.READING, 0, 10, 4)
         time = 29 * minute
         run.checkTime()
@@ -155,10 +156,14 @@ class ReportAiRunTest {
     @Test
     fun theScreenSaysWhatTheAiIsDoing() {
         val run = aiRun()
+        time = 4 * minute
+        run.checkTime()
+        assertEquals("Running the forensic checks on every page", run.describe(GenerationProgress()))
+        assertTrue(run.mayStart(AiStage.READING))
         run.starting(AiStage.READING, 0, 20, 7)
         assertEquals("AI reading its instructions · 25% · at most 30 min left", run.describe(GenerationProgress(4_000, 16_000, 0)))
         assertEquals("AI reading page 7 · 1 of 20 · at most 30 min left", run.describe(GenerationProgress(16_000, 16_000, 5)))
-        time = 5 * minute + 1
+        time += 5 * minute + 1
         run.starting(AiStage.READING, 2, 20, 9)
         assertEquals("AI reading page 9 · 3 of 20 · at most 25 min left", run.describe(GenerationProgress(10, 16_000, 0)))
         run.starting(AiStage.COMPARING, 1, 4, 9)

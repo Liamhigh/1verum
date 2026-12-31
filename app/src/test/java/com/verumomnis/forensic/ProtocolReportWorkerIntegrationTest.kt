@@ -168,6 +168,10 @@ class ProtocolReportWorkerIntegrationTest {
         val result = worker.doWork()
         assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
 
+        val aiNote = result.outputData.getString(ForensicReportWorker.OUTPUT_AI_NOTE).orEmpty()
+        assertTrue(aiNote.startsWith("This report was made without the on-device AI."))
+        assertTrue("the reason is carried to the screen", aiNote.contains("native bridge unavailable"))
+
         val pdfPath = result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!
         val pdfFile = File(pdfPath)
         assertTrue(pdfFile.isFile)

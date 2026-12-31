@@ -5,6 +5,8 @@ import com.verumomnis.forensic.core.Constitution
 import com.verumomnis.forensic.engine.llm.ModelAutoProvisioner
 import com.verumomnis.forensic.engine.llm.ModelCatalog
 import com.verumomnis.forensic.engine.llm.ModelDownloadManager
+import com.verumomnis.forensic.engine.llm.ModelDownloadPolicy
+import com.verumomnis.forensic.engine.llm.ModelProvisionOutcome
 import com.verumomnis.forensic.engine.llm.ModelProvisionStatus
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -14,7 +16,9 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -187,5 +191,164 @@ class ModelAutoProvisionerTest {
         } finally {
             target.delete(); part.delete()
         }
+    }
+
+    private val gigabyte = ModelDownloadManager.ModelSpec("test-gb", "Verum AI", "https://example.invalid/g.gguf", "ab".repeat(32), 1_049_615_680L)
+
+    private suspend fun provision(
+        mayDownload: () -> Boolean = { true },
+        connected: Boolean = true,
+        failure: ModelDownloadManager.Failure? = null,
+        seen: MutableList<ModelProvisionStatus> = mutableListOf(),
+        download: suspend ((Float) -> Unit) -> File?
+    ) = ModelAutoProvisioner.runProvision(
+        spec = gigabyte, bridgeAvailable = true, isRuntimeAvailable = { false },
+        isSpecVerified = { false }, modelFile = { File("x") },
+        download = { _, progress -> download(progress) }, load = { true },
+        mayDownload = mayDownload, connected = { connected }, downloadFailure = { failure },
+        emit = { seen += it }
+    )
+
+    @Test
+    fun theDownloadSaysHowMuchOfTheModelHasArrived() = runBlocking {
+        val seen = mutableListOf<ModelProvisionStatus>()
+        provision(seen = seen) { progress -> progress(0.43f); File("x") }
+        assertTrue(seen.any { it.detail == "Downloading the AI model: 43% (451 MB of 1,050 MB)" })
+    }
+
+    @Test
+    fun mobileDataIsNotUsedUntilThePersonSaysYes() = runBlocking {
+        var downloads = 0
+        val waiting = provision(mayDownload = { false }) { downloads++; File("x") }
+        assertEquals(ModelProvisionStatus.State.WAITING_FOR_WIFI, waiting.status.state)
+        assertEquals(0, downloads)
+        assertTrue(waiting.status.detail.contains("1,050 MB"))
+
+        // Wi-Fi that turns into mobile data part way is a wait, not a failure.
+        var onWifi = true
+        val moved = provision(mayDownload = { onWifi }) { onWifi = false; null }
+        assertEquals(ModelProvisionStatus.State.WAITING_FOR_WIFI, moved.status.state)
+    }
+
+    @Test
+    fun aFailedDownloadSaysWhy() = runBlocking {
+        val refused = provision(
+            failure = ModelDownloadManager.Failure("The download site refused the request (error 404).", false)
+        ) { null }
+        assertEquals(ModelProvisionStatus.State.FAILED, refused.status.state)
+        assertTrue(refused.status.detail.contains("error 404"))
+        assertFalse(refused.canRetry)
+
+        val offline = provision(connected = false) { fail("no download without a connection"); null }
+        assertTrue(offline.status.detail.contains("no internet connection"))
+        assertTrue(offline.canRetry)
+    }
+
+    private fun outcome(state: ModelProvisionStatus.State, canRetry: Boolean = false) =
+        ModelProvisionOutcome(state == ModelProvisionStatus.State.READY, ModelProvisionStatus(state, 0f, state.name), canRetry = canRetry)
+
+    @Test
+    fun aReportWaitsForWifiOrForThePersonAndNeverForEver() = runBlocking {
+        val waiting = outcome(ModelProvisionStatus.State.WAITING_FOR_WIFI)
+        var wifi = false
+        val afterWifi = ModelAutoProvisioner.provisionForReport(
+            ensure = { if (wifi) outcome(ModelProvisionStatus.State.READY) else waiting },
+            withoutAi = { false }, mayDownload = { wifi }, pause = { wifi = true }
+        )
+        assertTrue(afterWifi.ready)
+
+        var skip = false
+        val chosen = ModelAutoProvisioner.provisionForReport(
+            ensure = { waiting }, withoutAi = { skip }, mayDownload = { false }, pause = { skip = true }
+        )
+        assertFalse(chosen.ready)
+        assertTrue(chosen.status.detail.contains("You chose"))
+
+        var paused = 0L
+        val timedOut = ModelAutoProvisioner.provisionForReport(
+            ensure = { waiting }, withoutAi = { false }, mayDownload = { false }, pause = { paused += it }
+        )
+        assertFalse(timedOut.ready)
+        assertEquals(ModelAutoProvisioner.REPORT_MAX_WAIT_MS, paused)
+    }
+
+    @Test
+    fun aReportTriesADroppedDownloadAgainButNotARefusedOne() = runBlocking {
+        var tries = 0
+        val recovered = ModelAutoProvisioner.provisionForReport(
+            ensure = { if (++tries < 3) outcome(ModelProvisionStatus.State.FAILED, canRetry = true) else outcome(ModelProvisionStatus.State.READY) },
+            withoutAi = { false }, mayDownload = { true }, pause = {}
+        )
+        assertTrue(recovered.ready)
+
+        tries = 0
+        val gaveUp = ModelAutoProvisioner.provisionForReport(
+            ensure = { tries++; outcome(ModelProvisionStatus.State.FAILED, canRetry = true) },
+            withoutAi = { false }, mayDownload = { true }, pause = {}
+        )
+        assertFalse(gaveUp.ready)
+        assertEquals(4, tries)
+
+        tries = 0
+        ModelAutoProvisioner.provisionForReport(
+            ensure = { tries++; outcome(ModelProvisionStatus.State.FAILED) },
+            withoutAi = { false }, mayDownload = { true }, pause = {}
+        )
+        assertEquals(1, tries)
+    }
+
+    @Test
+    fun aStoppedDownloadKeepsItsPartAndARefusalIsNamed() = runBlocking {
+        val spec = gigabyte.copy(id = "stop-test-${System.nanoTime()}", sizeBytes = 400_000L)
+        fun manager(code: Int, body: () -> ResponseBody) = ModelDownloadManager(app, OkHttpClient.Builder().addInterceptor {
+            Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(code).message("x").body(body()).build()
+        }.build())
+        // Slow enough for the connection to be checked while bytes arrive.
+        val slow = object : okio.Source {
+            private var sent = 0
+            override fun read(sink: okio.Buffer, byteCount: Long): Long {
+                if (sent >= 400_000) return -1
+                Thread.sleep(300)
+                sink.write(ByteArray(8_000)); sent += 8_000
+                return 8_000
+            }
+            override fun timeout() = okio.Timeout.NONE
+            override fun close() = Unit
+        }
+        val moving = manager(200) { slow.buffer().asResponseBody(null, 400_000L) }
+        val part = File(moving.modelFile(spec).parentFile, "${spec.id}.gguf.part")
+        try {
+            assertNull(moving.download(spec, mayContinue = { false }))
+            assertEquals("The phone moved off Wi-Fi.", moving.lastFailure!!.reason)
+            assertTrue("the part already fetched is kept", part.length() in 1L until 400_000L)
+        } finally {
+            part.delete()
+        }
+
+        val missing = manager(404) { ByteArray(0).toResponseBody(null) }
+        assertNull(missing.download(spec))
+        assertTrue(missing.lastFailure!!.reason.contains("404"))
+        assertFalse(missing.lastFailure!!.canRetry)
+    }
+
+    private fun network(type: Int) = org.robolectric.shadows.ShadowNetworkInfo.newInstance(
+        android.net.NetworkInfo.DetailedState.CONNECTED, type, 0, true, android.net.NetworkInfo.State.CONNECTED
+    )
+
+    @Test
+    fun thePhoneDecidesWhatCountsAsMobileData() {
+        val connectivity = app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val shadow = org.robolectric.Shadows.shadowOf(connectivity)
+        shadow.setActiveNetworkInfo(network(android.net.ConnectivityManager.TYPE_MOBILE))
+        assertEquals(ModelDownloadPolicy.Connection.MOBILE_DATA, ModelDownloadPolicy.connection(app))
+        assertFalse(ModelDownloadPolicy.mayDownload(app))
+        ModelDownloadPolicy.setMobileDataAllowed(app, true)
+        assertTrue(ModelDownloadPolicy.mayDownload(app))
+        ModelDownloadPolicy.setMobileDataAllowed(app, false)
+        shadow.setActiveNetworkInfo(network(android.net.ConnectivityManager.TYPE_WIFI))
+        assertEquals(ModelDownloadPolicy.Connection.WIFI, ModelDownloadPolicy.connection(app))
+        assertTrue(ModelDownloadPolicy.mayDownload(app))
+        shadow.setDefaultNetworkActive(false)
+        assertEquals(ModelDownloadPolicy.Connection.NONE, ModelDownloadPolicy.connection(app))
     }
 }

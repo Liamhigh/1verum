@@ -37,10 +37,12 @@ import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.BuildConfig
 import com.verumomnis.forensic.core.Constitution
 import com.verumomnis.forensic.core.SettingsRepository
+import com.verumomnis.forensic.engine.llm.ModelProvisionStatus
 import com.verumomnis.forensic.ui.theme.JetBrainsMono
 import com.verumomnis.forensic.ui.theme.VoAccentBlue
 import com.verumomnis.forensic.ui.theme.VoBorder
 import com.verumomnis.forensic.ui.theme.VoGold
+import com.verumomnis.forensic.ui.theme.VoRedText
 import com.verumomnis.forensic.ui.theme.VoSurface
 import com.verumomnis.forensic.ui.theme.VoTextMuted
 import com.verumomnis.forensic.ui.theme.VoTextPrimary
@@ -132,12 +134,17 @@ fun SettingsScreen(
                             Text(
                                 "${model.role} · " + when {
                                     loaded -> "Loaded, running on-device"
-                                    progress != null && progress < 1f -> "Downloading ${(progress * 100).toInt()}%"
+                                    state.modelProvision.detail.isNotBlank() -> state.modelProvision.detail
                                     else -> "Not downloaded"
                                 },
-                                color = if (loaded) VoGold else VoTextMuted, fontSize = 10.sp, fontFamily = JetBrainsMono
+                                color = when {
+                                    loaded -> VoGold
+                                    state.modelProvision.state == ModelProvisionStatus.State.FAILED -> VoRedText
+                                    else -> VoTextMuted
+                                },
+                                fontSize = 10.sp, fontFamily = JetBrainsMono
                             )
-                            if (progress != null && progress < 1f) {
+                            if (!loaded && progress != null && progress < 1f && state.modelProvision.state == ModelProvisionStatus.State.RUNNING) {
                                 LinearProgressIndicator(
                                     progress = { progress },
                                     modifier = Modifier.fillMaxWidth(),
@@ -148,9 +155,15 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        "Downloads run over your normal connection and can be several gigabytes per model.",
+                        "The model is about 1 GB. It downloads by itself on Wi-Fi. On mobile data the app asks first.",
                         color = VoTextMuted, fontSize = 11.sp, lineHeight = 15.sp
                     )
+                    if (state.modelProvision.state == ModelProvisionStatus.State.WAITING_FOR_WIFI) {
+                        SettingsActionLink(
+                            label = "▶ Download now on mobile data",
+                            onClick = { viewModel.useMobileDataForModel() }
+                        )
+                    }
                     SettingsActionLink(
                         label = "▶ Download & load models",
                         onClick = { viewModel.downloadAndLoadModels() }

@@ -229,6 +229,11 @@ data class UiState(
     val models: List<Llm> = emptyList(),
     /** 0f..1f per model name while downloading; 1f once verified + loaded. */
     val modelDownloadProgress: Map<String, Float> = emptyMap(),
+    /** What the on-device AI model is doing now, in words, wherever it was started from. */
+    val modelProvision: com.verumomnis.forensic.engine.llm.ModelProvisionStatus =
+        com.verumomnis.forensic.engine.llm.ModelProvisionStatus(),
+    /** Set when the finished report was made without the on-device AI, with the reason. */
+    val sealAiNote: String = "",
     val modelsLoaded: Set<String> = emptySet(),
     val communicator: String = "",
     val reportWriter: String = "",
@@ -413,12 +418,6 @@ class VerumViewModel(
     private var communicatorModel: LlamaModel? = null
 
     /**
-     * Downloads (if needed) and loads the on-device models for this device's tier
-     * (ON_DEVICE_LLM_ARCHITECTURE.md section 4). Opt-in and explicit — never triggered
-     * automatically — because these are multi-gigabyte downloads. Once loaded, real
-     * inference replaces the deterministic prompt-echo report writer and chat fallback.
-     */
-    /**
      * Loads models that are already on disk, without downloading anything.
      *
      * Called on launch. Without it a model present and verified in storage stays
@@ -499,6 +498,7 @@ class VerumViewModel(
             ModelAutoProvisioner.status.collect { st ->
                 val spec = ModelCatalog.forName("LFM3") ?: return@collect
                 val llmName = spec.displayName
+                _state.update { it.copy(modelProvision = st) }
                 if (st.state == com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.RUNNING) {
                     _state.update { it.copy(modelDownloadProgress = it.modelDownloadProgress + (llmName to st.progress)) }
                 } else if (st.isReady) {
@@ -528,42 +528,23 @@ class VerumViewModel(
         Gemma3RuntimeProvider.runtime = LlamaCppGemma3Runtime.wrap(model, SharedModelHolder.MODEL_PUBLIC_NAME)
     }
 
+    /**
+     * The Settings button. It goes through the same single, locked path as the automatic
+     * download, so two downloads never write to one file, and [observeAutoModelProvisioning]
+     * adopts the model once it is loaded.
+     */
     fun downloadAndLoadModels() {
-        val models = _state.value.models.ifEmpty { ModelLoader.loadModels(_state.value.deviceRamGb) }
-        val communicatorName = ModelLoader.communicator(models).name
         viewModelScope.launch(Dispatchers.IO) {
-            for (llm in models) {
-                if (llm.name in _state.value.modelsLoaded) continue
-                val spec = ModelCatalog.forName(llm.name, _state.value.deviceRamGb) ?: continue
-                // Spec §1: never name the model to the user — it is "Verum Omnis".
-                postAi("Downloading the on-device forensic model…")
-                val file = modelDownloadManager.download(spec) { progress ->
-                    _state.update { it.copy(modelDownloadProgress = it.modelDownloadProgress + (llm.name to progress)) }
-                }
-                val loaded = file?.let { SharedModelHolder.getOrLoad(it, nCtx = 24576) }
-                if (loaded == null) {
-                    postAi(
-                        "The on-device forensic model failed to download or verify. " +
-                            "Check your connection and try again from Settings. " +
-                            "Reports still generate without it — only the AI narrative is unavailable."
-                    )
-                    continue
-                }
-                if (llm.role == LlmRole.REPORT_WRITER) reportWriterModel = loaded
-                if (llm.name == communicatorName) communicatorModel = loaded
-                _state.update {
-                    it.copy(
-                        modelsLoaded = it.modelsLoaded + llm.name,
-                        modelDownloadProgress = it.modelDownloadProgress + (llm.name to 1f)
-                    )
-                }
-                // Spec §1 again: the name is ours, not the model's.
-                postAi("Verum Omnis is loaded and ready.")
+            val outcome = ModelAutoProvisioner.ensureModel(getApplication<Application>())
+            if (outcome.status.state == com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.FAILED) {
+                postAi(outcome.status.detail + " Reports still generate without it, without the AI part.")
             }
-            adoptFallbackCommunicator()
-            installHybridEngineRuntime()
         }
     }
+
+    fun useMobileDataForModel() = ModelAutoProvisioner.useMobileData(getApplication<Application>())
+
+    fun continueReportWithoutAi() = ModelAutoProvisioner.continueReportWithoutAi()
 
     /**
      * [findings] is null when nothing has been sealed yet — the standalone-chat
@@ -887,6 +868,7 @@ class VerumViewModel(
                     websiteSealedFile = link?.sealedPdfPath?.let { path ->
                         runCatching { vault.resolveDocumentPath(path) }.getOrNull()
                     },
+                    sealAiNote = data.getString(ForensicReportWorker.OUTPUT_AI_NOTE).orEmpty(),
                     sealForensicError = if (failed) data.getString(ForensicReportWorker.OUTPUT_ERROR).orEmpty() else "",
                     otsResult = anchor ?: it.otsResult,
                     jurisdiction = report?.jurisdiction ?: it.jurisdiction,
@@ -951,6 +933,7 @@ class VerumViewModel(
         sealForensicRequested = false,
         sealForensicRunning = false,
         sealForensicError = "",
+        sealAiNote = "",
         sealReportReference = "",
         reportPdfGenerating = false,
         forensicWorkStage = "",

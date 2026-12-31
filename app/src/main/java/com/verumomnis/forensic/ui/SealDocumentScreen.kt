@@ -120,6 +120,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.core.Constitution
 import com.verumomnis.forensic.engine.JurisdictionService
+import com.verumomnis.forensic.engine.llm.ModelProvisionStatus
+import com.verumomnis.forensic.work.ForensicReportWorker
 import com.verumomnis.forensic.R
 import com.verumomnis.forensic.pdf.QrCodeGenerator
 import com.verumomnis.forensic.seal.SealMetadataCodec
@@ -429,7 +431,9 @@ fun SealDocumentScreen(
             if (state.sealForensicRequested) {
                 ForensicScanStatus(state = state, onOpenReport = onNavigateReport,
                     onShareReport = { state.reportPdfFile?.let { com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(it) } },
-                    onRetryReport = viewModel::retryReportPdf)
+                    onRetryReport = viewModel::retryReportPdf,
+                    onUseMobileData = viewModel::useMobileDataForModel,
+                    onContinueWithoutAi = viewModel::continueReportWithoutAi)
             }
             PdfPageReviewCard(state, viewModel)
             state.sealResult?.let { result ->
@@ -670,8 +674,9 @@ private fun ModeCard(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
  * "Seal + Forensic Analysis" mode, with a link to the sealed report.
  */
 @Composable
-private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
-                              onShareReport: () -> Unit, onRetryReport: () -> Unit) {
+internal fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
+                              onShareReport: () -> Unit, onRetryReport: () -> Unit,
+                              onUseMobileData: () -> Unit = {}, onContinueWithoutAi: () -> Unit = {}) {
     val linkedReport = state.sealReportReference.isNotBlank() && state.report?.reference == state.sealReportReference
     val scanning = state.sealForensicRunning || (linkedReport && state.reportPdfGenerating)
     val done = linkedReport && !scanning && state.reportPdfFile?.isFile == true && state.reportPdfError.isBlank()
@@ -725,9 +730,14 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
             }
         }
         Spacer(Modifier.height(14.dp))
+        val model = state.modelProvision
+        val onAiModel = scanning && state.forensicWorkStage == ForensicReportWorker.STAGE_AI_MODEL
+        val waitingForWifi = onAiModel && model.state == ModelProvisionStatus.State.WAITING_FOR_WIFI
+        val downloadingModel = onAiModel && model.state == ModelProvisionStatus.State.RUNNING
         if (scanning) {
             Text(
-                state.forensicWorkDetail.ifBlank {
+                if (waitingForWifi || downloadingModel) model.detail
+                else state.forensicWorkDetail.ifBlank {
                     if (state.reportPdfGenerating) "Preparing extraction and report…" else "Sealing the document before background analysis starts…"
                 },
                 color = VoTextPrimary, fontSize = 13.sp)
@@ -740,8 +750,28 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
                 )
             }
             Spacer(Modifier.height(10.dp))
-            SealingProgressBar(progress = forensicProgress, active = true)
-            Spacer(Modifier.height(8.dp))
+            // While the model downloads the bar is the download's own, so it moves.
+            if (!waitingForWifi) {
+                SealingProgressBar(progress = if (downloadingModel) model.progress else forensicProgress, active = true)
+                Spacer(Modifier.height(8.dp))
+            }
+            if (waitingForWifi) {
+                Text(
+                    "Turn on Wi-Fi and it carries on by itself, or choose:",
+                    color = VoTextPrimary, fontSize = 13.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                VerumPrimaryButton(
+                    label = "Use mobile data",
+                    onClick = onUseMobileData,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onContinueWithoutAi, modifier = Modifier.fillMaxWidth()) {
+                    Text("Make the report without the AI", color = VoAccentBlue)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Text(
                 "Once the sealed PDF is ready, extraction and report generation continue if you leave this screen or rotate your phone. Force-stopping the app can stop background work.",
                 color = VoTextMuted,
@@ -754,6 +784,13 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
             if (linkedReport) TextButton(onClick = onRetryReport) { Text("Retry report PDF", color = VoAccentBlue) }
         }
         if (done) {
+            if (state.sealAiNote.isNotBlank()) {
+                Text(
+                    state.sealAiNote + " When Settings says the model is loaded, scan the document again.",
+                    color = VoRedText, fontSize = 13.sp, lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             Text(
                 "Scan complete. Findings are forensic indicators for human review — not determinations of fraud.",
                 color = VoTextMuted,

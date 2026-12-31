@@ -27,7 +27,11 @@ import com.verumomnis.forensic.vault.EvidenceVault
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
 
@@ -76,6 +80,8 @@ class ForensicReportWorker @JvmOverloads constructor(
         const val OUTPUT_SOURCE_NAME = "source_name"
         const val OUTPUT_LINK_ID = "link_id"
         const val OUTPUT_ERROR = "error"
+        const val OUTPUT_AI_NOTE = "ai_note"
+        const val STAGE_AI_MODEL = "On-device AI"
 
         private const val CHANNEL_ID = "forensic_report_progress"
         private const val CHANNEL_NAME = "Forensic report progress"
@@ -203,14 +209,40 @@ class ForensicReportWorker @JvmOverloads constructor(
                 "No readable text was extracted. No report was created. ${extraction.coverage.summary()}"
             }
 
-            var aiProvisionDetail: String? = null
+            var aiNote: String? = null
             if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
-                publish("On-device AI", "Checking and automatically downloading the verified forensic AI model if needed", 72)
-                val outcome = runCatching { ensureAiModel(applicationContext) }.getOrNull()
-                aiProvisionDetail = outcome?.status?.detail
-                if (aiProvisionDetail != null) publish("On-device AI", aiProvisionDetail, 72)
+                publish(STAGE_AI_MODEL, "Checking that the AI model is on this phone", 72)
+                val outcome = coroutineScope {
+                    val watcher = launch {
+                        com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.status
+                            .filter {
+                                it.state == com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.RUNNING ||
+                                    it.state == com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.WAITING_FOR_WIFI
+                            }
+                            .distinctUntilChangedBy { it.state to (it.progress * 100).toInt() }
+                            .collect { publish(STAGE_AI_MODEL, it.detail, 72) }
+                    }
+                    try {
+                        ensureAiModel(applicationContext)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        android.util.Log.w("ForensicReportWorker", "The AI model could not be prepared", error)
+                        null
+                    } finally {
+                        watcher.cancel()
+                    }
+                }
+                if (outcome?.ready != true) {
+                    aiNote = "This report was made without the on-device AI. " +
+                        (outcome?.status?.detail ?: "The AI model could not be prepared.")
+                }
             }
-            publish("Analysing evidence", "Running the on-device forensic checks${aiProvisionDetail?.let { " · $it" } ?: ""}".take(180), 73)
+            publish(
+                "Analysing evidence",
+                if (aiNote == null) "Running the on-device forensic checks" else "Running the forensic checks without the on-device AI",
+                73
+            )
             // Workers may restart before an Activity exists. Use the same verified
             // local rules and already-installed runtime as an interactive scan.
             val ruleRegistry = com.verumomnis.forensic.update.RuleRegistry.getInstance(applicationContext)
@@ -459,6 +491,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     .putString(OUTPUT_PDF_PATH, reportPdfToLink.absolutePath)
                     .putString(OUTPUT_SOURCE_NAME, sourceName)
                     .putString(OUTPUT_LINK_ID, linkId)
+                    .putString(OUTPUT_AI_NOTE, aiNote)
                     .build()
             )
         } catch (cancelled: CancellationException) {

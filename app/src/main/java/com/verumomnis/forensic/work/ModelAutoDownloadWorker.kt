@@ -52,6 +52,8 @@ class ModelAutoDownloadWorker(
                         )
                     }
                 }
+                // The job's own network rule holds it until the phone is back on Wi-Fi.
+                ModelProvisionStatus.State.WAITING_FOR_WIFI -> Result.retry()
                 else -> Result.success(
                     Data.Builder().putBoolean(OUTPUT_READY, false)
                         .putString(OUTPUT_DETAIL, outcome.status.detail).build()

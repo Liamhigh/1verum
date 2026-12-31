@@ -100,7 +100,9 @@ object VaultGrouping {
         findingsByReportReference: Map<String, File> = emptyMap(),
         reportSealShortcodes: Map<String, String> = emptyMap(),
         certificates: List<File> = emptyList(),
-        timestampProofs: List<File> = emptyList()
+        timestampProofs: List<File> = emptyList(),
+        /** The document whose report is being made at this moment, if any. */
+        activeLinkId: String? = null
     ): List<ScanSet> {
         val linkedPaths = mutableSetOf<String>()
         val linkedSets = links.map { link ->
@@ -156,10 +158,34 @@ object VaultGrouping {
                     artifacts.any { it.fileName.contains("sealed-protected", ignoreCase = true) },
                 anchorLabel = VaultLabels.anchorLabel(link.timestampSubmission, link.timestampProofPath != null || matchingProofs.isNotEmpty()),
                 linkNotes = buildList {
-                    if (link.sealedPdfPath == null) add("Sealed PDF not created")
+                    val working = link.id == activeLinkId
                     if (link.reportPdfPath == null) add(
-                        if (link.forensicRequested) "Forensic report PDF not saved" else "Forensic report not requested"
+                        when {
+                            !link.forensicRequested -> "Forensic report not requested"
+                            working -> "The forensic report is being made now. It appears here when it is finished"
+                            else -> "Forensic report PDF not saved"
+                        }
                     )
+                    if (link.sourceAlreadySealed) {
+                        // Ruling 27: a sealed document put back in is read, never sealed again.
+                        val home = links.firstOrNull {
+                            it.id != link.id && it.sealedPdfPath != null && link.sealedSha512 != null &&
+                                it.sealedSha512.equals(link.sealedSha512, ignoreCase = true)
+                        }
+                        add(
+                            "This PDF was already sealed" + (link.sealId?.let { " ($it)" } ?: "") +
+                                ", so it was not sealed again. " + (
+                                if (home != null) "Its sealed copy, certificates and .ots receipt are under \"${home.sourceName}\""
+                                else "Its certificates and .ots receipt are the ones made when it was sealed"
+                            )
+                        )
+                        return@buildList
+                    }
+                    if (link.sealedPdfPath == null && working) {
+                        add("The document is being sealed now")
+                        return@buildList
+                    }
+                    if (link.sealedPdfPath == null) add("Sealed PDF not created")
                     if (artifacts.none { it.kind == VaultArtifact.Kind.SEAL_CERTIFICATE }) add("Seal certificate not saved")
                     if (link.timestampProofPath == null && matchingProofs.isEmpty()) add("Timestamp proof not saved")
                 }

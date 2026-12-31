@@ -21,6 +21,8 @@ object BehavioralBrain {
         "you're overreacting", "calm down", "it's just business", "don't take it personally", "you're too emotional"
     )
 
+    private val patterns = (DENIAL + DISTRESS + EXCLUSION + DISMISSIVE).associateWith(::pattern)
+
     private fun pattern(term: String) = Regex(
         """(?<![\p{L}\p{N}_])""" + term.split(' ').joinToString("""[\s\p{Z}]+""") { Regex.escape(it) } +
             """(?![\p{L}\p{N}_])""", RegexOption.IGNORE_CASE
@@ -39,7 +41,7 @@ object BehavioralBrain {
                 text.lineSequence().filterNot(EvidenceTextQuality::isSealArtifact).forEach { line ->
                     fun collect(terms: List<String>, type: String, severity: Severity, out: MutableList<BehavioralFinding>) {
                         terms.forEach { term ->
-                            val hit = pattern(term).find(line) ?: return@forEach
+                            val hit = patterns.getValue(term).find(line) ?: return@forEach
                             val snippet = line.substring(
                                 maxOf(0, hit.range.first - 70), minOf(line.length, hit.range.last + 71)
                             ).trim()

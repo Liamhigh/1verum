@@ -87,6 +87,7 @@ class ForensicReportWorker @JvmOverloads constructor(
         const val OUTPUT_ERROR = "error"
         const val OUTPUT_AI_NOTE = "ai_note"
         const val STAGE_AI_MODEL = "On-device AI"
+        const val STAGE_ANALYSING = "Analysing evidence"
 
         /** Not a fault: the person has not turned the phone's AI on. */
         const val NOTE_AI_OFF = "The forensic engine made this report, from every page it could read. " +
@@ -251,7 +252,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                 }
             }
             publish(
-                "Analysing evidence",
+                STAGE_ANALYSING,
                 if (aiNote == null || aiNote == NOTE_AI_OFF) "Running the forensic checks on every page" else "Running the forensic checks without the on-device AI",
                 73
             )
@@ -311,6 +312,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                 sealId = linkForReport.sealId,
                 hasOtsReceipt = com.verumomnis.forensic.seal.AnchorWording.hasReceipt(linkForReport.timestampSubmission, linkForReport.timestampProofPath)
             )
+            var analysisStep = 0
             val scan = withAi(aiRun) {
                 ForensicService.scan(
                     documents = listOf(document),
@@ -319,7 +321,12 @@ class ForensicReportWorker @JvmOverloads constructor(
                     caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
                     selectedVenueCode = venueCode,
                     constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext),
-                    aiRun = aiRun
+                    aiRun = aiRun,
+                    onStep = { step ->
+                        if (isStopped) throw CancellationException("Report work was stopped.")
+                        analysisStep++
+                        publish(STAGE_ANALYSING, step, (73 + analysisStep).coerceAtMost(85))
+                    }
                 )
             }
             if (aiNote == null) aiNote = aiRun.note()
@@ -545,7 +552,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     val text = run.describe(runtime.progress())
                     if (text != shown) {
                         shown = text
-                        publish("Analysing evidence", text, 73 + 12 * run.percent() / 100, aiWorking = !run.ended())
+                        publish(STAGE_ANALYSING, text, 73 + 12 * run.percent() / 100, aiWorking = !run.ended())
                     }
                 }
             } finally {

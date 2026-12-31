@@ -187,6 +187,15 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-019: The Report Looked Frozen at "Running the forensic checks on every page" — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (to be confirmed on the same phone)
+- **Description of the faults:** With the phone's AI off, a 354-page file stayed for minutes on one unchanging line after the visual check. The engine had not stopped. It split the whole document into statements again for every rule, and built each fixed search pattern again for every line: 2,132,125 patterns for one file, which Android builds far more slowly than a desktop. Separately, the Vault said "Sealed PDF not created" for a document that was already sealed, and "not saved" while its report was still being made.
+- **Fix description:** Fixed patterns are built once (`RegexCache.kt`), the document is split into statements once for all rules, and its lines are prepared once when claims are anchored: 14,117 patterns for the same file. The findings, report and Ledger text of that file are the same, character for character, before and after. The analysis now names each part of its work (`onStep`). The Vault says when a report is being made and when a document was already sealed, and reads its records again each time it is opened.
+- **Rule for new code:** use `rx(...)` for a fixed pattern inside a function. Never pass it text taken from evidence.
+- **Tests:** `NineBrainEngineTest`, `VaultGroupingTest`
+- **Date resolved:** 2026-12-31
+
 ### BUG-018: Certificates Printed Their Lines Over Each Other, and an Anchored Document Was Called Pending — FIXED
 - **Severity:** HIGH
 - **Status:** FIXED

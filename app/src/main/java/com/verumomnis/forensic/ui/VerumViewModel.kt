@@ -816,6 +816,7 @@ class VerumViewModel(
                 // not keep the screen busy. Saved reports and vault files are kept.
                 detachForensicWorkObserver()
                 clearActiveReportWork(id)
+                refreshVaultStats()
             }
             val data = if (terminal) info.outputData else info.progress
             val stage = data.getString(ForensicReportWorker.PROGRESS_STAGE).orEmpty()
@@ -1628,7 +1629,8 @@ class VerumViewModel(
                     findingsByReportReference = findingsByReference,
                     reportSealShortcodes = reportSealShortcodes,
                     certificates = certificates,
-                    timestampProofs = timestampProofs
+                    timestampProofs = timestampProofs,
+                    activeLinkId = reportWorkPrefs().getString(ForensicReportWorkScheduler.PREF_LINK_ID, null)
                 )
             }.getOrDefault(emptyList())
 

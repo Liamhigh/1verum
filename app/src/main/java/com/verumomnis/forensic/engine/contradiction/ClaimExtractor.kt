@@ -1,6 +1,7 @@
 package com.verumomnis.forensic.engine.contradiction
 
 import com.verumomnis.forensic.engine.EvidenceTextQuality
+import com.verumomnis.forensic.engine.rx
 import com.verumomnis.forensic.engine.SourceStatements
 import java.security.MessageDigest
 
@@ -85,11 +86,11 @@ object ClaimExtractor {
     private fun detectActor(text: String): String {
         // A case-configuration name appearing anywhere in a sentence is a mention,
         // not a speaker. In particular, "your court, Morgan" addresses Morgan.
-        val inlineSender = Regex(
+        val inlineSender = rx(
             """^\s*(?i:From)\s*:\s*([A-Z][\p{L}'’.-]+(?:[ \t]+[A-Z][\p{L}'’.-]+){0,3})\.\s+(?i:I|we)\s+(?i:deny|admit|confirm|state|acknowledge)\b"""
         ).find(text)
         if (inlineSender != null) return inlineSender.groupValues[1].trim().trimEnd('.')
-        val attribution = Regex(
+        val attribution = rx(
             """^\s*(?:[-•]\s*)?(?:(?i:On)\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}\s+)?([A-Z][\p{L}'’.-]+(?:[ \t]+[A-Z][\p{L}'’.-]+){0,3})\s+(?i:states|stated|says|said|denies|denied|admits|admitted|confirms|confirmed|testified|wrote|alleges|alleged|demanded|demands|requested|requests|paid|collected|required|requires)\b"""
         ).find(text)
         if (attribution != null) return attribution.groupValues[1]
@@ -99,7 +100,7 @@ object ClaimExtractor {
     private fun detectStatementType(text: String): EngineStatementType {
         val lower = text.lowercase()
         return when {
-            Regex("""\b(?:court|judgment)\s+(?:held|found|ordered|ruled|records|states)\b|\btestified\s+(?:in|before)\s+(?:the\s+)?court\b""")
+            rx("""\b(?:court|judgment)\s+(?:held|found|ordered|ruled|records|states)\b|\btestified\s+(?:in|before)\s+(?:the\s+)?court\b""")
                 .containsMatchIn(lower) ->
                 EngineStatementType.JUDICIAL_RECORD
             lower.contains("sworn") || lower.contains("affidavit") || lower.contains("under oath") ->

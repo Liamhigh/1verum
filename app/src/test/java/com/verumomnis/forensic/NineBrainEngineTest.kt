@@ -29,6 +29,24 @@ class NineBrainEngineTest {
         )
     )
 
+    /** A long analysis once sat under one unchanging line, and the person took it for frozen. */
+    @Test
+    fun theAnalysisSaysWhichPartItIsDoing() {
+        val steps = mutableListOf<String>()
+        ForensicService.scan(sampleDocs(), now = now, onStep = { steps += it })
+        assertEquals(steps.distinct(), steps)
+        assertTrue("$steps", steps.size >= 7)
+    }
+
+    /** Fixed patterns are built once. Building them for every line took minutes on a phone. */
+    @Test
+    fun fixedPatternsAreBuiltOnce() {
+        val rx = com.verumomnis.forensic.engine.rx("""\bseal\b""")
+        assertTrue(rx === com.verumomnis.forensic.engine.rx("""\bseal\b"""))
+        val anyCase = com.verumomnis.forensic.engine.rx("""\bseal\b""", RegexOption.IGNORE_CASE)
+        assertTrue(anyCase.containsMatchIn("SEAL") && !rx.containsMatchIn("SEAL"))
+    }
+
     @Test
     fun detectsCriticalContradiction() {
         val result = ForensicService.scan(sampleDocs(), now)

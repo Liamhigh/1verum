@@ -173,4 +173,39 @@ class VaultGroupingTest {
         assertEquals("matter", sets.single().name)
         assertTrue(sets.single().artifacts.all { it.kind == VaultArtifact.Kind.REPORT })
     }
+
+    private fun link(id: String, name: String) = com.verumomnis.forensic.model.LinkedDocumentRecord(
+        id = id, sourceName = name, sourceSha512 = "a".repeat(128), createdAt = "2026-12-31T19:00:00Z",
+        sourcePath = "evidence/raw/$id.pdf", forensicRequested = true
+    )
+
+    private fun notes(links: List<com.verumomnis.forensic.model.LinkedDocumentRecord>, active: String? = null) =
+        VaultGrouping.group(
+            raw = emptyList(), processed = emptyList(), sealed = emptyList(), links = links,
+            resolvePath = { File(temp.root, it) }, activeLinkId = active
+        ).associate { it.id.removePrefix("linked:") to it.linkNotes.joinToString(" | ") }
+
+    @Test
+    fun `a report that is being made is not called missing`() {
+        val sealing = link("one", "case.pdf")
+        assertEquals(
+            "The forensic report is being made now. It appears here when it is finished | The document is being sealed now",
+            notes(listOf(sealing), active = "one")["one"]
+        )
+        assertTrue(notes(listOf(sealing))["one"]!!.contains("Forensic report PDF not saved"))
+        assertTrue(notes(listOf(sealing))["one"]!!.contains("Sealed PDF not created"))
+    }
+
+    @Test
+    fun `a document that was already sealed is not called unsealed`() {
+        val again = link("two", "case-sealed.pdf").copy(
+            sourceAlreadySealed = true, sealId = "VO-0123456789AB", sealedSha512 = "b".repeat(128)
+        )
+        val alone = notes(listOf(again), active = "two")["two"]!!
+        assertTrue(alone, alone.contains("already sealed (VO-0123456789AB), so it was not sealed again. Its certificates and .ots receipt are the ones made when it was sealed"))
+        assertFalse(alone, alone.contains("not created") || alone.contains("not saved"))
+
+        val first = link("one", "case.pdf").copy(sealedPdfPath = "reports/sealed/case-sealed.pdf", sealedSha512 = "B".repeat(128))
+        assertTrue(notes(listOf(first, again))["two"]!!.contains("Its sealed copy, certificates and .ots receipt are under \"case.pdf\""))
+    }
 }

@@ -104,8 +104,8 @@ object GuardianBrain {
         allTexts.forEachIndexed { index, text ->
             // Company sales inside evidence are not attempts to privatise this product.
             // Keep the core product firewall unchanged; scope this evidence screen locally.
-            val relevant = text.split(Regex("""(?<=[.!?])\s+|\n""")).any { sentence ->
-                Regex("""\bverum(?:\s+omnis)?\b""", RegexOption.IGNORE_CASE).containsMatchIn(sentence) &&
+            val relevant = text.split(rx("""(?<=[.!?])\s+|\n""")).any { sentence ->
+                rx("""\bverum(?:\s+omnis)?\b""", RegexOption.IGNORE_CASE).containsMatchIn(sentence) &&
                     Safeguards.isPrivatizationAttempt(sentence)
             }
             if (relevant) {

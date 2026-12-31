@@ -4,11 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,7 +20,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,9 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,8 +38,8 @@ import com.verumomnis.forensic.BuildConfig
 import com.verumomnis.forensic.core.Constitution
 import com.verumomnis.forensic.core.SettingsRepository
 import com.verumomnis.forensic.ui.theme.JetBrainsMono
-import com.verumomnis.forensic.ui.theme.VoBorder
 import com.verumomnis.forensic.ui.theme.VoAccentBlue
+import com.verumomnis.forensic.ui.theme.VoBorder
 import com.verumomnis.forensic.ui.theme.VoGold
 import com.verumomnis.forensic.ui.theme.VoSurface
 import com.verumomnis.forensic.ui.theme.VoTextMuted
@@ -54,9 +55,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val settings = remember { SettingsRepository(context) }
     var ojrsEnabled by remember { mutableStateOf(settings.ojrsEnabled) }
-    var autoDeleteDays by remember { mutableStateOf(settings.autoDeleteDays.toFloat()) }
-    var biometricEnabled by remember { mutableStateOf(settings.biometricEnabled) }
-    var cameraEnabled by remember { mutableStateOf(settings.cameraEnabled) }
 
     Column(
         modifier = Modifier
@@ -66,14 +64,14 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         VoSectionLabel("APPLICATION SETTINGS")
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
 
         // OJRS Settings
         VoCard(title = "ONLINE JUDICIAL RETRIEVAL (OJRS)", icon = Icons.Filled.Settings) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Enable legal research across SAFLII, CourtListener, BAILII, CanLII, AustLII, EUR-Lex.",
-                    color = VoTextMuted, fontSize = 11.sp, lineHeight = 14.sp
+                    "Enable legal citation checks across SAFLII, LawLibrary, CourtListener, BAILII, UK National Archives and EUR-Lex. Only citation strings leave the device.",
+                    color = VoTextMuted, fontSize = 12.sp, lineHeight = 17.sp
                 )
                 ToggleSetting("Enable OJRS", ojrsEnabled) {
                     ojrsEnabled = it
@@ -81,66 +79,31 @@ fun SettingsScreen(
                 }
                 if (ojrsEnabled) {
                     Text(
-                        "✓ OJRS active — deep research enabled",
-                        color = VoAccentBlue, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, fontFamily = JetBrainsMono
+                        "✓ OJRS active — online citation checks enabled",
+                        color = VoAccentBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = JetBrainsMono
                     )
                 }
             }
         }
 
-        // Security Settings
-        VoCard(title = "SECURITY & AUTHENTICATION", icon = Icons.Filled.Settings) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ToggleSetting("Biometric Authentication", biometricEnabled) {
-                    biometricEnabled = it
-                    settings.biometricEnabled = it
-                }
-                Text(
-                    if (biometricEnabled) "Fingerprint/Face unlock enabled" else "Biometric disabled",
-                    color = VoTextMuted, fontSize = 10.sp
-                )
-                Spacer(Modifier.height(4.dp))
-                ToggleSetting("Camera Integration", cameraEnabled) {
-                    cameraEnabled = it
-                    settings.cameraEnabled = it
-                }
-                Text(
-                    if (cameraEnabled) "In-app evidence capture enabled" else "Camera disabled",
-                    color = VoTextMuted, fontSize = 10.sp
-                )
-            }
-        }
-
-        // Privacy Settings
-        VoCard(title = "PRIVACY & RETENTION", icon = Icons.Filled.Settings) {
+        // Security & Privacy — honest status (no non-functional toggles)
+        VoCard(title = "SECURITY & VAULT PRIVACY", icon = Icons.Filled.Settings) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Evidence Retention",
-                        color = VoTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp
-                    )
-                    Text(
-                        "${autoDeleteDays.toInt()} days",
-                        color = VoAccentBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = JetBrainsMono
-                    )
-                }
-                Slider(
-                    value = autoDeleteDays,
-                    onValueChange = {
-                        autoDeleteDays = it
-                        settings.autoDeleteDays = it.toInt()
-                    },
-                    valueRange = 7f..90f,
-                    steps = 10,
-                    modifier = Modifier.fillMaxWidth()
+                SettingsStatusRow(
+                    title = "Evidence retention",
+                    detail = "Sealed files stay in your on-device vault until you delete them. Nothing auto-deletes."
                 )
-                Text(
-                    "Sealed evidence auto-deletes after ${ autoDeleteDays.toInt()} days.",
-                    color = VoTextMuted, fontSize = 10.sp, lineHeight = 13.sp
+                SettingsStatusRow(
+                    title = "Device lock",
+                    detail = "Protected by your Android screen lock (fingerprint, face or PIN) in Android Settings."
+                )
+                SettingsStatusRow(
+                    title = "Camera & location",
+                    detail = "Controlled via Android app permissions. Used only for Seal QR scanning, media capture and optional GPS anchoring."
+                )
+                SettingsStatusRow(
+                    title = "Export policy",
+                    detail = "Nothing leaves the app unsealed. Every share passes through the sealed export gate."
                 )
             }
         }
@@ -149,13 +112,9 @@ fun SettingsScreen(
         if (state.models.isNotEmpty()) {
             VoCard(title = "MODEL MANAGEMENT", icon = Icons.Filled.Settings) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Heading states the list, not its state: every catalogue entry
-                    // is shown here whether or not it exists on the device, so
-                    // "models loaded" asserted of the whole list was simply untrue —
-                    // each row carries its own real status below.
                     Text(
                         "On-device models for this device:",
-                        color = VoTextMuted, fontSize = 11.sp
+                        color = VoTextMuted, fontSize = 12.sp
                     )
                     state.models.forEach { model ->
                         val loaded = model.name in state.modelsLoaded
@@ -169,34 +128,32 @@ fun SettingsScreen(
                                 .padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(model.name, color = VoTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                            Text(model.name, color = VoTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             Text(
                                 "${model.role} · " + when {
                                     loaded -> "Loaded, running on-device"
                                     progress != null && progress < 1f -> "Downloading ${(progress * 100).toInt()}%"
                                     else -> "Not downloaded"
                                 },
-                                color = if (loaded) VoGold else VoTextMuted, fontSize = 8.sp, fontFamily = JetBrainsMono
+                                color = if (loaded) VoGold else VoTextMuted, fontSize = 10.sp, fontFamily = JetBrainsMono
                             )
                             if (progress != null && progress < 1f) {
                                 LinearProgressIndicator(
                                     progress = { progress },
                                     modifier = Modifier.fillMaxWidth(),
-                                color = VoAccentBlue,
+                                    color = VoAccentBlue,
                                     trackColor = VoBorder
                                 )
                             }
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
                     Text(
                         "Downloads run over your normal connection and can be several gigabytes per model.",
-                        color = VoTextMuted, fontSize = 9.sp, lineHeight = 12.sp
+                        color = VoTextMuted, fontSize = 11.sp, lineHeight = 15.sp
                     )
-                    Text(
-                        "▶ Download & load models",
-                        color = VoAccentBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable { viewModel.downloadAndLoadModels() }
+                    SettingsActionLink(
+                        label = "▶ Download & load models",
+                        onClick = { viewModel.downloadAndLoadModels() }
                     )
                 }
             }
@@ -211,21 +168,19 @@ fun SettingsScreen(
                 )
                 Text(
                     "Read the binding principles and rules governing this forensic engine.",
-                    color = VoTextMuted, fontSize = 11.sp, lineHeight = 14.sp
+                    color = VoTextMuted, fontSize = 12.sp, lineHeight = 17.sp
                 )
-                Text(
-                    "▶ View Constitution",
-                    color = VoAccentBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onNavigateConstitution() }
+                SettingsActionLink(
+                    label = "▶ View Constitution",
+                    onClick = onNavigateConstitution
                 )
                 Text(
                     "Read how a seal, its certificates and verification work.",
-                    color = VoTextMuted, fontSize = 11.sp, lineHeight = 14.sp
+                    color = VoTextMuted, fontSize = 12.sp, lineHeight = 17.sp
                 )
-                Text(
-                    "▶ How cryptographic sealing works",
-                    color = VoAccentBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onNavigateSealingGuide() }
+                SettingsActionLink(
+                    label = "▶ How cryptographic sealing works",
+                    onClick = onNavigateSealingGuide
                 )
             }
         }
@@ -241,7 +196,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Truth for All.",
-                    color = VoGold, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, fontFamily = JetBrainsMono
+                    color = VoGold, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, fontFamily = JetBrainsMono
                 )
             }
         }
@@ -251,16 +206,46 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsStatusRow(title: String, detail: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(detail, color = VoTextMuted, fontSize = 12.sp, lineHeight = 17.sp)
+    }
+}
+
+@Composable
+private fun SettingsActionLink(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            label,
+            color = VoAccentBlue,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
 private fun ToggleSetting(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 8.dp),
+            .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = VoTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Checkbox(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -278,7 +263,7 @@ private fun SettingsInfoRow(label: String, value: String) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(label + ":", color = VoTextMuted, fontSize = 11.sp, modifier = Modifier.weight(0.4f))
-        Text(value, color = VoTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = JetBrainsMono, modifier = Modifier.weight(0.6f))
+        Text(label + ":", color = VoTextMuted, fontSize = 12.sp, modifier = Modifier.weight(0.4f))
+        Text(value, color = VoTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = JetBrainsMono, modifier = Modifier.weight(0.6f))
     }
 }

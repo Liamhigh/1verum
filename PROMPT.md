@@ -13,7 +13,7 @@ This is NOT a "fight fraud" app. It's NOT a justice platform. It's NOT a weapon.
 **It works in every jurisdiction on Earth** because the core engine is contradiction-based. It does not require any single country's legal code to function. It extracts contradictions from the evidence itself — false statements, conflicting claims, actions that contradict words — anchors each one to a person, a page/line reference, and the local statutes that apply wherever the evidence was captured. A contract dispute in Dubai, a tax case in London, a labour matter in São Paulo — same engine, same process, different statutes.
 
 **See also:**
-- **`WHAT_THIS_APP_IS.md`** — **START HERE.** The master build reference. Complete overview of architecture, 9-brain system, 3-model LLM, fraud categories, evidence flow, tech stack, and file structure. This is the document any code assistant should read first.
+- **`WHAT_THIS_APP_IS.md`** — **START HERE.** The master build reference. Complete overview of architecture, 9-brain screening, one shared on-device LLM, fraud categories, evidence flow, tech stack, and file structure.
 - **`AI_BUILD_INSTRUCTIONS.md`** — **READ SECOND.** Strict rules for coding assistants: no TODOs, no placeholders, fix compile errors first, every button connected, every screen reachable, continue until done.
 - **`BUILD_STATUS.md`** — **READ THIRD.** Feature completion matrix. 118 features tracked across 10 categories. Shows what's done and what's missing. The coding assistant works through this systematically.
 - **`MASTER_TASK_LIST.md`** — **READ FOURTH.** 91 tasks organized by priority (P0-P4). The coding assistant checks these off as they are completed. 41 tasks are mandatory.
@@ -33,7 +33,8 @@ This is NOT a "fight fraud" app. It's NOT a justice platform. It's NOT a weapon.
 - `B1_ENGINE.md` — B1 Contradiction Brain: all 38 primary contradictions, algorithm, output format
 - `B1_SOURCE_CODE.md` — Complete 962-line contradiction engine source code
 - `ONLINE_JUDICIAL_RETRIEVAL.md` — B7 OJRS workflow: court record search, proposition pairing, consciousness of guilt
-- `ON_DEVICE_LLM_ARCHITECTURE.md` — 3-model LLM system: Gemma 3 (reports), PHI-3/Command R (chat), Gemma 4 (flagship chat)
+- `ON_DEVICE_LLM_ARCHITECTURE.md` — one shared LFM3/MiniCPM5 model, 16K context, verified artifacts, and deterministic-only operation below 4GB RAM
+- `G3_HYBRID_REPORT_PIPELINE.md` — Fifth Edition Constitution-first extraction, antithesis, human review, verified local law, and seven release checks
 - `IDENTITY_TRUST_SYSTEM.md` — VITS v1.0.0: user trust tiers, device identity, metadata fraud detection
 - `TEMPLATE_HISTORY.md` — Template evolution from v5.1.1 to v5.2.8
 - `AGENTS.md` — Rules for AI agents operating within the framework
@@ -237,25 +238,24 @@ Nine-Brain Engine:
   B7: Legal statute mapping (+ Online Judicial Retrieval on flagship devices)
   B8: Audio/video forensics
         ↓
-Triple Verification (Thesis/Antithesis/Synthesis)
+Fifth Edition constitutional AI path (separate from deterministic screening):
+  Exact Constitution → authenticated sealed source → AI candidates → Gate A/B
+  → antithesis → identifiable human review + verified local law → seven release checks
         ↓
-ReportGenerator.generate() — sealed PDF with SHA-512 footer (via G3 on-device LLM)
+ReportGenerator.generate() — guided findings only when release is authorized
+  People + exact quotes + sealed pages + [D]/[I]/[E] + reviewed law + decision trail
+  Rejected/not-found items, disclosed signals, and extraction gaps remain auditable
         ↓
-[SEALED FORENSIC REPORT] — court-admissible, cryptographically anchored
+Complete-report SHA-512 → sealed PDF → optional OpenTimestamps anchoring
         ↓
-AI Chat Interface (reads ONLY the sealed ScanResult, never raw uploads)
-  ↓ Entry/Mid: PHR3 (Command R/PHI-3)  ↓ Flagship: G4 (Gemma 4)
+The same shared on-device model explains sealed results in chat, never raw uploads
         ↓
 User asks questions about their own sealed evidence
 ```
 
-**The constitutional boundary**: Raw user uploads never touch the AI chat. The AI only ever sees the sealed `ScanResult` object. This means:
-- The AI cannot hallucinate about documents it hasn't scanned
-- The AI cannot be jailbroken into ignoring the forensic findings
-- The AI's answers are grounded in cryptographically verified evidence
-- Every answer cites anchors: person, page, line, statute
+**The constitutional boundary**: Raw user uploads never touch AI chat. Fifth Edition extraction sees only authenticated sealed source text and reads the exact Constitution first. Model output is still checked: quote relocation, antithesis, human review, verified legal references, and release gates prevent model prose from becoming a released finding by itself. Factual chat answers must cite person, page, and reviewed legal anchors.
 
-**On-device only**: All LLMs (Gemma 3, Command R/PHI-3, Gemma 4) run locally on the user's phone. No evidence content ever leaves the device. See `ON_DEVICE_LLM_ARCHITECTURE.md` for the complete model specification.
+**On-device only**: One shared LFM3 or MiniCPM5 instance performs extraction, narration, and chat on 4GB+ devices. Below 4GB physical RAM the app explicitly remains deterministic-only. No evidence content is sent silently to a cloud fallback. See `ON_DEVICE_LLM_ARCHITECTURE.md` for the complete model specification.
 
 ## Package Structure
 
@@ -269,6 +269,8 @@ com.verumomnis.forensic/
                   Transcriber.kt, TaxModule.kt, ReportGenerator.kt,
                   ForensicService.kt, EmailModule.kt, AntiHarassmentMonitor.kt,
                   EvidenceDocument.kt, AudioEvidence.kt, MediaEvidence.kt
+  engine/ai/      ConstitutionalExtractionContracts.kt, ConstitutionalExtractionEngine.kt,
+                  GemmaConstitutionalAiModel.kt (legacy name, shared-model adapter)
   model/          Models.kt, Report.kt, Finance.kt, Email.kt, Audio.kt, Media.kt, Ots.kt
   pdf/            SealedPdfGenerator.kt, SealedPageRenderer.kt
   ui/             VerumApp.kt, VerumViewModel.kt, Theme.kt, Type.kt,

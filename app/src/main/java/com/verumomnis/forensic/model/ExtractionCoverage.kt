@@ -87,5 +87,7 @@ data class DocumentExtractionCoverage(
     val coverage: PdfExtractionCoverage,
     /** Monotonic per source hash, across both full re-imports and selective retries. */
     val revision: Int = 0,
-    val recordedAt: String? = null
+    val recordedAt: String? = null,
+    /** Independently persisted hashes of the exact page text later supplied to AI. */
+    val pageTextSha512: Map<Int, String> = emptyMap()
 )

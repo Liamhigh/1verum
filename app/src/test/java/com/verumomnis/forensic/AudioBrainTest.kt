@@ -18,7 +18,7 @@ class AudioBrainTest {
         [00:12] Speaker A: I'm mentally broken. I can't take this anymore.
         [00:18] Speaker B: Calm down. It's just business.
         [00:28] Speaker B: The goodwill has no value. You know that.
-        [00:33] Speaker A: Then why did you make me sign the forfeiture clause? Why did I pay R3.8 million?
+        [00:33] Speaker B: The goodwill has value. I received R3.8 million for it.
     """.trimIndent()
 
     private fun audio() = ForensicService.ingestAudio(

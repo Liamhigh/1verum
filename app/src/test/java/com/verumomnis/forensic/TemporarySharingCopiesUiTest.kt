@@ -87,6 +87,6 @@ class TemporarySharingCopiesUiTest {
         assertTrue(otherActionUsed)
         assertTrue(json.exists())
         File("build/screenshots").mkdirs()
-        compose.onRoot().captureRoboImage("build/screenshots/temporary-sharing-copies.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/temporary-sharing-copies.png")
     }
 }

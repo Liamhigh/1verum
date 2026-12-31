@@ -52,10 +52,10 @@ Every P0 (Critical Path) task in `MASTER_TASK_LIST.md` MUST be complete:
 - [ ] Nine-Brain Orchestrator with voting and quorum
 - [ ] ForensicService.scan() complete end-to-end pipeline
 - [ ] Triple Verification (Thesis/Antithesis/Synthesis)
-- [ ] llama.cpp JNI bridge loading and running models
-- [ ] G3 (Gemma 3) report writer generating reports
-- [ ] PHR3 (PHI-3/Command R) chat on entry/mid devices
-- [ ] G4 (Gemma 4) chat on flagship devices
+- [ ] Pinned llama.cpp JNI bridge loading and running one shared model
+- [ ] LFM3 extraction, antithesis, guided narration, and chat through one instance
+- [ ] MiniCPM5 Apache-2.0 alternative verified and selectable
+- [ ] Explicit deterministic-only behavior below 4GB RAM; no flagship model swap
 - [ ] Sealed PDF generation with per-page SHA-512 footer
 - [ ] Evidence Vault with AES-256-GCM + hardware keystore
 - [ ] SHA-512 hashing at ingestion
@@ -76,7 +76,7 @@ Every P1 task in `MASTER_TASK_LIST.md` MUST be complete:
 
 - [ ] Blockchain confirmation tracking (pending → confirmed)
 - [ ] Seal verification (re-compute hash, detect tampering)
-- [ ] Chat UI wired to PHR3/G4 with anchored responses
+- [ ] Chat UI wired to the shared LFM3/MiniCPM5 instance with sealed anchors
 - [ ] Chat hypothesis flagging ([HYPOTHESIS] for legal interpretations)
 - [ ] Ordinal confidence in chat (no percentages)
 - [ ] Foreground service for background scans

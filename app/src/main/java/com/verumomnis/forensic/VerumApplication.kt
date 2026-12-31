@@ -19,6 +19,7 @@ class VerumApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         PDFBoxResourceLoader.init(applicationContext)
+        com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.enqueueAutoDownload(applicationContext)
         backgroundScope.launch {
             val cleanup = RetryShareCache(cacheDir).cleanExpired()
             if (cleanup.failures > 0) {

@@ -3,6 +3,7 @@ package com.verumomnis.forensic
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.SemanticsActions
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.verumomnis.forensic.model.*
 import com.verumomnis.forensic.ui.PdfPageReviewDialog
@@ -35,13 +36,14 @@ class PdfPageReviewUiTest {
             PdfPageReviewDialog(record, false, {}, onRetry = { chosen = it })
         } }
         compose.onNodeWithText("Start fresh OCR retry").assertIsNotEnabled()
-        val checkboxes = compose.onAllNodes(isToggleable())
-        checkboxes[0].assertIsNotEnabled()
-        checkboxes[2].performScrollTo().performClick()
-        checkboxes[3].performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Select original page 1, TEXT_LAYER").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Select original page 3, FAILED")
+            .performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithContentDescription("Select original page 4, SKIPPED")
+            .performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText("2 selected", substring = true).assertExists()
         compose.onNode(isRoot() and hasAnyDescendant(hasText("Review PDF pages")))
-            .captureRoboImage("build/screenshots/pdf-page-review-retry.png")
+            .captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/pdf-page-review-retry.png")
         compose.onNodeWithText("Start fresh OCR retry").performClick()
         assertEquals(listOf(3, 4), chosen)
     }

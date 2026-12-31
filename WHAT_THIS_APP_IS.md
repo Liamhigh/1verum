@@ -15,7 +15,7 @@
 3. [Core Philosophy](#3-core-philosophy)
 4. [The Architecture at a Glance](#4-the-architecture-at-a-glance)
 5. [The 9-Brain System](#5-the-9-brain-system)
-6. [The 3-Model On-Device LLM System](#6-the-3-model-on-device-llm-system)
+6. [The Shared On-Device LLM System](#6-the-shared-on-device-llm-system)
 7. [The Evidence Flow (Step by Step)](#7-the-evidence-flow-step-by-step)
 8. [What Gets Built (Output)](#8-what-gets-built-output)
 9. [Fraud Categories Detected](#9-fraud-categories-detected)
@@ -54,9 +54,9 @@ Truth should be a function of mathematical certainty, not institutional credibil
 | Principle | What It Means |
 |-----------|--------------|
 | **Offline-first** | All evidence processing happens on the device. No cloud. No servers. No data leaves the phone. |
-| **Deterministic** | Same evidence = same findings = same seal. Every time. No randomness, no AI hallucination. |
+| **Deterministic controls** | Screening, source relocation, sealing, and release checks are reproducible. AI candidates require antithesis and human review; model prose is not treated as fact. |
 | **Free for citizens** | Private individuals and law enforcement use it free, permanently. Hard-coded. No paywalls. |
-| **Constitutionally governed** | An AI Constitution (v5.2.7) hard-codes every rule. No prompt, no authority, no court order can override it. |
+| **Constitutionally governed** | The exact Constitution v8 bytes are pinned by SHA-512 and read before sealed source text. No prompt, authority, or court order may override it. |
 | **Cryptographically sealed** | Every finding is SHA-512 hashed and blockchain-anchored. Tamper-proof. Court-admissible. |
 | **Jurisdiction-agnostic** | Works in every country. The contradiction engine does not need local laws to find contradictions. B7 maps findings to local statutes after detection. |
 
@@ -69,17 +69,17 @@ Truth should be a function of mathematical certainty, not institutional credibil
 │                        USER'S ANDROID PHONE                      │
 │                                                                  │
 │  ┌─────────────┐    ┌─────────────┐    ┌─────────────────────┐  │
-│  │  EVIDENCE   │    │   NINE-BRAIN │    │   3-MODEL LLM       │  │
-│  │   INPUT     │───▶│    ENGINE    │───▶│    SYSTEM           │  │
-│  │             │    │  (offline)   │    │  (on-device)        │  │
+│  │  EVIDENCE   │    │   NINE-BRAIN │    │  ONE SHARED LLM     │  │
+│  │   INPUT     │───▶│  SCREENING   │───▶│  LFM3 / MiniCPM5    │  │
+│  │             │    │  (offline)   │    │  (4GB+ RAM)         │  │
 │  │ • PDFs      │    │              │    │                     │  │
-│  │ • Images    │    │ B1: Contradiction    G3: Gemma 3        │  │
-│  │ • Audio     │    │ B2: Document         (forensic reports) │  │
-│  │ • Video     │    │ B3: Communications   PHR3: PHI-3/       │  │
-│  │ • Chat logs │    │ B4: Behavioral       Command R          │  │
-│  │ • Emails    │    │ B5: Timeline         (chat, 2-3GB)      │  │
-│  │ • WhatsApp  │    │ B6: Financial        G4: Gemma 4        │  │
-│  │ • Financial │    │ B7: Legal            (chat, flagship)   │  │
+│  │ • Images    │    │ B1: Contradiction   Extraction           │  │
+│  │ • Audio     │    │ B2: Document        Antithesis           │  │
+│  │ • Video     │    │ B3: Communications  Guided narration     │  │
+│  │ • Chat logs │    │ B4: Behavioral      Sealed-result chat   │  │
+│  │ • Emails    │    │ B5: Timeline                             │  │
+│  │ • WhatsApp  │    │ B6: Financial       Below 4GB:           │  │
+│  │ • Financial │    │ B7: Legal           deterministic only   │  │
 │  │   records   │    │ B8: Audio/Media                          │  │
 │  │             │    │ B9: Guardian/Red Team                    │  │
 │  └─────────────┘    └─────────────┘    └─────────────────────┘  │
@@ -141,35 +141,29 @@ Every finding passes three independent checks:
 
 ---
 
-## 6. The 3-Model On-Device LLM System
+## 6. The Shared On-Device LLM System
 
-Verum Omnis does NOT use cloud AI (OpenAI, Claude, etc.). It runs 100% on-device using locally-loaded models via llama.cpp. The user's evidence never leaves their phone.
+Verum Omnis uses one loaded GGUF instance via llama.cpp for Fifth Edition extraction, antithesis, guided narration, and sealed-result chat. Evidence is not sent silently to a cloud model. The legacy Gemma-named runtime classes are compatibility seams, not a requirement to download Gemma.
 
-### The Three Models
+| Choice | Artifact | Exact size | Position |
+|--------|----------|------------|----------|
+| **LFM3 1.7B QAD Q4_0** | `LFM3-1.7B-QAD-Q4_0.gguf` | 1,049,615,680 bytes | Technical first choice; license acceptance required |
+| **MiniCPM5 2B Q4_K_M** | `MiniCPM5-2B-Q4_K_M.gguf` | 1,561,318,368 bytes | Apache-2.0 alternative |
 
-| Model | Role | Device Tier | Size | Why This Model |
-|-------|------|-------------|------|----------------|
-| **Gemma 3 (G3)** | **Forensic Report Writer** — generates the sealed court-ready PDF report from the ScanResult | Mid + Flagship | ~2.5GB Q4_K_M | Apache 2.0, long context, structured output, deterministic |
-| **PHI-3 / Command R (PHR3)** | **Communicator** — powers the chat interface, explains findings, answers questions about sealed evidence | Entry + Mid | ~2.0-2.5GB | Tiny footprint, excellent chat, runs on 2-3GB devices |
-| **Gemma 4 (G4)** | **Communicator (Premium)** — deeper reasoning, full evidence bundle in context, cross-referencing | Flagship only | ~7.5GB Q4_K_M | 128K context, superior reasoning, can hold entire 528-page bundle |
+URL, exact byte size, and SHA-256 are pinned. The runtime uses a 16,384-token context and a native batch bounded to 512. It uses the model's embedded GGUF chat template rather than forcing a Gemma template onto LFM3.
 
-### Unrestricted Communication
+### Communication and evidence discipline
 
-The chat models (PHR3/G4) are **not restricted** in how they communicate. They are not "safe" models that sanitise findings. This is safe because:
-1. All evidence is **cryptographically sealed** before the models see it
-2. Models cannot alter, delete, or suppress findings (the seal is immutable)
-3. The user is asking about **their own** evidence
-4. Every response is anchored to the sealed report — models cannot hallucinate
+There is no vocabulary-policing rule. The model communicates directly, but constitutional controls still require sealed evidence, contradiction disclosure, and visible uncertainty. Locating a quotation proves its presence in the sealed text; it does not prove an allegation true. Chat cannot alter evidence or promote findings, and extraction cannot supply its own structural-tamper proof.
 
-**The models communicate the truth as the evidence shows it. No softening. No sanitisation.**
+### Model loading by device
 
-### Model Loading by Device
+| Physical RAM | Model behavior | Extraction/report behavior |
+|--------------|----------------|----------------------------|
+| Below 4 GB | No downloadable LLM | Explicit deterministic-only mode |
+| 4 GB and above | One shared LFM3 or selected MiniCPM5 | Constitution-first AI extraction plus deterministic and human gates |
 
-| Tier | RAM | Models Loaded | Chat Model | Report Model | OJRS |
-|------|-----|---------------|------------|--------------|------|
-| Entry | <4GB | G3 (reduced) + PHR3 | PHR3 | G3 (2K context) | Cached precedents |
-| Mid | 4-8GB | G3 + PHR3 | PHR3 | G3 (8K context) | Search-only |
-| Flagship | 8GB+ | G3 + G4 | G4 | G3 (32K context) | Full retrieval |
+No representative Android speed claim is made without real-device measurements.
 
 ---
 
@@ -178,55 +172,39 @@ The chat models (PHR3/G4) are **not restricted** in how they communicate. They a
 This is the single most important architectural rule. Raw evidence NEVER touches the AI chat directly. Everything goes through the forensic engine first.
 
 ```
-STEP 1: User uploads documents
+STEP 1: Human collects and seals documents
          ↓
-STEP 2: [Evidence Vault] — AES-256-GCM encrypted, hardware-backed keystore
+STEP 2: [Evidence Vault] — original bytes encrypted and SHA-512 bound
          ↓
-STEP 3: ForensicService.scan() — deterministic, timestamp-injected
+STEP 3: ForensicService.scan() — deterministic Nine-Brain screening remains separate
          ↓
-STEP 4: Nine-Brain Engine processes evidence
-         ├─ B1 extracts all propositions (claims, assertions)
-         ├─ B2 verifies document integrity (metadata, tamper check)
-         ├─ B3 analyzes communications (deletions, timing gaps)
-         ├─ B4 detects behavioral patterns (evasion, gaslighting)
-         ├─ B5 reconstructs timeline (event sequence, gaps)
-         ├─ B6 analyzes financial data (hidden payments, duplicates)
-         ├─ B7 maps to legal categories (+ OJRS on flagship)
-         ├─ B8 processes audio/video (transcription, deepfake check)
-         └─ B9 validates constitutional compliance (guardian check)
+STEP 4: Authenticate original bytes, complete pages, page-text hashes, and Constitution hash
          ↓
-STEP 5: Triple Verification (Thesis/Antithesis/Synthesis)
-         ├─ Every finding must be confirmed by B1 + 2+ other brains
-         └─ If quorum not met → "INSUFFICIENT" or "INDETERMINATE"
+STEP 5: Shared on-device model reads the exact Constitution before sealed source windows
          ↓
-STEP 6: [SEALED SCANRESULT] — SHA-512 verified, tamper-proof
+STEP 6: AI proposes candidates → deterministic Gate A relocates both quotes uniquely
          ↓
-STEP 7: Report generation (G3 writes the sealed forensic report)
-         ├─ Structured PDF with contradiction table
-         ├─ Per-page footer: SHA-512 hash, seal ID, timestamp
-         ├─ QR code for blockchain verification
-         └─ 7 constitutional categories, severity ratings
+STEP 7: Independent structural inspection if required → AI antithesis → human review
+         ├─ Reviewer identity, strict timestamp, verdict, and reasons required
+         └─ Local legal citation, section, source, verifier, and timestamp required
          ↓
-STEP 8: [SEALED FORENSIC REPORT] — court-admissible, cryptographically anchored
+STEP 8: Seven release checks recompute source membership and decision accounting
          ↓
-STEP 9: AI Chat Interface (reads ONLY the sealed ScanResult)
-         ├─ Entry/Mid: PHR3 (PHI-3/Command R) explains findings
-         └─ Flagship: G4 (Gemma 4) provides deeper analysis
+STEP 9: ReportGenerator releases guided findings only when authorized
+         ├─ People, exact statements, sealed pages, seals, and quote hashes
+         ├─ Visible [D]/[I]/[E], reviewed law, and decision trail
+         └─ Separate disclosed signals, gaps, and rejected/not-found ledger
          ↓
-STEP 10: User asks questions about their own sealed evidence
-          ├─ Every answer cites anchors: person, page, line, statute
-          └─ Legal interpretations flagged as HYPOTHESIS
+STEP 10: Complete-report hash → PDF sealing → optional OpenTimestamps anchoring
+         ↓
+STEP 11: The same shared model explains sealed results in chat, never raw uploads
 ```
 
 ### The Constitutional Boundary
 
-**Raw uploads → ForensicService.scan() → Sealed ScanResult → AI Chat**
+**Raw uploads → sealing and authentication → Constitution-first extraction → gated findings → AI chat**
 
-The AI chat NEVER sees raw documents. It only sees the sealed `ScanResult` object. This means:
-- The AI cannot hallucinate about documents it hasn't scanned
-- The AI cannot be jailbroken into ignoring findings
-- The AI's answers are grounded in cryptographically verified evidence
-- Every answer cites anchors
+The AI chat never receives raw unsealed documents. Fifth Edition extraction receives only hash-bound sealed source text. These boundaries make the evidence inspectable; they do not make model prose infallible. Deterministic quote relocation, antithesis, human review, verified legal references, and release checks remain necessary, and factual answers must cite their sealed anchors.
 
 ---
 
@@ -373,10 +351,10 @@ These categories are hard-coded. Do NOT add or remove them:
 ### On-Device AI (llama.cpp via JNI)
 | Component | Library |
 |-----------|---------|
-| LLM inference | llama.cpp (JNI bridge) |
-| Report writer | Gemma 3 4B (Q4_K_M) |
-| Chat (entry/mid) | PHI-3 Mini 3.8B or Command R 4B (Q3_K_S / Q4_K_M) |
-| Chat (flagship) | Gemma 4 12B (Q4_K_M) |
+| LLM inference | llama.cpp b11960 (JNI bridge), 16K context, native batch ≤512 |
+| Shared extraction/report/chat | LFM3 1.7B QAD Q4_0 (technical first choice) |
+| Permissive alternative | MiniCPM5 2B Q4_K_M (Apache-2.0) |
+| Below 4GB RAM | Deterministic-only; no downloadable LLM |
 | Audio transcription | Whisper.cpp (offline, deterministic) |
 
 ### Forensic Libraries
@@ -413,7 +391,7 @@ com.verumomnis.forensic/
 │   ├── Constitution.kt             # 15 Prime Directives, Article X (COMPILE-TIME constants)
 │   ├── DeviceTier.kt               # RAM-based model loading (entry/mid/flagship)
 │   ├── ModelLoader.kt              # llama.cpp model loading, quantization selection
-│   ├── Llm.kt                      # Unified LLM interface for G3, PHR3, G4
+│   ├── Llm.kt                      # Unified interface for one shared LFM3/MiniCPM5 model
 │   └── constitutional/             # ConstitutionalValidator — CI/runtime checks
 │
 ├── engine/                         # The 9-Brain Engine
@@ -472,7 +450,7 @@ com.verumomnis.forensic/
 │   ├── Theme.kt                    # verumglobal.foundation theme
 │   ├── Type.kt                     # Typography
 │   ├── StoryScreen.kt              # App story / onboarding
-│   ├── ChatScreen.kt               # AI chat interface (PHR3/G4)
+│   ├── ChatScreen.kt               # Sealed-result chat using the shared on-device model
 │   ├── ReportScreen.kt             # View sealed reports
 │   ├── EmailScreen.kt              # Secure communication
 │   ├── VaultScreen.kt              # Evidence vault browser
@@ -500,7 +478,8 @@ Read these for deeper detail on specific components:
 | **`B1_ENGINE.md`** | B1 Contradiction Brain — all 38 primary contradictions with Claim A/Claim B, severity algorithm, output format |
 | **`B1_SOURCE_CODE.md`** | Complete 962-line contradiction engine source code — enums, dataclasses, 10 detectors, orchestrator |
 | **`ONLINE_JUDICIAL_RETRIEVAL.md`** | How B7 searches court records during forensic scan, downloads sworn testimony, pairs with sealed documents |
-| **`ON_DEVICE_LLM_ARCHITECTURE.md`** | 3-model system (Gemma 3, PHI-3/Command R, Gemma 4), device-tier loading, unrestricted communication rationale |
+| **`ON_DEVICE_LLM_ARCHITECTURE.md`** | One shared LFM3/MiniCPM5 model, verified artifacts, 16K runtime, deterministic-only low-memory policy |
+| **`G3_HYBRID_REPORT_PIPELINE.md`** | Fifth Edition Constitution-first extraction, Gate A/B, human review, verified law, and seven release checks |
 | **`IDENTITY_TRUST_SYSTEM.md`** | VITS v1.0.0 — user trust tiers, device identity, metadata fraud detection, under-text watermarks, identity QR codes |
 | **`TEMPLATE_HISTORY.md`** | Template evolution from v5.1.1 to v5.2.8 — the v5.2.7 failure and v5.2.8 breakthrough documented |
 | **`AGENTS.md`** | Rules for AI agents operating within the Verum Omnis framework |

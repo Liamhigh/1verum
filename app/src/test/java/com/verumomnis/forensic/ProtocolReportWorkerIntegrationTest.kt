@@ -1,0 +1,235 @@
+package com.verumomnis.forensic
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Data
+import androidx.work.ListenableWorker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.verumomnis.forensic.crypto.Sha512
+import com.verumomnis.forensic.engine.PdfExtractionResult
+import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine
+import com.verumomnis.forensic.identity.IdentityService
+import com.verumomnis.forensic.identity.InMemoryIdentityKeyStore
+import com.verumomnis.forensic.llm.Gemma3RuntimeProvider
+import com.verumomnis.forensic.model.*
+import com.verumomnis.forensic.pdf.ProtocolLayoutVerifier
+import com.verumomnis.forensic.seal.SealV2IntegrityChecker
+import com.verumomnis.forensic.vault.EvidenceVault
+import com.verumomnis.forensic.work.ForensicReportWorker
+import com.verumomnis.forensic.work.ReportWorkSnapshot
+import androidx.work.OneTimeWorkRequestBuilder
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.Instant
+import javax.crypto.spec.SecretKeySpec
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ProtocolReportWorkerIntegrationTest {
+    private val quoteA = "Alice confirmed payment of R50,000 on 12 December 2026 for the supply agreement."
+    private val quoteB = "Bob confirmed no payment of R50,000 was received for the supply agreement."
+
+    @Before
+    fun setUp() {
+        PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
+    }
+
+    private fun buildSamplePdf(): Triple<ByteArray, List<String>, Int> {
+        val png = android.util.Base64.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            android.util.Base64.DEFAULT
+        )
+        val out = ByteArrayOutputStream()
+        val pages = listOf(quoteA, quoteB)
+        PDDocument().use { doc ->
+            pages.forEachIndexed { idx, text ->
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 740f)
+                    cs.showText(text)
+                    cs.endText()
+                    if (idx == 1) {
+                        val img = PDImageXObject.createFromByteArray(doc, png, "stamp")
+                        cs.drawImage(img, 120f, 300f, 80f, 80f)
+                    }
+                }
+            }
+            doc.save(out)
+        }
+        return Triple(out.toByteArray(), pages, 2)
+    }
+
+    @Test
+    fun workerWithoutPreloadedAiRunsB2VisualStructuralChecksAndSealsV34ReportPdf() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        Gemma3RuntimeProvider.runtime = object : com.verumomnis.forensic.llm.Gemma3Runtime {
+            override val modelName = "test-none"
+            override fun isAvailable() = false
+            override fun generate(prompt: String, maxTokens: Int) = ""
+        }
+
+        val root = File(app.filesDir, "protocol-worker-vault-${System.nanoTime()}")
+        val masterKey = { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
+        val vault = EvidenceVault(root, masterKeyProvider = masterKey)
+        val identity = IdentityService(app, InMemoryIdentityKeyStore())
+        val (bytes, pageTexts, totalPages) = buildSamplePdf()
+        val sha512 = Sha512.hash(bytes)
+        vault.initialize()
+        File(vault.evidenceRaw, "pdf_source_$sha512.pdf").writeBytes(bytes)
+        val linkId = "link-${System.nanoTime()}"
+        vault.saveDocumentLink(
+            LinkedDocumentRecord(
+                id = linkId,
+                sourceName = "Case Bundle.PDF",
+                sourceSha512 = sha512,
+                createdAt = Instant.now().toString(),
+                sourcePath = "pdf_source_$sha512.pdf",
+                forensicRequested = true,
+                sourceAlreadySealed = true,
+                sealId = "VO-SOURCE1234"
+            )
+        )
+
+        val coverage = PdfExtractionCoverage(
+            totalPages = totalPages,
+            pages = pageTexts.mapIndexed { i, t ->
+                PageExtraction(i + 1, PageReadStatus.TEXT_LAYER, "embedded_text", t.length, t.length, extractedText = t)
+            }
+        )
+        val input = Data.Builder()
+            .putString(ForensicReportWorker.INPUT_SOURCE_SHA512, sha512)
+            .putString(ForensicReportWorker.INPUT_SOURCE_NAME, "Case Bundle.PDF")
+            .putString(ForensicReportWorker.INPUT_LINK_ID, linkId)
+            .putString(ForensicReportWorker.INPUT_LEGAL_TRACK, "CIVIL")
+            .build()
+
+        val offlineAnchor = com.verumomnis.forensic.model.OtsAnchorResult(
+            status = OtsStatus.OFFLINE, sha512 = Sha512.hash("x"), sha256Digest = "", calendarUrls = emptyList(), submittedAt = Instant.now().toString(), message = "offline test"
+        )
+        val worker = TestListenableWorkerBuilder.from(app, ForensicReportWorker::class.java)
+            .setInputData(input)
+            .setWorkerFactory(object : WorkerFactory() {
+                override fun createWorker(
+                    appContext: android.content.Context,
+                    workerClassName: String,
+                    workerParameters: WorkerParameters
+                ): ListenableWorker = ForensicReportWorker(
+                    appContext, workerParameters,
+                    vault = EvidenceVault(root, masterKeyProvider = masterKey),
+                    identity = identity,
+                    extractPdf = { _, _ -> PdfExtractionResult(pageTexts.joinToString("\n\n"), coverage) },
+                    writeReport = { _, _ ->
+                        val f = File(app.cacheDir, "legacy-intermediate-${System.nanoTime()}.pdf")
+                        PDDocument().use { d ->
+                            d.addPage(PDPage(PDRectangle.A4))
+                            d.save(f)
+                        }
+                        f
+                    },
+                    anchorReport = { offlineAnchor },
+                    ensureAiModel = {
+                        com.verumomnis.forensic.engine.llm.ModelProvisionOutcome(
+                            false,
+                            com.verumomnis.forensic.engine.llm.ModelProvisionStatus(
+                                com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.SKIPPED, 0f,
+                                "Test: native bridge unavailable; deterministic and structural checks run."
+                            )
+                        )
+                    }
+                )
+            }).build()
+
+        val result = worker.doWork()
+        assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+
+        val pdfPath = result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!
+        val pdfFile = File(pdfPath)
+        assertTrue(pdfFile.isFile)
+        // Filename must satisfy companion naming and clean source extension (no .PDF.pdf).
+        assertTrue("Linked PDF was ${pdfFile.name}; reportsSealed=${vault.reportsSealed.listFiles()?.map { it.name }}", pdfFile.name.startsWith("Case Bundle_forensic_report_"))
+        assertFalse(pdfFile.name.contains(".PDF.pdf", ignoreCase = true))
+
+        val pdfBytes = pdfFile.readBytes()
+        val sealIds = vault.seals.listFiles { f -> f.name.startsWith("seal_VO-") && f.extension == "json" }!!.map { it.name }
+        assertTrue(sealIds.isNotEmpty())
+
+        val doc = com.tom_roush.pdfbox.pdmodel.PDDocument.load(pdfBytes)
+        val pageTextsOut = (1..doc.numberOfPages).map { p ->
+            PDFTextStripper().apply { sortByPosition = false; startPage = p; endPage = p }.getText(doc)
+        }
+        val fullText = pageTextsOut.joinToString("\n")
+        doc.close()
+
+        // Primary linked report is the v5.2.7 (v3-4 aligned) navy-and-gold forensic memo report.
+        val linkedSealId = Regex("""Seal: (VO-[0-9A-F]+) \|""").find(pageTextsOut.first())?.groupValues?.get(1)
+        assertTrue("v5.2.7 seal ID present in footer of page 1", linkedSealId != null)
+        assertEquals(ConstitutionalExtractionEngine.FINAL_LINE, fullText.lines().map { it.trim() }.last { it.isNotBlank() })
+        val bodyOnly = pageTextsOut.joinToString("\n") { raw ->
+            raw.lines().filterNot {
+                val t = it.trim()
+                t == ProtocolLayoutVerifier.FOOTER_LINE_1 || t == ProtocolLayoutVerifier.FOOTER_LINE_2 || t.startsWith("VERUM OMNIS SEALED ORIGINAL |")
+            }.joinToString("\n")
+        }
+        assertFalse("pending outside footer band: " + bodyOnly.lines().filter { it.contains("pending", true) }.take(3), bodyOnly.contains("pending", ignoreCase = true))
+        assertFalse(bodyOnly.contains("CRITICAL"))
+        assertTrue(bodyOnly.contains("VO-33126E9986AC"))
+        assertTrue(bodyOnly.contains("VO-6AE3D1034652"))
+        assertTrue(bodyOnly.contains("A seal proves the truth of the record"))
+        assertTrue(bodyOnly.contains("Anchoring: not performed"))
+
+        val v527Layout = com.verumomnis.forensic.pdf.V527PdfVerifier.verifyPdf(pdfBytes, linkedSealId)
+        assertTrue("v5.2.7 report PDF layout failed: ${v527Layout.violations}", v527Layout.passed)
+
+        val allSealJsons = vault.seals.listFiles { f -> f.name.startsWith("seal_VO-") && f.extension == "json" }!!.map { it.readText() }
+        val reportSealJson = JSONObject(allSealJsons.first { it.contains("\"kind\":\"REPORT_V527\"") })
+        val seal2Hash = reportSealJson.getString("voSeal2Hash")
+        assertEquals(linkedSealId, reportSealJson.getString("sealId"))
+        assertTrue(SealV2IntegrityChecker.check(pdfBytes, seal2Hash).match)
+        // v3-4 Report and Ledger seals and PDFs remain preserved alongside the v5.2.7 report.
+        assertTrue(allSealJsons.any { it.contains("\"kind\":\"REPORT\"") })
+        assertTrue(allSealJsons.any { it.contains("\"kind\":\"LEDGER\"") })
+
+        // B2 ran real PDFBox image-object inspection with page anchor and coverage disclosure, and ledger sealed too.
+        val snapshotPath = result.outputData.getString(ForensicReportWorker.OUTPUT_SCAN_PATH)!!
+        val snapshot = Json.decodeFromString(ReportWorkSnapshot.serializer(), File(snapshotPath).readText())
+        assertTrue(snapshot.findings.documentForensics.any {
+            it.startsWith("IMAGE_EMBEDDED_IN_PDF:") && it.contains("PDF page 2")
+        })
+        assertTrue(snapshot.findings.documentForensicsSummary.any { it.contains("B2 STRUCTURAL COVERAGE") })
+        assertNotNull(snapshot.constitutionalAi)
+        assertTrue(snapshot.constitutionalAi!!.manifest.protocolSealId == "VO-33126E9986AC")
+        assertTrue(snapshot.constitutionalAi!!.manifest.ledgerSealId.startsWith("VO-"))
+        assertTrue(vault.reportsSealed.listFiles { f -> f.name.contains("_Ledger_") && f.extension == "pdf" }!!.isNotEmpty())
+
+        // Linked bundle groups under REPORTS filter criteria.
+        val links = vault.listDocumentLinks()
+        assertEquals(1, links.size)
+        assertEquals(pdfFile.canonicalFile, vault.resolveDocumentPath(links.single().reportPdfPath!!).canonicalFile)
+    }
+}

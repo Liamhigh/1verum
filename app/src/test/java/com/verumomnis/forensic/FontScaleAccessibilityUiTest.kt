@@ -62,12 +62,18 @@ class FontScaleAccessibilityUiTest {
         }
     }
 
+    private fun testVault() = com.verumomnis.forensic.vault.EvidenceVault(
+        File((RuntimeEnvironment.getApplication() as Application).cacheDir, "font-scale-vault-${System.nanoTime()}"),
+        masterKeyProvider = { javax.crypto.spec.SecretKeySpec(ByteArray(32) { 11 }, "AES") }
+    )
+
     private fun viewModel() = VerumViewModel(
         RuntimeEnvironment.getApplication() as Application,
         IdentityService(
             RuntimeEnvironment.getApplication() as Application,
             InMemoryIdentityKeyStore()
-        )
+        ),
+        vault = testVault()
     )
 
     @Suppress("DEPRECATION")
@@ -104,7 +110,7 @@ class FontScaleAccessibilityUiTest {
         compose.onNodeWithText("CHECK DOCUMENT", ignoreCase = true).fetchSemanticsNode()
         compose.onNodeWithText("SEAL DOCUMENT", ignoreCase = true).fetchSemanticsNode()
         compose.onNodeWithText("VERIFIED").fetchSemanticsNode()
-        compose.onRoot().captureRoboImage("build/screenshots/font-scale-landing-200.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-landing-200.png")
     }
 
     @Test
@@ -115,6 +121,7 @@ class FontScaleAccessibilityUiTest {
                 RuntimeEnvironment.getApplication() as Application,
                 InMemoryIdentityKeyStore()
             ),
+            vault = testVault(),
             seedSampleCase = true
         ).apply {
             runScan()
@@ -128,7 +135,7 @@ class FontScaleAccessibilityUiTest {
         compose.onNodeWithText("New Scan", ignoreCase = true).fetchSemanticsNode()
         compose.onNodeWithText("Report SHA-512").fetchSemanticsNode()
         compose.onNodeWithText(requireNotNull(vm.state.value.report).seal.sha512).performScrollTo()
-        compose.onRoot().captureRoboImage("build/screenshots/font-scale-report-200.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-report-200.png")
     }
 
     @Test
@@ -154,12 +161,12 @@ class FontScaleAccessibilityUiTest {
         compose.onNodeWithText(set.name).performClick()
         compose.onNodeWithText("Case ID: ${set.id}").fetchSemanticsNode()
         compose.onNodeWithText("Full source SHA-512: $hash").performScrollTo()
-        compose.onRoot().captureRoboImage("build/screenshots/font-scale-vault-130.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-vault-130.png")
         compose.onNodeWithText("Empty Vault").performClick()
         compose.onNodeWithText("Empty the vault?").fetchSemanticsNode()
         compose.onNodeWithText("Delete All").fetchSemanticsNode()
         compose.onNodeWithText("Cancel").fetchSemanticsNode()
-        compose.onRoot().captureRoboImage("build/screenshots/font-scale-vault-confirm-130.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-vault-confirm-130.png")
     }
 
     @Test
@@ -174,11 +181,11 @@ class FontScaleAccessibilityUiTest {
             "GPS and device details are captured when available. You can seal without running analysis.",
             substring = true
         ).performScrollTo()
-        compose.onRoot().captureRoboImage("build/screenshots/font-scale-seal-200.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-seal-200.png")
         val matchingActions = compose.onAllNodesWithText("Seal document", ignoreCase = true)
         matchingActions[matchingActions.fetchSemanticsNodes().lastIndex].performScrollTo()
         compose.onRoot().performTouchInput { swipeUp(startY = 800f, endY = 740f) }
-        compose.onRoot().captureRoboImage("build/screenshots/font-scale-seal-action-200.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-seal-action-200.png")
     }
 
     @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
@@ -208,7 +215,7 @@ class FontScaleAccessibilityUiTest {
         compose.onNodeWithText("Review PDF pages").fetchSemanticsNode()
         compose.onNodeWithText("Start fresh OCR retry").fetchSemanticsNode()
         compose.onNodeWithText("Source SHA-512: ${record.sha512}").fetchSemanticsNode()
-        captureScreenRoboImage("build/screenshots/font-scale-retry-dialog-200.png")
+        captureScreenRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-retry-dialog-200.png")
     }
 
     @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
@@ -240,6 +247,6 @@ class FontScaleAccessibilityUiTest {
         compose.onNodeWithText("ORIGINAL · PAGE 1").fetchSemanticsNode()
         compose.onNodeWithText("SAVED TEXT · PAGE 1").fetchSemanticsNode()
         compose.onNodeWithText("Back to pages").fetchSemanticsNode()
-        captureScreenRoboImage("build/screenshots/font-scale-page-comparison-130.png")
+        captureScreenRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-page-comparison-130.png")
     }
 }

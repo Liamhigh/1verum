@@ -1,13 +1,14 @@
-// JNI bridge to llama.cpp for the three on-device models (ON_DEVICE_LLM_ARCHITECTURE.md):
-// Gemma 3 (report writer), Phi-3 and Gemma 4 (communicator). One model is loaded per
-// handle; the app can hold multiple handles for multiple loaded models at once.
+// JNI bridge to llama.cpp for one shared on-device model
+// (ON_DEVICE_LLM_ARCHITECTURE.md). The same handle serves extraction, narration,
+// and chat; Kotlin serializes generation on that handle.
 //
 // Deterministic by design (Constitution DETERMINISM_REQUIRED): sampling is greedy
-// (temperature=0, no randomness), matching "deterministic when temperature=0" in
-// ON_DEVICE_LLM_ARCHITECTURE.md.
+// (temperature=0, no randomness). Each completion starts with cleared model memory
+// so independent sealed windows cannot contaminate one another.
 
 #include <jni.h>
 #include <android/log.h>
+#include <algorithm>
 #include <thread>
 #include <string>
 #include <vector>
@@ -29,11 +30,10 @@ struct LoadedModel {
     const char* chatTemplate = nullptr;
 };
 
-// Instruct-tuned models (Gemma 3/4, Phi-3) are trained almost exclusively on their chat
-// template's turn structure — fed raw, unformatted text they very often emit an end-of-turn
-// token as the very first sampled token (0 output). Wrapping the prompt as a single "user"
-// turn via the model's own embedded template fixes this; falls back to the raw prompt only
-// if the GGUF has no template at all.
+// Instruct-tuned models depend on their chat template's turn structure. Wrap the
+// prompt as a single user turn through the model's embedded template; never impose a
+// Gemma-specific template on LFM3 or MiniCPM5. Fall back to raw text only if the GGUF
+// has no embedded template.
 std::string applyChatTemplate(const LoadedModel& loaded, const std::string& prompt) {
     if (loaded.chatTemplate == nullptr) return prompt;
 
@@ -84,7 +84,9 @@ Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeLoadModel(
 
     llama_context_params ctxParams = llama_context_default_params();
     ctxParams.n_ctx = static_cast<uint32_t>(nCtx);
-    ctxParams.n_batch = static_cast<uint32_t>(nCtx);
+    // Keep the 16K context available for Constitution + evidence without allocating
+    // an equally large decode batch on memory-constrained Android devices.
+    ctxParams.n_batch = static_cast<uint32_t>(std::min(nCtx, 512));
     // Use the performance cluster only, not every core.
     //
     // hardware_concurrency() reports all cores, and on the big.LITTLE layout every
@@ -135,8 +137,30 @@ Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeGenerate(
     promptTokens.resize(nPromptTokens);
 
     const uint32_t nCtx = llama_n_ctx(loaded->ctx);
-    if (static_cast<uint32_t>(nPromptTokens) + static_cast<uint32_t>(maxTokens) >= nCtx) {
+    if (maxTokens <= 0) return env->NewStringUTF("");
+    if (promptTokens.empty() ||
+            static_cast<uint32_t>(nPromptTokens) + static_cast<uint32_t>(maxTokens) >= nCtx) {
         return env->NewStringUTF("INSUFFICIENT: prompt + requested output exceeds the model's context window.");
+    }
+
+    // A model handle is reused across extraction windows, narration, and chat. Remove
+    // prior KV state before each independent completion instead of leaking one request
+    // into the next or exhausting the context after several calls.
+    llama_memory_clear(llama_get_memory(loaded->ctx), false);
+
+    // llama_batch_get_one tracks positions automatically, but a single batch may not
+    // exceed n_batch. Feed long Constitution + evidence prompts in bounded chunks and
+    // sample only after every prompt token has been decoded.
+    const int32_t nBatch = static_cast<int32_t>(llama_n_batch(loaded->ctx));
+    for (size_t offset = 0; offset < promptTokens.size();) {
+        const auto remaining = static_cast<int32_t>(promptTokens.size() - offset);
+        const int32_t count = std::min(remaining, nBatch);
+        llama_batch promptBatch = llama_batch_get_one(promptTokens.data() + offset, count);
+        if (llama_decode(loaded->ctx, promptBatch) != 0) {
+            LOGE("llama_decode failed for prompt chunk at token %zu", offset);
+            return env->NewStringUTF("INSUFFICIENT: native prompt decoding failed.");
+        }
+        offset += static_cast<size_t>(count);
     }
 
     // Greedy sampling only — deterministic, no temperature/top-k/top-p randomness
@@ -147,14 +171,9 @@ Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeGenerate(
 
     std::string output;
     char pieceBuf[256];
+    bool decodeFailed = false;
 
-    llama_batch batch = llama_batch_get_one(promptTokens.data(), static_cast<int32_t>(promptTokens.size()));
     for (int i = 0; i < maxTokens; i++) {
-        if (llama_decode(loaded->ctx, batch) != 0) {
-            LOGE("llama_decode failed at step %d", i);
-            break;
-        }
-
         llama_token newToken = llama_sampler_sample(sampler, loaded->ctx, -1);
         llama_sampler_accept(sampler, newToken);
 
@@ -168,10 +187,20 @@ Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeGenerate(
             output.append(pieceBuf, pieceLen);
         }
 
-        batch = llama_batch_get_one(&newToken, 1);
+        if (i + 1 < maxTokens) {
+            llama_batch nextBatch = llama_batch_get_one(&newToken, 1);
+            if (llama_decode(loaded->ctx, nextBatch) != 0) {
+                LOGE("llama_decode failed at generation step %d", i);
+                decodeFailed = true;
+                break;
+            }
+        }
     }
 
     llama_sampler_free(sampler);
+    if (decodeFailed) {
+        return env->NewStringUTF("INSUFFICIENT: native generation failed.");
+    }
     return env->NewStringUTF(output.c_str());
 }
 

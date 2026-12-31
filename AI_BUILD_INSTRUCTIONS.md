@@ -72,8 +72,9 @@ Every screen in the app MUST be accessible through normal navigation. No hidden 
 ### Rule 7: Ensure Every AI Module Is Callable
 
 - Every brain (B1-B9) MUST be callable through the orchestrator
-- Every LLM model (G3, PHR3, G4) MUST load and respond
-- Model loading failures MUST be handled gracefully (no crashes)
+- The shared LFM3 or selected MiniCPM5 model MUST load and respond on supported devices
+- Below 4GB RAM, deterministic-only mode MUST be explicit; no LLM download is offered
+- Model loading failures MUST be handled gracefully (no crashes or silent cloud fallback)
 - Every model MUST produce deterministic output (temperature=0, fixed seed)
 
 ### Rule 8: Ensure Every Report Is Generated

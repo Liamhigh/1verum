@@ -22,13 +22,17 @@ object DocumentForensicsBrain {
 
     data class ForensicsResult(
         val signals: List<String>,
-        val tamperScore: Double
+        val tamperScore: Double,
+        val summary: List<String> = emptyList()
     )
 
     fun analyze(documents: List<EvidenceDocument>, media: List<MediaEvidence> = emptyList()): ForensicsResult {
         val signals = mutableListOf<String>()
+        val summary = mutableListOf<String>()
 
         documents.forEach { doc ->
+            signals += doc.visualForensicSignals
+            summary += doc.visualForensicSummary
             val kind = (doc.documentKind ?: doc.type).lowercase()
             val creator = doc.creatorTool?.lowercase() ?: ""
 
@@ -60,9 +64,19 @@ object DocumentForensicsBrain {
                 }
             }
 
-            // Common image-in-PDF / screenshot marker.
-            if (doc.text.contains("image", ignoreCase = true) && kind.contains("pdf")) {
-                signals += "IMAGE_EMBEDDED_IN_PDF: ${doc.fileName} may be a scanned image PDF (OCR not verified)"
+            // Image presence is established from real PDF image XObjects in PdfStructuralForensics
+            // (passed via visualForensicSignals), never from the English word "image" in text.
+            if (doc.visualForensicSignals.isEmpty() &&
+                (doc.fileName.endsWith(".pdf", ignoreCase = true) || kind.contains("pdf")) &&
+                doc.originalBytes != null && doc.originalBytes.isNotEmpty()
+            ) {
+                val structural = runCatching {
+                    PdfStructuralForensics.analyzeBytes(doc.originalBytes, doc.fileName)
+                }.getOrNull()
+                if (structural != null) {
+                    signals += structural.signals
+                    summary += structural.summaryLines
+                }
             }
         }
 
@@ -83,13 +97,13 @@ object DocumentForensicsBrain {
         }
 
         val score = kotlin.math.min(1.0, signals.size * 0.15)
-        return ForensicsResult(signals.sorted(), score)
+        return ForensicsResult(signals.distinct().sorted(), score, summary.distinct())
     }
 
     private fun isFinancial(kind: String): Boolean = FINANCIAL_KINDS.any { kind.contains(it) }
 
     private fun isExpectedDocumentTool(creator: String): Boolean {
-        val expected = listOf("microsoft", "word", "excel", "adobe acrobat", "libreoffice", "openoffice", "wps", "pdf")
+        val expected = listOf("microsoft", "word", "excel", "adobe", "libreoffice", "openoffice", "wps", "pdf", "itext", "itextsharp", "openpdf", "pdfbox", "quartz", "skia", "chromium", "reportlab", "ghostscript")
         return expected.any { creator.contains(it) }
     }
 

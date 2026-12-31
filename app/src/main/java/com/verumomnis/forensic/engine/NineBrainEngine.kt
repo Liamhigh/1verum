@@ -66,7 +66,8 @@ object NineBrainEngine {
         val legacyContradictions = ContradictionExtractor.extract(allDocs, now)       // B1 legacy rule booster
         val rawContradictions = mergeAndRankContradictions(hybridContradictions, legacyContradictions)
         val contradictions = attachPersonsAndStatutes(rawContradictions, extractedPersons, jurisdictionSource, allDocs)
-        val documentForensics = DocumentForensicsBrain.analyze(allDocs, media).signals // B2
+        val b2Forensics = DocumentForensicsBrain.analyze(allDocs, media) // B2
+        val documentForensics = b2Forensics.signals
         val timeline = reconstructTimeline(allDocs)                                   // B5
         val communications = communicationsBrain(timeline)                            // B3
         val behavioral = BehavioralBrain.analyze(allDocs)                             // B4
@@ -84,9 +85,9 @@ object NineBrainEngine {
 
         val brainVerdicts = linkedMapOf(
             "B1-Contradiction" to if (contradictions.isEmpty()) "NO INDICATORS IN EXTRACTED TEXT" else "${contradictions.size} FOUND",
-            "B2-Document" to if (documentForensics.isEmpty()) "NO TAMPER SIGNALS IN AVAILABLE INPUT" else "${documentForensics.size} SIGNALS",
+            "B2-Document" to (if (documentForensics.isEmpty()) "B2 VISUAL+STRUCTURAL SCREENING: 0 INTEGRITY SIGNALS IN AVAILABLE INPUT" else "B2 VISUAL+STRUCTURAL SCREENING: ${documentForensics.size} SIGNALS (EXAMINE ORIGINAL)"),
             "B3-Communications" to if (communications.isEmpty()) "NO GAPS DETECTED IN EXTRACTED TEXT" else "${communications.size} GAPS",
-            "B4-Behavioral" to if (behavioral.isEmpty()) "NO INDICATORS IN EXTRACTED TEXT" else "score ${"%.2f".format(behavioral.score)}",
+            "B4-Behavioral" to if (behavioral.isEmpty()) "NO INDICATORS IN EXTRACTED TEXT" else "${behavioral.manipulation.size + behavioral.gaslighting.size + behavioral.stress.size} BEHAVIOURAL KEYWORD INDICATORS",
             "B5-Timeline" to "${timeline.size} EVENTS",
             "B6-Financial" to "${financial?.flaggedAnomalies?.size ?: 0} ANOMALY INDICATORS · ${financial?.reviewObservations?.size ?: 0} REVIEW OBSERVATIONS",
             "B7-LegalMapping" to "${legalMappings.count { it.contains(" — Official source: ") }} OFFICIAL-SOURCE MAPPINGS · ${legalMappings.count { it.startsWith("Source-cited law") }} UNVERIFIED SOURCE CITATIONS",
@@ -112,6 +113,7 @@ object NineBrainEngine {
             behavioral = behavioral.takeUnless { it.isEmpty() },
             audio = audioAnalysis.takeUnless { it.isEmpty() },
             documentForensics = documentForensics,
+            documentForensicsSummary = b2Forensics.summary,
             communications = communications,
             rndValidation = guardianAssessment.notes,
             mediaExhibits = mediaExhibits,

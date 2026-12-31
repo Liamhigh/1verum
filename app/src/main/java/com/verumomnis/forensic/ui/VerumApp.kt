@@ -348,7 +348,7 @@ fun VerumApp(
                                 viewModel = viewModel,
                                 onBack = { goBack() },
                                 onNavigateReport = { navigate(Screen.REPORT) },
-                                onNavigateDocuments = { /* no-op — documents screen not implemented */ },
+                                onNavigateDocuments = { navigate(Screen.VAULT) },
                                 onOpenSealingGuide = { navigate(Screen.SEALING_GUIDE) }
                             )
                             Screen.SCAN_SEAL -> ScanSealScreen(

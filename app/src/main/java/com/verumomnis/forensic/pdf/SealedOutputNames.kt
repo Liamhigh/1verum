@@ -47,6 +47,19 @@ object SealedOutputNames {
     fun websiteTimestampProof(sourceName: String?, sealId: String): String =
         "${sourceStem(sourceName)}-${safeToken(sealId)}.ots"
 
+    fun cleanDisplayPdfName(sourceName: String): String {
+        val trimmed = sourceName.trim()
+        return if (Regex("""(?i)(?:\.pdf)+$""").containsMatchIn(trimmed)) {
+            trimmed.replace(Regex("""(?i)(?:\.pdf)+$"""), "") + ".pdf"
+        } else trimmed
+    }
+
+    fun protocolReport(sourceName: String?, reportSealId: String): String =
+        "${sourceStem(sourceName)}_Report_${safeToken(reportSealId)}.pdf"
+
+    fun protocolLedger(sourceName: String?, ledgerSealId: String): String =
+        "${sourceStem(sourceName)}_Ledger_${safeToken(ledgerSealId)}.pdf"
+
     fun forensicReport(sourceName: String?, reportReference: String): String =
         if (sourceName.isNullOrBlank()) {
             "${safeToken(reportReference)}_forensic_report.pdf"

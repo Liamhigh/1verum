@@ -93,7 +93,7 @@ class SavedPdfPageSearchUiTest {
         }
         compose.onNodeWithText("Retry ${attempt.id}", substring = true).assertExists()
         compose.onNode(isRoot() and hasAnyDescendant(hasText("Search saved PDF text")))
-            .captureRoboImage("build/screenshots/saved-pdf-search-results.png")
+            .captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/saved-pdf-search-results.png")
         compose.onNodeWithTag("saved-pdf-search-results").performScrollTo().performScrollToNode(
             hasText("Original extraction · revision ${originalRecord.revision}")
         )
@@ -110,7 +110,7 @@ class SavedPdfPageSearchUiTest {
         compose.onNodeWithText("0 selected", substring = true).assertExists()
         compose.onNodeWithText("Start fresh OCR retry").assertIsNotEnabled()
         compose.onNode(isRoot() and hasAnyDescendant(hasText("Review PDF pages")))
-            .captureRoboImage("build/screenshots/saved-pdf-search-open-page.png")
+            .captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/saved-pdf-search-open-page.png")
         assertEquals(0, ocrCalls)
         assertEquals(savedBefore, vault.listPdfExtractions())
         snapshotHashes.forEach { (file, expected) -> assertEquals(expected, Sha512.hash(file)) }

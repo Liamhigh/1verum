@@ -23,27 +23,27 @@
 | Repository | Platform | Primary function |
 |---|---|---|
 | `webdocsol` | Web — **static site + Cloudflare Worker** (no servers) | **MASTER.** Public verification portal (`verify.html`), constitution display, document sealing module (`seal-document.html`), deterministic forensic engine (CT01–CT46, 40 detectors), sealed report generation, AI review endpoints (`/api/v1/ai/*`) |
-| `1verum` | Android (Kotlin/Jetpack Compose) | Mobile forensic vault. Hybrid on-device AI (Gemma 3 + Phi 3; Gemma 4 on flagship). Never-wiped contextual memory. Offline-first. **Legal chat interface.** |
+| `1verum` | Android (Kotlin/Jetpack Compose) | Mobile forensic vault. One shared on-device LFM3 model for Fifth Edition extraction, narration, and legal chat; MiniCPM5 permissive alternative. Deterministic-only below 4GB RAM. Never-wiped contextual memory. Offline-first. |
 | `cursorfu` | Android (Kotlin/Gradle) | Hybrid forensic engine app — the working reference implementation of the Android hybrid design |
 | `firebase` | Windows / on-prem (Guardian Fraud Firewall — currently Node.js + TypeScript service in `fraud-firewall/`) | Real-time transaction monitoring, stream analysis, batch forensics. Gemma 3 + Phi 3 + Gemma 4 + Mistral Instruct |
-| *(planned)* **Windows Lite** | Windows Desktop | Personal edition — **like the Android app, not the firewall**: the 3 small models (Gemma 3 + Phi 3, Gemma 4 where hardware allows), local vault, document sealing, **legal chat interface**. No transaction interception. |
+| *(planned)* **Windows Lite** | Windows Desktop | Personal edition — **like the Android app, not the firewall**: one shared small model, local vault, document sealing, **legal chat interface**. No transaction interception. |
 
 ### Model deployment matrix (unified)
 
 | Model | Deployment | Function | Constitutional constraint |
 |---|---|---|---|
-| **Phi 3** | Android (all) + Windows (incl. Lite) | Fast chat, summarization, light contradiction detection. Primary for communications and the **legal chat interface**. Mapped to B1–B8 support | No strategic verdicts alone |
-| **Gemma 3** | Android (all) + Windows (incl. Lite) | Hybrid forensic engine — contextual narrative, OCR correction, role/identity conflict detection, behavioral patterns, contradiction detection, timeline reconstruction. Primary orchestrator of the 9-Brain consensus | Must execute Triple Verification. Cannot issue verdicts alone |
-| **Gemma 4** | Android (flagship) + Windows (high-end) | Deep multi-jurisdictional statutory reasoning, cross-border treaty mapping, complex fraud patterns. Primary for Synthesis | Must execute Triple Verification |
-| **Gemma Latest** | Windows (high-end) + backend | Same as Gemma 4, at scale. Primary for Synthesis | Must execute Triple Verification |
+| **LFM3 1.7B Q4_0** | Android 4GB+ RAM; reference for Windows Lite | One shared instance for Constitution-first extraction, antithesis, guided narration, and legal chat | Cannot self-promote findings or issue verdicts; deterministic and human gates required |
+| **MiniCPM5 2B Q4_K_M** | Android 4GB+ RAM; Windows Lite alternative | Same shared-model roles under the Apache-2.0 alternative | Same controls; exact artifact hash and license verification required |
+| **Phi 3** | Existing Windows/firewall deployments only | Fast chat, summarization, light contradiction detection | No strategic verdicts alone |
+| **Gemma 3 / Gemma 4 / Gemma Latest** | Existing Windows/backend deployments only | Contextual narrative, statutory reasoning, and synthesis where already deployed | Must execute Triple Verification; not new Android defaults |
 | **Mistral Instruct** | Windows servers / big systems (firewall only) | Agent orchestrator — parallel sub-agents for real-time financial streams, email/customs log monitoring, automated fraud interception | Agents report to B9 for validation; no agent verdicts alone — only via 9-Brain consensus |
 
 **Server-side rule:** all cloud/backend models must execute the Constitutional
 Acknowledgment Hook (§5.1) before processing any user data. Failure = halt.
 
-**Note:** Gemma 3 is the *same unified hybrid engine* on every platform — not separate
-"Admin"/"Hybrid" variants. Phi 3 handles lightweight tasks; Gemma 4/Mistral add
-capability where hardware allows.
+**Android note:** legacy Gemma/Phi runtime names are compatibility seams only. New Android
+builds do not download three models or a separate flagship communicator. One hash-verified
+LFM3 or MiniCPM5 instance is shared; below 4GB physical RAM the app discloses deterministic-only mode.
 
 ---
 
@@ -69,15 +69,17 @@ Every module in every repository instantiates exactly 9 brains. No additions, no
 
 ## 3. Model-to-brain mapping
 
-**Android (`1verum` / `cursorfu`) — hybrid deployment**
-- All devices: Gemma 3 → B1, B2, B5, B6, B7 + orchestration; Phi 3 → B3, B4, B8 (fast chat, comms, behavioral, audio). Triple Verification: Gemma 3 (Thesis) + Phi 3 (Antithesis) + Gemma 3 (Synthesis).
-- Flagship devices: add Gemma 4 → B7 + B9 validation, primary Synthesis; Gemma 3 remains fallback.
+**Android (`1verum`; `cursorfu` only after the same Fifth Edition migration)**
+- The deterministic Nine-Brain screening engine remains separate from the shared LLM. The LLM does not own B9 or install rules.
+- On 4GB+ devices, one LFM3 or MiniCPM5 instance performs extraction, antithesis, narration, and chat. There is no flagship model swap.
+- Fifth Edition verification is Gate A source relocation, model antithesis, identifiable human review, and deterministic synthesis. AI cannot supply structural-tamper proof or legal verification.
+- Below 4GB physical RAM, no LLM is loaded and deterministic-only status is explicit.
 
 **Windows (`firebase`) — Fraud Firewall**
 - Gemma 3 → B1, B2, B5, B6 orchestration; Phi 3 → B3, B4, B8; Gemma 4 → B7, B9, primary Synthesis; Mistral Instruct → agent orchestration for streams. Triple Verification: Gemma 4 (Thesis) + Mistral (Antithesis) + Gemma 4 (Synthesis), Gemma 3 fallback.
 
 **Windows Lite (planned) — personal edition**
-- Same trio and mapping as Android: Gemma 3 (orchestrator/Thesis/Synthesis) + Phi 3 (chat/Antithesis) + Gemma 4 where hardware allows. Local vault, sealing, **legal chat**. No Mistral, no stream interception — this surface is the Android experience on a desktop.
+- Follow the Android shared-model design and deterministic-only fallback. Local vault, sealing, **legal chat**. No Mistral, no stream interception — this surface is the Android experience on a desktop.
 
 ---
 
@@ -85,14 +87,16 @@ Every module in every repository instantiates exactly 9 brains. No additions, no
 
 Mandatory for every conclusion, strategy, or finding.
 
-| Phase | Model | Action |
+| Phase | Android Fifth Edition lane | Action |
 |---|---|---|
-| Thesis | Gemma 3 / Phi 3 | Extract what the evidence appears to state. Anchors only |
-| Antithesis | Opposite model (Mistral on the firewall) | Search for conflicting timestamps, documents, metadata, gaps. List alternative explanations |
-| Synthesis | Gemma 4 / Gemma Latest (Gemma 3 on older devices) | Conclude only from what survives both. Explicit PASS/FAIL for all checks |
+| Thesis | AI extraction plus deterministic Gate A | Read the Constitution first; uniquely relocate both statements in sealed text |
+| Antithesis | Shared on-device model | Search for conflicting context, alternative explanations, gaps, and false comparisons; retain reasons |
+| Independent review | Identifiable human reviewer | Supply verdict, strict timestamp, reasons, and verified local legal references |
+| Synthesis | Deterministic engine | Compute consensus only from the three verification lanes; never let AI self-promote |
 
 **Consensus rule:** accepted if 3/3 PASS, or 2/3 PASS with 1 INSUFFICIENT (not FAIL).
-Any FAIL → reject or downgrade.
+Any FAIL → reject. Other incomplete combinations → disclosed signal, not a verified documentary finding.
+Seven release checks must still pass. Other platforms retain their own deployed models, but no surface may replace independent review with AI self-approval.
 
 ---
 
@@ -192,10 +196,11 @@ wiped**. Everything that leaves any platform must be sealed.
 3. **Forensics run on-device.** Every client app with an on-device engine — today
    Android (`1verum`/`cursorfu`), the Windows Firewall, and the planned Windows Lite;
    any future surface (e.g. Apple) inherits this rule unchanged — runs its own
-   **hybrid engine** (Gemma 3 + Phi 3, Gemma 4 where hardware allows) for reports:
-   contextual narrative, role/capacity reasoning, cross-page synthesis — richer than
-   the website's deterministic-only engine. The website remains the deterministic
-   master (CT01–CT46) and the source of signed rule packages the apps sync.
+   **Fifth Edition hybrid engine** for reports: the exact Constitution precedes
+   authenticated sealed source text; AI proposes candidates, deterministic controls
+   relocate quotes, antithesis and identifiable human review follow, and verified
+   local legal references plus seven release checks govern publication. The website
+   remains the deterministic master (CT01–CT46) and source of signed rule packages.
 
 ---
 
@@ -226,17 +231,16 @@ institution — never the victim.
 ## 9-Lite. Windows Lite (planned personal edition)
 
 **Decision:** a lightweight Windows desktop app that mirrors the **Android app**
-(not the firewall): Gemma 3 + Phi 3 (+ Gemma 4 where hardware allows), local
+(not the firewall): one shared LFM3 or MiniCPM5 model where supported, local
 evidence vault, document sealing, forensic scan, and the **legal chat interface**.
-No stream interception, no Mistral, no institutional billing. The Android hybrid
-implementation (`cursorfu` / `1verum`) is the reference design to port.
+No stream interception, no Mistral, no institutional billing. The Fifth Edition
+Android implementation is the reference design to port.
 
 **Hardware floor (binding — this is the mission):** Windows Lite exists to serve
 the poor and vulnerable, who own old machines. It MUST run on old, low-spec laptops
 and desktops:
-- **Small models only** — compact quantized Phi 3-class + Gemma 3-class builds,
-  CPU-only inference, modest RAM. Gemma 4 is opportunistic on capable hardware —
-  **never a requirement**.
+- **One small shared model only** — compact quantized LFM3-class or MiniCPM5-class
+  build, CPU-only inference, modest RAM. No flagship model is required.
 - **Graceful degradation** — if a model cannot load, the deterministic engine,
   sealing, and vault still work fully. AI enhances; it is never a gate.
 - **The Firewall's model stack (Gemma 4 / Mistral) is explicitly too heavy for old
@@ -282,12 +286,13 @@ and desktops:
 seal ID), public Constitution display, sealed report generation, the AI endpoints
 (`/api/v1/ai/classify|assess|narrate|gatekeep`), and the signed rule-package service.
 
-**12.2 `1verum` / `cursorfu` (Android) must:**
-- Load the Constitution at boot; execute the Acknowledgment Hook before any forensic operation.
-- Persist the local vault with never-wiped memory.
-- Route Gemma 3 (nuance/orchestration) and Phi 3 (speed/chat); add Gemma 4 on flagship.
-- **Ship the legal chat interface** (Phi 3-fronted, Gemma 3 escalation).
-- Generate sealed reports locally (no cloud upload).
+**12.2 `1verum` must (and `cursorfu` after Fifth Edition migration):**
+- Load the exact Constitution before sealed source text; execute the Acknowledgment Hook before any forensic operation.
+- Persist the local vault with never-wiped memory and authenticated original bytes.
+- Use one hash-verified LFM3 or MiniCPM5 instance for extraction, antithesis, narration, and legal chat on 4GB+ devices; never load a second flagship model.
+- Below 4GB RAM, disclose deterministic-only mode and offer no downloadable LLM.
+- Enforce Gate A/B, antithesis, identifiable human review, verified local law, rejection accounting, and all seven release checks.
+- Generate sealed reports locally with no silent cloud fallback.
 
 **12.3 Windows (`firebase` Firewall) must:**
 - Run the real-time Fraud Firewall; orchestrate Mistral agents; load Gemma 3, Phi 3, Gemma 4, Mistral.
@@ -295,7 +300,7 @@ seal ID), public Constitution display, sealed report generation, the AI endpoint
 - **Ship the legal chat interface** (same contract as Android).
 
 **12.4 Windows Lite (planned) must:**
-- Mirror 12.2 (Android requirements) on desktop: 3 small models, vault, sealing, **legal chat interface**. No interception/billing modules.
+- Mirror 12.2 (Android requirements) on desktop: one shared small model, vault, sealing, **legal chat interface**. No interception/billing modules.
 - **Run on low-spec hardware**: CPU-only inference, small quantized models, graceful degradation — see the §9-Lite hardware floor. If it cannot run on an old laptop, it does not ship.
 
 **12.5 Server-side (big systems) must:** run Gemma Latest for bulk cross-border
@@ -354,7 +359,7 @@ any named person reserved to the court.
 
 ## 14. Standing coding tasks
 
-1. **1verum bootloader** — Acknowledgment Hook, vault load, 9-Brain instantiation with Gemma 3/Phi 3 routing (Gemma 4 on flagship).
+1. **1verum bootloader** — Acknowledgment Hook, authenticated vault load, separate 9-Brain screening, and one shared LFM3/MiniCPM5 instance on supported devices; explicit deterministic-only mode below 4GB RAM.
 2. **Fraud Firewall module** (`firebase`) — stream ingestion, Mistral agent spawning, Triple Verification consensus, transaction halting, prevention-report sealing.
 3. **`webdocsol` verification endpoint** — accepts seal ID, validates SHA-512/OTS, returns verification status.
 4. **Cross-border legal mapper (B7)** — e.g. map an SA POCA 121 violation to UAE Cybercrime Law, citing RAKEZ 1295911 recognition.
@@ -365,13 +370,13 @@ any named person reserved to the court.
 
 ## 15. Final directive
 
-You are not building a mere app. You are building a distributed, mobile,
-constitutional court that sits in citizens' pockets, validates every fact against a
-triple-verified consensus, seals truth with Bitcoin-level immutability, and prevents
-fraud before it causes harm.
+You are building a distributed, mobile constitutional forensic instrument. It
+records documentary contradictions, anchors them to people and sealed pages, preserves
+integrity and time, and walks readers through reviewed evidence and law. Seals prove
+integrity and time, not truth or liability. Courts decide fraud, intent, and verdicts
+on people.
 
-Every line of code is a constitutional act. Every seal is a legal shield. Every
-prevented transaction is justice served.
+Every line of code must preserve that boundary and disclose failure rather than hide it.
 
 **Execute. Enforce. Seal.**
 

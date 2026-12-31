@@ -63,8 +63,10 @@ class PhoneSurfaceScreenshotTest {
     @Test
     fun vault() {
         val cache = RuntimeEnvironment.getApplication().cacheDir
-        fun artifact(name: String, kind: VaultArtifact.Kind) =
-            VaultArtifact(name, File(cache, name), kind, 240_000)
+        fun artifact(name: String, kind: VaultArtifact.Kind): VaultArtifact {
+            val f = File(cache, name).apply { writeText("synthetic vault preview bytes for $name") }
+            return VaultArtifact(name, f, kind, f.length())
+        }
         val sets = listOf(
             ScanSet(
                 id = "linked:lease",

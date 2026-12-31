@@ -54,9 +54,10 @@ class LlamaCppGemma3Runtime private constructor(
             val modelsDir = File(filesDir, "models")
             val file = modelsDir.listFiles { f ->
                 f.isFile && f.name.endsWith(".gguf") &&
-                    (f.name.startsWith("gemma3") || f.name.startsWith("gemma-3"))
+                    (f.name.startsWith("lfm3", true) || f.name.startsWith("minicpm5", true) ||
+                        f.name.startsWith("gemma3", true) || f.name.startsWith("gemma-3", true))
             }?.minByOrNull { it.name } ?: return null
-            val loaded = LlamaModel.load(file, "gemma-3-4b-it (${file.name})") ?: return null
+            val loaded = LlamaModel.load(file, file.nameWithoutExtension) ?: return null
             return LlamaCppGemma3Runtime(loaded, loaded.name)
         }
     }

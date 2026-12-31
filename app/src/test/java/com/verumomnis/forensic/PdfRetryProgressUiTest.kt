@@ -99,7 +99,7 @@ class PdfRetryProgressUiTest {
             compose.onNodeWithText("Completed page attempts: 1 of 3").assertExists()
             compose.onNodeWithText("Reading original page 3").assertExists()
             compose.onNodeWithText("Finished attempts may still contain unread or failed pages.").assertExists()
-            compose.onNode(isRoot()).captureRoboImage("build/screenshots/pdf-retry-live-progress.png")
+            compose.onNode(isRoot()).captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/pdf-retry-live-progress.png")
             compose.onNodeWithText("CANCEL OCR RETRY").performScrollTo().performClick()
             assertTrue(vm.state.value.pdfRetryCancelRequested)
             assertEquals(PdfRetryProgress(1, 3, 3), vm.state.value.pdfRetryProgress)

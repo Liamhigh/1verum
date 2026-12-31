@@ -29,7 +29,8 @@ Cormorant Garamond / Source Sans 3 / JetBrains Mono).
 - `app/src/main/java/com/verumomnis/forensic/core` — Constitution constants, device-tier LLM loading.
 - `.../crypto` — `Sha512`, `EvidenceSealer` (seal + verify).
 - `.../engine` — `NineBrainEngine`, `TaxModule`, `ReportGenerator`, `EmailModule`, `AntiHarassmentMonitor`, `ForensicService`, `FindingsJsonEmitter`.
-- `.../engine/contradiction` — Hybrid contradiction engine v5.3.1c (rule + deterministic semantic embeddings + confidence calibration).
+- `.../engine/ai` — Fifth Edition constitutional extraction contracts, strict model adapter, Gate A/B, antithesis, human review, verified legal references, rejection ledger, and seven release checks.
+- `.../engine/contradiction` — Hybrid contradiction engine v5.3.1c (rule + deterministic semantic embeddings + confidence calibration), kept separate from AI-proposed findings.
 - `.../seal` — VO-DSS-1.2 website-compatible sealer (`verumglobal.foundation/verify.html` QR format).
 - `.../model` — serializable data models (evidence atoms, contradictions, seals, reports, emails).
 - `.../vault` — `EvidenceVault` local storage layout.
@@ -39,8 +40,11 @@ Cormorant Garamond / Source Sans 3 / JetBrains Mono).
 ## DSS-12 integration notes (2026-07-14)
 - The hybrid contradiction engine from `1verum-dss-12-android.zip` is wired as B1's primary detection path inside `NineBrainEngine`. Legacy `engine/v531c/` is kept as a reference but deprecated.
 - Report QR codes and the new "Seal Document (website format)" action emit `https://verumglobal.foundation/verify.html?h=...&m=...` URLs, matching the web sealer.
-- Every `ForensicService.scan()` now writes a `findings.json` artefact into the vault following the G3 Hybrid Report Pipeline contract (`FINDINGS_JSON_SCHEMA.json`).
-- G3-raised candidates are explicitly labelled in `ReportWriter.kt` and never presented as engine-verified.
+- Every `ForensicService.scan()` writes a `findings.json` artefact into the vault following the deterministic findings contract (`FINDINGS_JSON_SCHEMA.json`).
+- Fifth Edition AI extraction is a separate path. The shared on-device model reads the exact Constitution before authenticated sealed source text. Gate A uniquely relocates both quotes; Gate B never accepts AI-authored tamper proof; antithesis and identifiable human review precede release.
+- There is no vocabulary/language-policing gate. Rejected, not-found, malformed, and unread items retain reasons and cited anchors where available.
+- AI legal suggestions are unverified leads. Released guided findings require a human-verified citation, section, jurisdiction, authoritative HTTPS source, verifier, and strict timestamp.
+- Withheld AI findings must not leak into the ordinary report. Only status, withholding reasons, coverage warnings, and accounting may be printed when any of the seven release checks fails.
 
 ## Workspace coexistence
 - The native Gradle project stays at the workspace root; `artifacts/` is reserved
@@ -88,8 +92,10 @@ Cormorant Garamond / Source Sans 3 / JetBrains Mono).
   Roborazzi's `captureRoboImage()` for screenshots instead.
 - Brand fonts are variable TTFs committed under `app/src/main/res/font`; `Type.kt` opts in to
   `ExperimentalTextApi` for `FontVariation`.
-- Forensic logic is deterministic by design (same evidence ⇒ same findings/seal); tests rely on this,
-  so pass a fixed `Instant` to `ForensicService.scan` / `ReportGenerator.generate` in tests.
+- Deterministic screening and sealing are reproducible by design; tests rely on fixed inputs, so pass
+  a fixed `Instant` to `ForensicService.scan` / `ReportGenerator.generate`. Fifth Edition AI candidates
+  are not treated as deterministic facts: source relocation, antithesis, human review, legal verification,
+  and release gates decide their status.
 - Sealed PDFs are produced by `pdf/SealedPdfGenerator` (Android `PdfDocument`); each page is painted by
   `pdf/SealedPageRenderer`, which draws the portrait watermark (`res/drawable-nodpi/watermark_portrait.png`)
   as a low-opacity, page-centred background underlay before the text and per-page seal footer.

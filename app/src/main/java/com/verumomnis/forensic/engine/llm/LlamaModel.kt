@@ -60,7 +60,7 @@ class LlamaModel private constructor(private var handle: Long, val name: String)
          * or the model fails to load (missing/corrupt file, insufficient RAM) — callers must
          * fall back to the existing deterministic (no-model) behaviour, never fabricate.
          */
-        fun load(modelFile: File, name: String, nCtx: Int = 4096, nGpuLayers: Int = 0): LlamaModel? {
+        fun load(modelFile: File, name: String, nCtx: Int = 16384, nGpuLayers: Int = 0): LlamaModel? {
             if (!LlamaBridge.isAvailable || !modelFile.exists()) return null
             val handle = try {
                 LlamaBridge.nativeLoadModel(modelFile.absolutePath, nCtx, nGpuLayers)

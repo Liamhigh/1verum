@@ -1,126 +1,258 @@
 package com.verumomnis.forensic
 
+import com.verumomnis.forensic.crypto.Sha512
 import com.verumomnis.forensic.engine.EvidenceDocument
-import com.verumomnis.forensic.engine.FindingsJsonEmitter
 import com.verumomnis.forensic.engine.G3ReviewPass
+import com.verumomnis.forensic.engine.ai.ConstitutionSnapshot
 import com.verumomnis.forensic.llm.Gemma3Runtime
 import com.verumomnis.forensic.llm.UnavailableGemma3Runtime
+import com.verumomnis.forensic.model.DocumentExtractionCoverage
 import com.verumomnis.forensic.model.ForensicFindings
 import com.verumomnis.forensic.model.JurisdictionSource
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import com.verumomnis.forensic.model.PageExtraction
+import com.verumomnis.forensic.model.PageReadStatus
+import com.verumomnis.forensic.model.PdfExtractionCoverage
+import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
 
 class G3ReviewPassTest {
-
-    private val now = Instant.parse("2026-07-14T09:00:00Z")
-
-    private fun doc(fileName: String, text: String) = EvidenceDocument(
-        evidenceId = "DOC001",
-        fileName = fileName,
-        type = "document",
-        text = text,
-        sha512 = "f".repeat(128)
-    )
+    private val now = Instant.parse("2026-12-21T00:00:00Z")
+    private val constitutionText = "Constitution before sealed evidence."
+    private val constitution = ConstitutionSnapshot("test", constitutionText, Sha512.hash(constitutionText))
 
     private fun findings() = ForensicFindings(
         documentsAnalyzed = 1,
-        evidenceAtoms = emptyList(),
-        contradictions = emptyList(),
-        timeline = emptyList(),
-        legalMappings = emptyList(),
-        jurisdiction = "ZA-KZN",
-        jurisdictionSource = JurisdictionSource(jurisdiction = "ZA-KZN"),
-        brainVerdicts = emptyMap()
+        evidenceAtoms = emptyList(), contradictions = emptyList(), timeline = emptyList(),
+        legalMappings = emptyList(), jurisdiction = "ZA-KZN",
+        jurisdictionSource = JurisdictionSource(jurisdiction = "ZA-KZN"), brainVerdicts = emptyMap()
     )
 
-    private class FakeRuntime(private val response: String?) : Gemma3Runtime {
-        override val modelName = "gemma-3-4b-it (test)"
+    private fun doc(fileName: String, text: String, original: ByteArray? = text.toByteArray()) = EvidenceDocument(
+        evidenceId = "DOC001", fileName = fileName,
+        type = if (fileName.endsWith(".pdf")) "pdf" else "document",
+        text = text, sha512 = Sha512.hash(original ?: text.toByteArray()), originalBytes = original,
+        extractionCoverage = if (fileName.endsWith(".pdf")) PdfExtractionCoverage(
+            totalPages = 1,
+            pages = listOf(PageExtraction(1, PageReadStatus.TEXT_LAYER, "embedded_text", extractedText = text))
+        ) else null
+    )
+
+    private fun binding(document: EvidenceDocument): DocumentExtractionCoverage {
+        val coverage = requireNotNull(document.extractionCoverage)
+        return DocumentExtractionCoverage(
+            evidenceId = document.evidenceId,
+            fileName = document.fileName,
+            sha512 = document.sha512,
+            coverage = coverage,
+            pageTextSha512 = coverage.pages.associate { page ->
+                page.page to Sha512.hash(page.extractedText.orEmpty())
+            }
+        )
+    }
+
+    private class FakeRuntime(private val response: String = """{"candidates":[]}""") : Gemma3Runtime {
+        override val modelName = "shared-test-model"
+        var calls = 0
         override fun isAvailable() = true
-        override fun generate(prompt: String, maxTokens: Int): String? = response
+        override fun generate(prompt: String, maxTokens: Int): String {
+            calls++
+            return response
+        }
     }
 
     @Test
-    fun review_isNoOp_whenRuntimeUnavailable() {
+    fun unavailableRuntime_isExplicitNoOp() {
         val outcome = G3ReviewPass.review(
-            documents = listOf(doc("a.pdf", "some text")),
-            findings = findings(),
-            now = now,
-            runtime = UnavailableGemma3Runtime
+            listOf(doc("a.pdf", "some text")), findings(), now,
+            runtime = UnavailableGemma3Runtime, constitution = constitution
         )
-        assertTrue(outcome.candidateRecords.isEmpty())
-        assertTrue(outcome.registry.allRecords().isEmpty())
-    }
-
-    @Test
-    fun review_raisesAnchoredCandidate_fromModelResponse() {
-        val response = """
-            Here are the missed contradictions:
-            [{"type":"OMISSION","proposition_a_text":"Payment was made in full",
-              "proposition_a_actor":"Respondent","proposition_b_text":"No payment record exists",
-              "proposition_b_actor":"Bank statement","conflict_description":"Claimed payment absent from records.",
-              "source_document":"a.pdf","source_page":2,"severity":"HIGH","confidence":"MODERATE"}]
-        """.trimIndent()
-        val outcome = G3ReviewPass.review(
-            documents = listOf(doc("a.pdf", "Payment was made in full. No payment record exists.")),
-            findings = findings(),
-            now = now,
-            runtime = FakeRuntime(response)
-        )
-        assertEquals(1, outcome.candidateRecords.size)
-        val record = outcome.candidateRecords.first()
-        assertEquals(FindingsJsonEmitter.STATUS_G3_CANDIDATE, record.verification_status)
-        assertEquals("a.pdf", record.source_document)
-        // Anchor must come from the ingest record, never from the model.
-        assertEquals("f".repeat(128), record.sha512_anchor)
-        assertEquals(1, outcome.registry.pending().size)
-    }
-
-    @Test
-    fun review_discardsCandidate_namingUnknownDocument() {
-        val response = """[{"type":"OMISSION","proposition_a_text":"A","proposition_a_actor":"X",
-            "proposition_b_text":"B","proposition_b_actor":"Y","conflict_description":"c",
-            "source_document":"never_ingested.pdf","source_page":1,"severity":"HIGH","confidence":"HIGH"}]"""
-        val outcome = G3ReviewPass.review(
-            documents = listOf(doc("a.pdf", "text")),
-            findings = findings(),
-            now = now,
-            runtime = FakeRuntime(response)
-        )
+        assertEquals("NO_AI_MODEL", outcome.status)
+        assertNull(outcome.constitutionalResult)
         assertTrue(outcome.candidateRecords.isEmpty())
     }
 
     @Test
-    fun review_survivesMalformedResponse() {
+    fun constitutionHashMismatch_returnsDisclosedStatusWithoutModelOrCrash() {
+        val runtime = FakeRuntime()
         val outcome = G3ReviewPass.review(
-            documents = listOf(doc("a.pdf", "text")),
-            findings = findings(),
-            now = now,
-            runtime = FakeRuntime("I could not find any JSON to give you, sorry!")
+            listOf(doc("a.txt", "valid sealed text")), findings(), now,
+            runtime = runtime, constitution = constitution.copy(sha512 = "0".repeat(128))
         )
-        assertTrue(outcome.candidateRecords.isEmpty())
+        assertEquals("CONSTITUTION_V8_HASH_MISMATCH", outcome.status)
+        assertNull(outcome.constitutionalResult)
+        assertEquals(0, runtime.calls)
     }
 
     @Test
-    fun emit_mergesCandidates_andCountsTiers() {
-        val response = """[{"type":"OMISSION","proposition_a_text":"Payment was made in full",
-            "proposition_a_actor":"Respondent","proposition_b_text":"No payment record exists",
-            "proposition_b_actor":"Bank","conflict_description":"c","source_document":"a.pdf",
-            "source_page":2,"severity":"HIGH","confidence":"MODERATE"}]"""
+    fun duplicateDocumentIds_returnDisclosedStatusWithoutModelOrCrash() {
+        val runtime = FakeRuntime()
         val outcome = G3ReviewPass.review(
-            documents = listOf(doc("a.pdf", "text")),
-            findings = findings(),
-            now = now,
-            runtime = FakeRuntime(response)
+            listOf(doc("a.txt", "first"), doc("b.txt", "second")), findings(), now,
+            runtime = runtime, constitution = constitution
         )
-        val json = FindingsJsonEmitter.emit(
-            findings(), "TestCase", now,
-            corpusSha512 = "0".repeat(128),
-            extraRecords = outcome.candidateRecords
+        assertEquals("DUPLICATE_SEALED_DOCUMENT_ID:DOC001", outcome.status)
+        assertNull(outcome.constitutionalResult)
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun plainTextExactBytes_reachStrictModel() {
+        val runtime = FakeRuntime()
+        val outcome = G3ReviewPass.review(
+            listOf(doc("a.txt", "Alice says A. Bob says B.")), findings(), now,
+            runtime = runtime, constitution = constitution
         )
-        assertTrue(json.contains("\"g3_candidate_count\":1"))
-        assertTrue(json.contains("\"corpus_sha512\":\"${"0".repeat(128)}\""))
-        assertTrue(json.contains(FindingsJsonEmitter.STATUS_G3_CANDIDATE))
+        assertNotNull(outcome.constitutionalResult)
+        assertEquals(1, runtime.calls)
+        assertEquals(outcome.constitutionalResult!!.status, outcome.status)
+        assertEquals("ENGINE-ACCEPTED — CONSTITUTIONAL REVIEW PENDING", outcome.status)
+    }
+
+    @Test
+    fun emptyPlainTextOriginal_returnsDisclosedStatusWithoutModelOrCrash() {
+        val runtime = FakeRuntime()
+        val outcome = G3ReviewPass.review(
+            listOf(doc("empty.txt", "", original = ByteArray(0))), findings(), now,
+            runtime = runtime, constitution = constitution
+        )
+        assertEquals("ORIGINAL_BYTES_UNAVAILABLE:DOC001", outcome.status)
+        assertNull(outcome.constitutionalResult)
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun plainTextDifferentFromSealedBytes_neverReachesModel() {
+        val runtime = FakeRuntime()
+        val document = doc("a.txt", "altered extracted text", "original sealed text".toByteArray())
+        val outcome = G3ReviewPass.review(
+            listOf(document), findings(), now, runtime = runtime, constitution = constitution
+        )
+        assertEquals("SEALED_PAGE_BINDING_FAILED:DOC001", outcome.status)
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun pdfDeclaringMorePagesThanSupplied_neverReachesModel() {
+        val runtime = FakeRuntime()
+        val document = doc("a.pdf", "page one")
+        val incomplete = document.copy(
+            extractionCoverage = document.extractionCoverage!!.copy(totalPages = 2)
+        )
+        val outcome = G3ReviewPass.review(
+            listOf(incomplete), findings(), now, runtime = runtime, constitution = constitution
+        )
+        assertEquals("SEALED_PAGE_BINDING_FAILED:DOC001", outcome.status)
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun pdfRequiresOneBasedCompletePageSequence() {
+        val runtime = FakeRuntime()
+        val document = doc("a.pdf", "page two")
+        val wrongPage = document.copy(
+            extractionCoverage = document.extractionCoverage!!.copy(
+                pages = listOf(PageExtraction(2, PageReadStatus.TEXT_LAYER, "embedded_text", extractedText = "page two"))
+            )
+        )
+        val outcome = G3ReviewPass.review(
+            listOf(wrongPage), findings(), now, runtime = runtime, constitution = constitution
+        )
+        assertEquals("SEALED_PAGE_BINDING_FAILED:DOC001", outcome.status)
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun validPdfPageMap_preservesOriginalPageAndHashBinding() {
+        val runtime = FakeRuntime()
+        val outcome = G3ReviewPass.review(
+            listOf(doc("a.pdf", "page one")), findings(), now,
+            runtime = runtime, constitution = constitution,
+            coverageBinding = { binding(it) }
+        )
+        assertNotNull(outcome.constitutionalResult)
+        assertEquals(1, runtime.calls)
+        val manifest = outcome.constitutionalResult!!.manifest
+        assertEquals(Sha512.hash("page one"), manifest.pageTextSha512["DOC001:1"])
+        assertEquals(Sha512.hash("page one".toByteArray()), manifest.sourceDocumentSha512["DOC001"])
+    }
+
+    @Test
+    fun blankIngestionEvidenceId_withExactSourceAndCoverageBinding_reachesModel() {
+        val runtime = FakeRuntime()
+        val document = doc("a.pdf", "page one")
+        val ingestionBinding = binding(document).copy(evidenceId = "")
+        val outcome = G3ReviewPass.review(
+            listOf(document), findings(), now,
+            runtime = runtime, constitution = constitution,
+            coverageBinding = { ingestionBinding }
+        )
+        assertNotNull(outcome.constitutionalResult)
+        assertEquals(1, runtime.calls)
+    }
+
+    @Test
+    fun vaultRequiredTextDocument_cannotFallBackToReencodedText() {
+        val runtime = FakeRuntime()
+        val document = doc("a.txt", "vaulted text", original = null)
+        val outcome = G3ReviewPass.review(
+            listOf(document), findings(), now,
+            runtime = runtime, constitution = constitution,
+            originalBytes = { null }, allowTextByteFallback = false
+        )
+        assertEquals("ORIGINAL_BYTES_UNAVAILABLE:DOC001", outcome.status)
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun vaultedOriginalIntegrityFailure_isDisclosedNotTreatedAsCacheMiss() {
+        val runtime = FakeRuntime()
+        val outcome = G3ReviewPass.review(
+            listOf(doc("a.txt", "vaulted text")), findings(), now,
+            runtime = runtime, constitution = constitution,
+            originalBytes = { throw IllegalStateException("Evidence integrity check failed") },
+            allowTextByteFallback = false
+        )
+        assertTrue(outcome.status.startsWith("ORIGINAL_BYTES_READ_FAILED:DOC001"))
+        assertTrue(outcome.status.contains("integrity check failed"))
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun pdfWithoutIndependentPageBinding_neverReachesModel() {
+        val runtime = FakeRuntime()
+        val outcome = G3ReviewPass.review(
+            listOf(doc("a.pdf", "page one")), findings(), now,
+            runtime = runtime, constitution = constitution
+        )
+        assertEquals("SEALED_PAGE_BINDING_FAILED:DOC001", outcome.status)
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun pdfCoverageFromAnotherSource_neverReachesModel() {
+        val runtime = FakeRuntime()
+        val document = doc("a.pdf", "text from PDF B")
+        val wrongBinding = binding(document).copy(sha512 = "0".repeat(128))
+        val outcome = G3ReviewPass.review(
+            listOf(document), findings(), now,
+            runtime = runtime, constitution = constitution,
+            coverageBinding = { wrongBinding }
+        )
+        assertEquals("SEALED_PAGE_BINDING_FAILED:DOC001", outcome.status)
+        assertEquals(0, runtime.calls)
+    }
+
+    @Test
+    fun malformedModelOutput_isLedgeredNotSilentlyDropped() {
+        val runtime = FakeRuntime("I could not return JSON")
+        val outcome = G3ReviewPass.review(
+            listOf(doc("a.txt", "source")), findings(), now,
+            runtime = runtime, constitution = constitution
+        )
+        val result = outcome.constitutionalResult!!
+        assertEquals(1, result.manifest.rejections.size)
+        assertEquals("MODEL_EXTRACTION", result.manifest.rejections.single().stage)
+        assertTrue(result.manifest.coverageWarnings.single().contains("STRICT_JSON_REJECTION"))
     }
 }

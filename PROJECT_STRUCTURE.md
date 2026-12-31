@@ -43,9 +43,9 @@
 | File | Purpose |
 |------|---------|
 | `Constitution.kt` | 15 Prime Directives, Article X Anti-War Doctrine. All COMPILE-TIME constants. |
-| `DeviceTier.kt` | Detects device RAM and selects appropriate models (<4GB, 4-8GB, 8GB+). |
-| `ModelLoader.kt` | Loads GGUF models via llama.cpp JNI. Handles quantization selection. |
-| `Llm.kt` | Unified interface for all LLMs (G3, PHR3, G4). Abstracts model differences. |
+| `DeviceTier.kt` | Detects RAM; one shared model on 4GB+, deterministic-only below 4GB. |
+| `ModelLoader.kt` | Loads one GGUF via llama.cpp JNI; no flagship model swap. |
+| `Llm.kt` | Unified interface for the shared LFM3/MiniCPM5 runtime. |
 | `constitutional/` | `ConstitutionalValidator.kt` — Static analysis for constitutional compliance. |
 
 **Rule:** Nothing in `core/` depends on anything outside `core/` (except Kotlin stdlib). It is the innermost circle.
@@ -285,7 +285,7 @@ These files live at the repository root and provide the complete knowledge base:
 | `B1_ENGINE.md` | B1 Contradiction Brain specification | Reference |
 | `B1_SOURCE_CODE.md` | Complete 962-line B1 source code | Reference |
 | `ONLINE_JUDICIAL_RETRIEVAL.md` | B7 OJRS workflow specification | Reference |
-| `ON_DEVICE_LLM_ARCHITECTURE.md` | 3-model LLM system specification | Reference |
+| `ON_DEVICE_LLM_ARCHITECTURE.md` | Shared LFM3/MiniCPM5 model and runtime specification | Reference |
 | `IDENTITY_TRUST_SYSTEM.md` | VITS specification | Reference |
 | `TEMPLATE_HISTORY.md` | Template evolution history | Reference |
 | `AGENTS.md` | AI agent rules | Reference |

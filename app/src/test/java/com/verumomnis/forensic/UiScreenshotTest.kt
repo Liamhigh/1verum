@@ -13,6 +13,7 @@ import com.verumomnis.forensic.identity.IdentityService
 import com.verumomnis.forensic.ui.VerumApp
 import com.verumomnis.forensic.ui.VerumViewModel
 import com.verumomnis.forensic.ui.theme.VerumOmnisTheme
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -37,19 +38,26 @@ class UiScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val outDir = "build/screenshots"
+    private val outDir = "${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots"
 
     @Before
     fun grantLocation() {
+        java.io.File(outDir).mkdirs()
         val app = RuntimeEnvironment.getApplication() as Application
         shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
     }
+
+    private fun testVault(app: Application) = com.verumomnis.forensic.vault.EvidenceVault(
+        java.io.File(app.cacheDir, "ui-screenshot-vault-${System.nanoTime()}"),
+        masterKeyProvider = { javax.crypto.spec.SecretKeySpec(ByteArray(32) { 11 }, "AES") }
+    )
 
     private fun emptyViewModel(): VerumViewModel {
         val app = RuntimeEnvironment.getApplication() as Application
         return VerumViewModel(
             application = app,
-            identityService = IdentityService(app, com.verumomnis.forensic.identity.InMemoryIdentityKeyStore())
+            identityService = IdentityService(app, com.verumomnis.forensic.identity.InMemoryIdentityKeyStore()),
+            vault = testVault(app)
         )
     }
 
@@ -58,6 +66,7 @@ class UiScreenshotTest {
         return VerumViewModel(
             application = app,
             identityService = IdentityService(app, com.verumomnis.forensic.identity.InMemoryIdentityKeyStore()),
+            vault = testVault(app),
             seedSampleCase = true
         ).apply {
             runScan()
@@ -108,11 +117,25 @@ class UiScreenshotTest {
     @Test
     fun reportFindingsCanExpandBeyondThePreview() {
         val vm = populatedViewModel()
+        val baseReport = requireNotNull(vm.state.value.report)
+        val template = baseReport.contradictions.first()
+        val expansionReport = baseReport.copy(
+            contradictions = (1..4).map { index ->
+                template.copy(contradictionId = "UI-EXPANSION-$index")
+            }
+        )
         composeRule.setContent {
-            VerumOmnisTheme { VerumApp(vm, initialScreen = "REPORT") }
+            VerumOmnisTheme {
+                com.verumomnis.forensic.ui.ReportScreen(
+                    vm.state.value.copy(report = expansionReport),
+                    vm
+                )
+            }
         }
 
-        composeRule.onNodeWithText("Show all 14 findings").performScrollTo().performClick()
+        val findingCount = expansionReport.contradictions.size
+        assertTrue("UI fixture must exceed the three-finding preview", findingCount > 3)
+        composeRule.onNodeWithText("Show all $findingCount findings").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Show fewer findings").fetchSemanticsNode()
     }

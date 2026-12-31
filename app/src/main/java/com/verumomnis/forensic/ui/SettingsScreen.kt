@@ -206,7 +206,7 @@ fun SettingsScreen(
         VoCard(title = "GOVERNANCE", icon = Icons.Filled.Settings) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Verum Omnis Constitution v${Constitution.VERSION}",
+                    "Verum Omnis Constitution v8.0 (earlier versions v6.1 and v6.0 also available)",
                     color = VoTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, fontFamily = JetBrainsMono
                 )
                 Text(

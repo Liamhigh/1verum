@@ -53,7 +53,8 @@ class PdfRetryService(
     private val cacheDir: File,
     private val extract: PdfRetryExtraction,
     private val writePdf: (ForensicReport, String?) -> File,
-    private val signReport: (ForensicReport) -> ForensicReport = { it }
+    private val signReport: (ForensicReport) -> ForensicReport = { it },
+    private val constitution: com.verumomnis.forensic.engine.ai.ConstitutionSnapshot? = null
 ) {
     fun retry(
         source: DocumentExtractionCoverage,
@@ -178,8 +179,11 @@ class PdfRetryService(
             type = "pdf",
             text = text,
             sha512 = record.sha512,
-            extractionCoverage = record.coverage
-        )), now = now)
+            extractionCoverage = record.coverage,
+            originalBytes = runCatching {
+                vault.readDocumentBytes(vault.documentPath(File(vault.evidenceRaw, "pdf_source_${record.sha512}.pdf")))
+            }.getOrNull()
+        )), now = now, vault = vault, caseName = caseName, constitution = constitution)
         val findingsName = "ocr_retry_${attempt.id}_findings.json"
         val findingsFile = vault.storeFindingUnique(findingsName, FindingsJsonEmitter.emit(
             scan.findings, caseName, now, corpusSha512 = scan.seal.sha512,
@@ -189,7 +193,9 @@ class PdfRetryService(
             scan.findings,
             caseName,
             now,
-            findingsJsonPath = findingsFile.absolutePath
+            findingsJsonPath = findingsFile.absolutePath,
+            constitutionalAi = scan.constitutionalAiResult,
+            constitutionalAiStatus = scan.constitutionalAiStatus
         ))
         vault.storeReport(report)
         linkRetryReport(record, report)

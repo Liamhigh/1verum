@@ -10,5 +10,8 @@ import kotlinx.serialization.Serializable
 data class ReportWorkSnapshot(
     val findings: ForensicFindings,
     val seal: SealRecord,
-    val candidates: List<FindingsJsonEmitter.FindingsContradictionRecord> = emptyList()
+    val candidates: List<FindingsJsonEmitter.FindingsContradictionRecord> = emptyList(),
+    val constitutionalAi: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null,
+    val constitutionalAiStatus: String = "NOT_RUN",
+    val constitutionalAiJsonPath: String? = null
 )

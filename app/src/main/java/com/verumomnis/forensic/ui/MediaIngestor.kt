@@ -73,8 +73,10 @@ class MediaIngestor(
 
         val kind = if (mime.startsWith("video")) MediaKind.VIDEO else MediaKind.IMAGE
 
-        // Preserve the ORIGINAL unaltered in the vault (chain of custody).
+        // Preserve the ORIGINAL unaltered in the vault (chain of custody), including
+        // a content identity that survives reused filenames and positional IDs.
         vault.storeEvidence(fileName, bytes)
+        vault.preserveOriginal(bytes)
 
         var exifGps: GpsRecord? = null
         var exifTimestamp: String? = null
@@ -160,6 +162,12 @@ class MediaIngestor(
             stored.delete()
             return IngestResult.Error.MalwareDetected()
         }
+        runCatching { vault.preserveOriginal(plainFile, hash) }
+            .getOrElse {
+                plainFile.delete()
+                stored.delete()
+                return IngestResult.Error.ReadFailed(it.message ?: "could not preserve content-addressed original")
+            }
 
         var coverage: com.verumomnis.forensic.model.PdfExtractionCoverage? = null
         val text = try {

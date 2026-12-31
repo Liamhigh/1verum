@@ -59,7 +59,7 @@ class PdfPageComparisonUiTest {
         compose.onNodeWithText("Text source: On-device OCR").assertExists()
         File("build/screenshots").mkdirs()
         compose.onNode(isRoot() and hasAnyDescendant(hasText("Original page 2 · saved text")))
-            .captureRoboImage("build/screenshots/pdf-page-comparison.png")
+            .captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/pdf-page-comparison.png")
         compose.onNodeWithText("Back to pages").performClick()
         compose.onNodeWithText("Compare original page 1").performScrollTo().performClick()
         compose.waitUntil(10_000) {

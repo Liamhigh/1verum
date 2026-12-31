@@ -1,0 +1,191 @@
+package com.verumomnis.forensic
+
+import androidx.test.core.app.ApplicationProvider
+import com.verumomnis.forensic.core.Constitution
+import com.verumomnis.forensic.engine.llm.ModelAutoProvisioner
+import com.verumomnis.forensic.engine.llm.ModelCatalog
+import com.verumomnis.forensic.engine.llm.ModelDownloadManager
+import com.verumomnis.forensic.engine.llm.ModelProvisionStatus
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class ModelAutoProvisionerTest {
+    private val app get() = ApplicationProvider.getApplicationContext<android.app.Application>()
+
+    @Test
+    fun autoSpecIsOneSharedModelWithMinimumRamPolicy() {
+        val spec = ModelAutoProvisioner.autoSpecForRam(8)
+        assertNotNull(spec)
+        assertEquals(ModelCatalog.LFM3.id, spec!!.id)
+        assertEquals(Constitution.MODEL_LFM3_SIZE_BYTES, spec.sizeBytes)
+        assertEquals(ModelAutoProvisioner.autoSpecForRam(6), ModelAutoProvisioner.autoSpecForRam(16))
+        assertNull("Below the 4 GB tier policy auto download stays off", ModelAutoProvisioner.autoSpecForRam(2))
+    }
+
+    @Test
+    fun provisionDownloadsAutomaticallyWithProgressVerifiesAndLoadsOnce() = runBlocking {
+        val spec = ModelDownloadManager.ModelSpec("test-auto", "Verum AI", "https://example.invalid/m.gguf", "ab".repeat(32), 100L)
+        val fakeFile = File(app.cacheDir, "test-auto-ok.gguf").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        var downloadCalls = 0
+        var loadCalls = 0
+        val statuses = mutableListOf<ModelProvisionStatus>()
+        val outcome = ModelAutoProvisioner.runProvision(
+            spec = spec,
+            bridgeAvailable = true,
+            isRuntimeAvailable = { false },
+            isSpecVerified = { false },
+            modelFile = { fakeFile },
+            download = { _, cb ->
+                downloadCalls++
+                cb(0.25f); cb(0.6f); cb(1f)
+                fakeFile
+            },
+            load = { f -> if (f == fakeFile) { loadCalls++; true } else false },
+            emit = { statuses += it }
+        )
+        assertTrue(outcome.ready)
+        assertTrue(outcome.downloadedNow)
+        assertEquals(1, downloadCalls)
+        assertEquals(1, loadCalls)
+        assertTrue(statuses.any { it.progress == 0.25f })
+        assertTrue(statuses.any { it.progress == 0.6f })
+        assertEquals(ModelProvisionStatus.State.READY, statuses.last().state)
+    }
+
+    @Test
+    fun verifiedOnDiskModelLoadsWithoutRedownloadingAndFailureNeverLoadsUnverified() = runBlocking {
+        val spec = ModelDownloadManager.ModelSpec("test-v", "Verum AI", "https://example.invalid/v.gguf", "cd".repeat(32), 10L)
+        val existing = File(app.cacheDir, "existing-verified.gguf").apply { writeBytes(byteArrayOf(9)) }
+        var downloads = 0
+        val ready = ModelAutoProvisioner.runProvision(
+            spec = spec, bridgeAvailable = true, isRuntimeAvailable = { false },
+            isSpecVerified = { true }, modelFile = { existing },
+            download = { _, _ -> downloads++; null }, load = { true }
+        )
+        assertTrue(ready.ready)
+        assertFalse(ready.downloadedNow)
+        assertEquals(0, downloads)
+
+        var loadAttempts = 0
+        val failed = ModelAutoProvisioner.runProvision(
+            spec = spec, bridgeAvailable = true, isRuntimeAvailable = { false },
+            isSpecVerified = { false }, modelFile = { existing },
+            download = { _, _ -> null }, load = { loadAttempts++; true }
+        )
+        assertFalse(failed.ready)
+        assertEquals(ModelProvisionStatus.State.FAILED, failed.status.state)
+        assertTrue(failed.status.detail.contains("download failed", ignoreCase = true))
+        assertEquals(0, loadAttempts)
+    }
+
+    @Test
+    fun nativeBridgeMissingLowRamAndAlreadyLoadedPathsNeverHitNetwork() = runBlocking {
+        val spec = ModelAutoProvisioner.autoSpecForRam(8)!!
+        var downloads = 0
+        val noBridge = ModelAutoProvisioner.runProvision(
+            spec = spec, bridgeAvailable = false, isRuntimeAvailable = { false },
+            isSpecVerified = { false }, modelFile = { File("x") },
+            download = { _, _ -> downloads++; null }, load = { true }
+        )
+        assertFalse(noBridge.ready)
+        assertEquals(ModelProvisionStatus.State.SKIPPED, noBridge.status.state)
+
+        val lowRam = ModelAutoProvisioner.runProvision(
+            spec = null, bridgeAvailable = true, isRuntimeAvailable = { false },
+            isSpecVerified = { false }, modelFile = { File("x") },
+            download = { _, _ -> downloads++; null }, load = { true }
+        )
+        assertFalse(lowRam.ready)
+
+        val already = ModelAutoProvisioner.runProvision(
+            spec = spec, bridgeAvailable = true, isRuntimeAvailable = { true },
+            isSpecVerified = { false }, modelFile = { File("x") },
+            download = { _, _ -> downloads++; null }, load = { true }
+        )
+        assertTrue(already.ready)
+        assertEquals(0, downloads)
+    }
+
+    @Test
+    fun downloadManagerHandlesResumeFullPartShaMismatchAnd416WithTimeouts() = runBlocking {
+        val bytes = ByteArray(4096) { (it % 251).toByte() }
+        val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val spec = ModelDownloadManager.ModelSpec("dl-test-${System.nanoTime()}", "Test", "https://cdn.test/model.gguf", sha, bytes.size.toLong())
+
+        // Interceptor serves partial content (206) for Range requests and full content for plain requests.
+        fun serverClient(intercept: (Request, Int) -> Response? = { _, _ -> null }): OkHttpClient =
+            OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val custom = intercept(req, 0)
+                    if (custom != null) custom else {
+                        val range = req.header("Range")
+                        if (range != null) {
+                            val start = range.substringAfter("bytes=").substringBefore("-").toInt()
+                            if (start >= bytes.size) {
+                                Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(416)
+                                    .message("Range Not Satisfiable").body(ByteArray(0).toResponseBody(null)).build()
+                            } else {
+                                Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(206)
+                                    .message("Partial Content").body(bytes.copyOfRange(start, bytes.size).toResponseBody("application/octet-stream".toMediaType())).build()
+                            }
+                        } else {
+                            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200)
+                                .message("OK").body(bytes.toResponseBody("application/octet-stream".toMediaType())).build()
+                        }
+                    }
+                }.build()
+
+        val mgr = ModelDownloadManager(app, serverClient())
+        val target = mgr.modelFile(spec)
+        val part = File(target.parentFile, "${target.name}.part")
+        target.parentFile?.mkdirs()
+        target.delete(); part.delete()
+        try {
+            // 1. Partial resume from half file via 206 succeeds and verifies SHA-256.
+            part.writeBytes(bytes.copyOfRange(0, 2000))
+            val p1 = mutableListOf<Float>()
+            val out = mgr.download(spec) { p1 += it }
+            assertEquals(target, out)
+            assertTrue(mgr.isVerified(spec))
+            assertArrayEquals(bytes, target.readBytes())
+            assertTrue(part.delete() || !part.exists())
+
+            // 2. Tamper with stored file -> full re-download restores and verifies.
+            target.writeBytes(ByteArray(bytes.size) { 0 })
+            val out2 = mgr.download(spec)
+            assertEquals(target, out2)
+            assertArrayEquals(bytes, target.readBytes())
+
+            // 3. Full-size .part file is promoted by hash without network request.
+            target.delete()
+            part.writeBytes(bytes)
+            var networkCalls = 0
+            val offlineMgr = ModelDownloadManager(app, OkHttpClient.Builder()
+                .addInterceptor { networkCalls++; throw java.io.IOException("offline") }.build())
+            val out3 = offlineMgr.download(spec)
+            assertEquals(target, out3)
+            assertEquals(0, networkCalls)
+        } finally {
+            target.delete(); part.delete()
+        }
+    }
+}

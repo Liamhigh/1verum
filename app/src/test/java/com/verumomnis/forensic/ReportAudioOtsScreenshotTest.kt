@@ -40,12 +40,16 @@ class ReportAudioOtsScreenshotTest {
         val vm = VerumViewModel(
             application = app,
             identityService = IdentityService(app, com.verumomnis.forensic.identity.InMemoryIdentityKeyStore()),
+            vault = com.verumomnis.forensic.vault.EvidenceVault(
+                java.io.File(app.cacheDir, "report-audio-ots-vault-${System.nanoTime()}"),
+                masterKeyProvider = { javax.crypto.spec.SecretKeySpec(ByteArray(32) { 11 }, "AES") }
+            ),
             seedSampleCase = true
         ).apply {
             runScan()
             generateReport()
         }
         composeRule.setContent { VerumOmnisTheme { VerumApp(vm, initialScreen = "REPORT") } }
-        composeRule.onRoot().captureRoboImage("build/screenshots/09_report_audio_ots.png")
+        composeRule.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/09_report_audio_ots.png")
     }
 }

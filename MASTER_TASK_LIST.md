@@ -46,12 +46,11 @@ These features form the backbone of the app. Without them, nothing else works.
 ### LLM Integration
 
 - [~] **llama.cpp JNI Bridge**: Interfaces (`ReportWriter`, `Transcriber`) isolate native code; JNI wrapper not built in this environment.
-- [~] **Model Download System**: Stub download flow present; SHA-256/signature verification pending native model integration.
-- [~] **Device Tier Detection**: `DeviceTier` utility present; startup model selection pending.
-- [~] **G3 (Gemma 3) Integration**: `DeterministicReportWriter` produces structured appendix text; native Gemma 3 deferred.
-- [~] **PHR3 (PHI-3/Command R) Integration**: Chat UI exists; native PHI-3/Command R deferred.
-- [~] **G4 (Gemma 4) Integration**: Chat UI exists; native Gemma 4 deferred.
-- [~] **Model Integrity Check**: `B9` validation hook reserved; pending model download system.
+- [x] **Model Download System**: LFM3 and MiniCPM5 URLs, exact byte sizes, and SHA-256 values are pinned and verified before loading.
+- [x] **Device Tier Detection**: one shared model on 4GB+ devices; explicit deterministic-only mode below 4GB.
+- [x] **Shared LFM3 Integration**: one loaded instance serves Fifth Edition extraction, antithesis, report narration, and chat.
+- [x] **MiniCPM5 Alternative**: Apache-2.0 GGUF is selectable through the same shared runtime; no separate flagship model is loaded.
+- [x] **Model Integrity Check**: catalog artifacts require their pinned hash; missing or mismatched models remain explicit unavailable states.
 
 ### Report Generation
 

@@ -42,7 +42,7 @@ class SimpleSealingScreenshotTest {
         showHome()
         compose.onNodeWithText("SEAL DOCUMENT").assertExists()
         compose.onNodeWithText("CHECK DOCUMENT").assertExists()
-        compose.onRoot().captureRoboImage("build/screenshots/simple-home.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/simple-home.png")
     }
     @Test fun sealGoesDirectlyToTwoModesWithoutTheScanDashboard() {
         showHome()
@@ -50,7 +50,7 @@ class SimpleSealingScreenshotTest {
         compose.onNodeWithText("Protect your PDF", substring = true).assertExists()
         compose.onNodeWithText("Seal document with forensic report").assertExists()
         compose.onNodeWithText("New Forensic Scan").assertDoesNotExist()
-        compose.onRoot().captureRoboImage("build/screenshots/simple-seal.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/simple-seal.png")
     }
     @Test fun forensicModeChangesTheActionAndOptionalFieldsStayHidden() {
         showHome()
@@ -59,7 +59,7 @@ class SimpleSealingScreenshotTest {
         compose.onNodeWithText("Seal with forensic report", ignoreCase = true).performScrollTo().assertExists()
         compose.onNodeWithText("+ Optional details").assertExists()
         compose.onNodeWithText("Organisation Name").assertDoesNotExist()
-        compose.onRoot().captureRoboImage("build/screenshots/simple-forensic-mode.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/simple-forensic-mode.png")
     }
 
     @Test fun activeForensicReportShowsOriginalPageProgressAndBackgroundGuidance() {
@@ -84,6 +84,6 @@ class SimpleSealingScreenshotTest {
         }
         compose.onNodeWithText("Page 76 of 244").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Force-stopping the app", substring = true).assertExists()
-        compose.onRoot().captureRoboImage("build/screenshots/forensic-page-progress.png")
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/forensic-page-progress.png")
     }
 }

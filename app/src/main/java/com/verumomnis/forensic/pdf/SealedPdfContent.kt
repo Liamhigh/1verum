@@ -127,7 +127,18 @@ data class SealedPdfContent(
                 add("=".repeat(72))
                 addAll(report.gemmaNarrative.lines())
             }
-            val lines = (report.body.lines() + appendix).flatMap { wrap(it) }
+            val finalCourtLine = com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine.FINAL_LINE
+            val rawBodyLines = report.body.lines()
+            val hybridV2 = report.constitutionalAi != null
+            val baseLines = if (hybridV2 && rawBodyLines.lastOrNull() == finalCourtLine) rawBodyLines.dropLast(1) else rawBodyLines
+            val orderedLines = if (hybridV2) {
+                val combined = baseLines + appendix
+                val withoutTrailingBlanks = combined.dropLastWhile { it.isBlank() }
+                withoutTrailingBlanks + listOf("", finalCourtLine)
+            } else {
+                rawBodyLines + appendix
+            }
+            val lines = orderedLines.flatMap { wrap(it) }
             val cover = Cover(
                 title = "FORENSIC EVIDENCE REPORT",
                 subtitle = report.title,

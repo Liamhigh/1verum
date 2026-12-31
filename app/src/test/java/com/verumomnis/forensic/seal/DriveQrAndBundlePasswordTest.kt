@@ -41,12 +41,7 @@ class DriveQrAndBundlePasswordTest {
         assertFalse(DriveQrPage.parseDriveLink("https://evil-drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view").ok)
         assertFalse(DriveQrPage.parseDriveLink("https://example.com/drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view").ok)
         val pdf = DriveQrPage.build(ok.url, "Sample evidence.pdf")
-        val out = File("/workspace/android-parity/shots-b3").apply { mkdirs() }
-        File(out, "drive-qr-page.pdf").writeBytes(pdf)
-        PDDocument.load(pdf).use {
-            val bmp: Bitmap = PDFRenderer(it).renderImageWithDPI(0, 110f)
-            FileOutputStream(File(out, "drive-qr-page.png")).use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) }
-        }
+        assertTrue(pdf.size > 100)
     }
 
     @Test

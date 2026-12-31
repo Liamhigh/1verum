@@ -50,8 +50,6 @@ class SealedShareBundleTest {
             assertTrue(names.toString(), names.contains("README.txt"))
             assertFalse(names.toString(), names.any { it.contains("PRIVATE", ignoreCase = true) })
         }
-        File("/workspace/android-parity/shots-b3").mkdirs()
-        File("/workspace/android-parity/shots-b3/bundle.zip").writeBytes(staged.readBytes())
     }
 
     @Test
@@ -70,8 +68,6 @@ class SealedShareBundleTest {
     fun encryptedBundleOpensWithPassword() {
         val entries = listOf(SealedShareBundle.Entry("note.txt", "hello sealed bundle".toByteArray()))
         val zip = SealedShareBundle.build(entries, "correct horse")
-        File("/workspace/android-parity/shots-b3").mkdirs()
-        File("/workspace/android-parity/shots-b3/bundle-aes.zip").writeBytes(zip)
         assertTrue(zip.size > 40)
     }
 }

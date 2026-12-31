@@ -82,11 +82,12 @@ object V527ReportVerifier {
         check("T6", countMatches?.let { it.groupValues[1] == it.groupValues[2] } ?: false, "Count conservation statement present and equal: ${countMatches?.value ?: "missing"}")
 
         // T7 Banned wording absent
-        val t7Source = lines.filter { l ->
+        val ownWords = lines.filter { l ->
             !l.startsWith("Quote A:") && !l.startsWith("Quote B:") &&
                 !l.startsWith("Statement A:") && !l.startsWith("Statement B:") &&
                 !(l.startsWith("• ") && l.contains("\""))
         }.joinToString("\n")
+        val t7Source = ownWords
             .replace(V527Prompt.CLOSING_LINE, "")
             .replace("never names anyone guilty", "")
         val bannedPatterns = listOf(
@@ -103,7 +104,7 @@ object V527ReportVerifier {
         // T8 Anchoring truthful
         val t8Ok = text.contains(com.verumomnis.forensic.seal.AnchorWording.report(sourceHasReceipt)) &&
             !text.contains(com.verumomnis.forensic.seal.AnchorWording.report(!sourceHasReceipt)) &&
-            !Regex("""(?i)blockchain (?:anchored|confirmed|anchoring verified|custody anchored)""").containsMatchIn(text)
+            !Regex("""(?i)blockchain (?:anchored|confirmed|anchoring verified|custody anchored)""").containsMatchIn(ownWords)
         check("T8", t8Ok, "Anchoring wording truthful and present")
 
         // T9 Concealment phrase present
@@ -125,7 +126,7 @@ object V527ReportVerifier {
 
         // T11 Seal wording exact and no negation of seal truth
         val t11Ok = text.contains(V527Prompt.SEAL_TRUTH_PHRASE) &&
-            !Regex("""(?i)does not prove truth|does not prove authenticity|not a truth oracle""").containsMatchIn(text)
+            !Regex("""(?i)does not prove truth|does not prove authenticity|not a truth oracle""").containsMatchIn(ownWords)
         check("T11", t11Ok, "Seal truth-of-the-record wording present and defined as byte-for-byte record integrity")
 
         // T12 Closing line
@@ -141,7 +142,7 @@ object V527ReportVerifier {
         check("T13", t13Bad.isEmpty(), "Every finding statement anchor names document type, person, date/Not stated and PDF page: N (${t13Bad.size} incomplete of ${anchorLines.size})")
 
         // T14 Citations current
-        val retired = listOf("85–88", "85-88", "4/2020").filter { it in text }
+        val retired = listOf("85–88", "85-88", "4/2020").filter { it in ownWords }
         check("T14", retired.isEmpty(), "No superseded statutory numbering cited as current law (${retired.joinToString()})")
 
         // Remove unused local regex warning

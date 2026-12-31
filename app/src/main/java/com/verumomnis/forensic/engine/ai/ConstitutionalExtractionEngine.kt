@@ -124,6 +124,7 @@ object ConstitutionalExtractionEngine {
                 }
             }
         }
+        val noModel = model.modelId == NO_MODEL_ID
         val singleBudget = maxSingleExtractions.coerceAtLeast(0)
         // With limited time the pages with the most dates and figures are read first, and a
         // page without text is not sent: there is nothing on it to read.
@@ -140,7 +141,7 @@ object ConstitutionalExtractionEngine {
                     .thenBy { it.first.request.window.startOffset })
                 .take(singleBudget).map { it.first }
         } else singleWindows
-        if (singleWindows.size > singleBudget && !aiRun.limited) {
+        if (singleWindows.size > singleBudget && !aiRun.limited && !noModel) {
             warnings += "On-device AI window budget: $singleBudget of ${singleWindows.size} " +
                 "page windows were analysed by the AI model in this pass (highest-density pages first); all pages were still read " +
                 "by PDF text/OCR extraction and checked by the nine brains, and this budget line discloses the AI window coverage."
@@ -167,7 +168,7 @@ object ConstitutionalExtractionEngine {
         ))
         val pairBudget = maxPairedComparisons.coerceAtLeast(0)
         val chosenPairs = if (orderedPairs.size > pairBudget) {
-            warnings += "Paired comparison budget reached: $pairBudget of ${orderedPairs.size} eligible same-track " +
+            if (!noModel) warnings += "Paired comparison budget reached: $pairBudget of ${orderedPairs.size} eligible same-track " +
                 "window pairs were compared on device in this pass; uncompared pairs are disclosed here rather than dropped silently."
             orderedPairs.take(pairBudget)
         } else orderedPairs
@@ -187,7 +188,9 @@ object ConstitutionalExtractionEngine {
             )
         }
         askModel(pairWork, AiStage.COMPARING, model, aiRun)
-        aiCoverageNotes(documents, singleWindows, pairWork, singleBudget, aiRun)
+        // Also tells the run how many pages were read, so it is worked out in every case.
+        val coverage = aiCoverageNotes(documents, singleWindows, pairWork, singleBudget, aiRun)
+        (if (noModel) listOf(noAiNote(documents)) else coverage)
             // First, so no shortened list of limits can leave it out.
             .forEachIndexed { index, note -> warnings.add(index, note) }
 
@@ -201,7 +204,7 @@ object ConstitutionalExtractionEngine {
                 "The ${batch.candidates.size} complete entries were kept; it may have had more to list."
             batch.failure?.let { failure ->
                 val location = sourceLocation(request)
-                warnings += "$location: $failure"
+                if (!noModel || !failure.endsWith("NO_AI_MODEL")) warnings += "$location: $failure"
                 rejections += RejectionRecord(
                     candidateId = "UNREAD-${location.replace(' ', '-')}",
                     title = if (item.stage == "MODEL_COMPARISON") {
@@ -507,6 +510,15 @@ object ConstitutionalExtractionEngine {
             notes += "AI page comparison: $compared of the ${pairs.size} page comparisons chosen were made. ${aiRun.endReason()}"
         }
         return notes
+    }
+
+    /** Stands in for a model when none is on the phone or it is turned off. */
+    const val NO_MODEL_ID = "UNAVAILABLE_ON_DEVICE_MODEL"
+
+    private fun noAiNote(documents: List<SealedDocumentInput>): String {
+        val withText = documents.sumOf { doc -> doc.pages.count { it.text.isNotBlank() } }
+        return "No AI read this record for this report. The forensic engine read the text of the $withText page(s) that hold text " +
+            "and ran its own checks on them."
     }
 
     internal fun pageRanges(numbers: List<Int>): String {

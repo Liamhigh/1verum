@@ -181,6 +181,11 @@ class ProtocolReportWorkerIntegrationTest {
         val text = com.tom_roush.pdfbox.pdmodel.PDDocument.load(File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!))
             .use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
         assertTrue(text, text.contains("none ran for this report (the AI on this phone is turned off)"))
+        assertTrue(text, text.contains("No AI read this record for this report."))
+        listOf("analysed by the AI model", "AI page coverage", "NO_AI_MODEL", "Paired comparison budget", "%EOF", "observed ()").forEach {
+            assertFalse("$it: $text", text.contains(it))
+        }
+        assertTrue("the cover's labels are whole", text.contains("COMPONENT / SOURCE SEAL IDS OBSERVED") || text.contains("SEAL IDS OBSERVED"))
         assertTrue(text.contains("The verdict on any named person is reserved for the court."))
     }
 
@@ -315,7 +320,10 @@ class ProtocolReportWorkerIntegrationTest {
         )
         val pdf = File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!)
         assertTrue(pdf.name.startsWith("Case Bundle_forensic_report_"))
-        val text = PDDocument.load(pdf).use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
+        // A sentence can run over a page break, where the footer and the running title stand.
+        val furniture = Regex("^(?:PRIVATE SEAL|verumglobal\\.foundation/verify\\.html \\||VERUM OMNIS SEALED ORIGINAL|VERUM OMNIS\\s+\\|).*")
+        val text = PDDocument.load(pdf).use { PDFTextStripper().getText(it) }.lines().filterNot { it.trim().matches(furniture) }
+            .joinToString(" ").replace(Regex("\\s+"), " ")
         assertTrue("the report says how far the AI got", text.contains("AI page coverage: the on-device AI read 1 of the 2 pages"))
         assertTrue(text.contains("Not read by the AI: "))
         assertTrue(vault.listDocumentLinks().single().reportPdfPath != null)

@@ -293,7 +293,7 @@ object ContradictionDetectors {
                             severityScore(a, b, if (isSem) (semScore * 30).toInt() else 20),
                             if (isSem) EngineConfidence.HIGH else EngineConfidence.MODERATE,
                             "SAME_ACTOR_OPPOSING_CLAIMS",
-                            "Same actor \"${a.actor}\" made contradictory statements on the same subject",
+                            "Two passages on the same subject do not agree; both name \"${a.actor}\", which does not show who wrote them",
                             listOf(a.value, b.value), if (isSem) semScore else 0.5
                         )
                     }
@@ -396,7 +396,7 @@ object ContradictionDetectors {
                         results += createContradiction(a, b,
                             EngineContradictionType.TEMPORAL_CONTRADICTION, sev, EngineConfidence.HIGH,
                             "TEMPORALLY_SEPARATED_CONTRADICTORY_STATEMENTS",
-                            "Same actor made contradictory statements ${gapDays} days apart",
+                            "Two passages on the same subject do not agree and are dated ${gapDays} days apart",
                             listOf(a.value, b.value, "Gap: $gapDays days"), kotlin.math.min(0.9, gapDays / 730.0)
                         )
                     }
@@ -421,7 +421,7 @@ object ContradictionDetectors {
                             EngineContradictionType.CONSCIOUSNESS_OF_GUILT,
                             EngineSeverity.VERY_HIGH, EngineConfidence.VERY_HIGH,
                             "CONSCIOUSNESS_OF_GUILT_730DAY_GAP",
-                            "Actor made contradictory statements ${gapDays} days apart (>2yr gap proves consciousness of guilt)",
+                            "Two passages on the same subject do not agree and are dated ${gapDays} days apart",
                             listOf(a.value, b.value, "Gap: $gapDays days"), 0.95
                         )
                     }

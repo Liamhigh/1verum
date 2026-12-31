@@ -50,6 +50,12 @@ import java.util.TimeZone
  * Interoperable with the website and the Firewall outputs.
  */
 object DocumentSealer {
+    /** Subject marker: the OTS digest is the SHA-256 of the exact delivered file (website parity). */
+    const val OTS_DELIVERED_FILE_MARKER = "|OTS:DELIVERED-FILE-SHA256"
+
+    /** Website footer sentence (buildSealedPDF). */
+    const val FOOTER_SITE_TEXT =
+        "verumglobal.foundation/verify.html  |  With its .ots receipt, anchored to the Bitcoin blockchain (confirmation normally takes a couple of hours)  |  Patent Pending"
 
     private const val WATERMARK_OPACITY = 0.2f
 
@@ -75,6 +81,10 @@ object DocumentSealer {
         val includeIdentityAndGpsInQr: Boolean = false,
         val originalName: String = "Sealed Document",
         val anchorToBlockchain: Boolean = true,
+        /** Several PDFs merged into one bundle before sealing (cover says "assembled bundle"). */
+        val assembledBundle: Boolean = false,
+        /** Time zone printed on the cover, footer and cover QR, as the website prints the device zone. */
+        val timeZone: TimeZone = TimeZone.getDefault(),
         /** "v2" (default, website-compatible VO-SEAL2) or "legacy" (VO-SEAL). */
         val sealScheme: String = "v2"
     )
@@ -105,10 +115,14 @@ object DocumentSealer {
         val watermark = requireNotNull(
             BitmapFactory.decodeResource(context.resources, R.drawable.watermark_portrait)
         ) { "The document watermark asset is missing or could not be decoded." }
+        val logo = runCatching {
+            context.assets.open("logos/banner_dark.png").use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
         return try {
-            seal(originalPdfBytes, options, watermark)
+            seal(originalPdfBytes, options, watermark, logo)
         } finally {
             watermark.recycle()
+            logo?.recycle()
         }
     }
 
@@ -119,7 +133,8 @@ object DocumentSealer {
     fun seal(
         originalPdfBytes: ByteArray,
         options: SealOptions,
-        watermarkPng: Bitmap? = null
+        watermarkPng: Bitmap? = null,
+        logoPng: Bitmap? = null
     ): SealedDocument {
         val password = options.password?.takeIf { it.length >= 8 }
 
@@ -148,9 +163,75 @@ object DocumentSealer {
         val sealedBytes = PDDocument.load(originalPdfBytes).use { orig ->
             PDDocument().use { sealed ->
                 val wmImg = watermarkPng?.let { LosslessFactory.createFromImage(sealed, it) }
-                val qrImg = LosslessFactory.createFromImage(sealed, qrBitmap(verifyUrl, 400))
+                // Per-page header code: the short verify link, as the website's voPageCodeLink
+                // (the full record is too dense for the small header code).
+                val pageLink = CoverSealRecord.pageCodeLink(sha512, sealId)
+                val qrImg = LosslessFactory.createFromImage(sealed, qrBitmap(pageLink, 400))
 
-                val ts = formatUtc(options.timestampMs)
+                // One sealing time for the run, in the website's form (device time zone).
+                val ts = CoverSealRecord.formatSealedAt(options.timestampMs, options.timeZone)
+                val optIn = options.includeIdentityAndGpsInQr
+                val frontPages = 1 + if (password != null) 1 else 0
+                totalPages = orig.numberOfPages + frontPages
+                val pageLinks = mutableListOf<Pair<PDPage, List<SealFrontCover.LinkBox>>>()
+
+                // ---- FRONT COVER (website parity) ----
+                run {
+                    val firstBox = if (orig.numberOfPages > 0) orig.getPage(0).mediaBox else PDRectangle.A4
+                    val cW = firstBox.width
+                    val cH = firstBox.height
+                    val footH = coverFooterHeight(cW, cH)
+                    val cover = PDPage(PDRectangle(cW, cH + footH))
+                    sealed.addPage(cover)
+                    val gpsStr = if (options.gpsLat != null && options.gpsLng != null) "${options.gpsLat},${options.gpsLng}" else null
+                    val coverText = CoverSealRecord.build(
+                        CoverSealRecord.Input(
+                            sealId = sealId,
+                            sealedAt = ts,
+                            pages = totalPages,
+                            sha512 = sha512,
+                            optIn = optIn,
+                            gps = gpsStr,
+                            gpsAccuracyM = options.gpsAccuracyM,
+                            device = options.device,
+                            identity = options.identity,
+                            sealType = options.sealType,
+                            org = options.org,
+                            bundle = options.assembledBundle
+                        )
+                    )
+                    var recordQr = true
+                    val coverQrBmp = try {
+                        recordQrBitmap(coverText)
+                    } catch (e: Exception) {
+                        recordQr = false
+                        qrBitmap(pageLink, 400)
+                    }
+                    val coverTitle = if (options.sealType == "commercial" && !options.org.isNullOrBlank()) options.org
+                        else options.originalName
+                    val boxes = SealFrontCover.draw(
+                        sealed, cover, footH, logoPng, coverQrBmp, recordQr,
+                        SealFrontCover.CoverData(
+                            sealId = sealId,
+                            sealedAt = ts,
+                            sha512 = sha512,
+                            pageTotal = totalPages,
+                            title = coverTitle,
+                            sealType = options.sealType,
+                            org = options.org,
+                            bundle = options.assembledBundle,
+                            optIn = optIn,
+                            gps = gpsStr,
+                            gpsAccuracyM = options.gpsAccuracyM,
+                            device = options.device,
+                            identity = options.identity,
+                            coverQrText = coverText
+                        )
+                    )
+                    pageLinks += cover to boxes
+                    drawFooterBand(sealed, cover, footH, options, priorChain, sealId, sha512, ts, 1, totalPages, pageLink)
+                        .let { pageLinks[pageLinks.size - 1] = cover to (boxes + it) }
+                }
                 val short512 = sha512.substring(0, 16)
                 val short256 = sha256.substring(0, 16)
                 val gpsLine = publicGpsLine(options)
@@ -167,7 +248,7 @@ object DocumentSealer {
                         sha512, sha256, gpsLine
                     )
                 }
-                totalPages = orig.numberOfPages + if (password != null) 1 else 0
+                // totalPages already counts the front cover (and the password notice).
 
                 val layerUtility = LayerUtility(sealed)
                 for (i in 0 until orig.numberOfPages) {
@@ -177,7 +258,7 @@ object DocumentSealer {
                     ph = box.height
                     val qs = maxOf(minOf(pw, ph) * 0.051f, 26f)
                     val headerH = qs + 10f
-                    val footerH = if (i == 0) 78f else 46f
+                    val footerH = 46f
                     val page = PDPage(PDRectangle(pw, ph + headerH + footerH))
                     sealed.addPage(page)
 
@@ -223,9 +304,10 @@ object DocumentSealer {
                         cs.addRect(qrX - 2f, qrY - 2f, qs + 4f, qs + 4f)
                         cs.fill()
                         cs.drawImage(qrImg, qrX, qrY, qs, qs)
+                        val hdrTxt = "VERUM OMNIS SEALED ORIGINAL - scan the code or verify at verumglobal.foundation/verify.html"
                         drawText(
                             cs,
-                            "VERUM OMNIS SEALED ORIGINAL - verify at verumglobal.foundation/verify.html",
+                            hdrTxt,
                             PDType1Font.HELVETICA,
                             7f,
                             GOLD[0], GOLD[1], GOLD[2],
@@ -236,26 +318,20 @@ object DocumentSealer {
                         cs.setNonStrokingColor(DARK[0], DARK[1], DARK[2])
                         cs.addRect(0f, 0f, pw, footerH)
                         cs.fill()
-                        val stLabel = if (options.sealType == "commercial" && options.org != null) {
-                            "COMMERCIAL SEAL -- ${options.org.uppercase(Locale.US)}"
-                        } else {
-                            "PRIVATE SEAL -- FREE TIER"
-                        }
-                        val chainLabel = if (priorChain.isNotEmpty()) "  |  Chain: ${priorChain.size} prev" else ""
-                        drawText(cs, stLabel + chainLabel, PDType1Font.HELVETICA_BOLD, 7f, GOLD[0], GOLD[1], GOLD[2], 12f, footerH - 14f)
-                        drawText(
-                            cs,
-                            "Seal: $sealId  |  SHA-512: $short512...  |  SHA-256: $short256...  |  $ts  |  ${i + 1}/${orig.numberOfPages}",
-                            PDType1Font.HELVETICA, 6.5f, SLATE[0], SLATE[1], SLATE[2], 12f, footerH - 26f
-                        )
-                        drawText(cs, "verumglobal.foundation  |  OpenTimestamps  |  Patent Pending", PDType1Font.HELVETICA, 6.5f, MUTED[0], MUTED[1], MUTED[2], 12f, footerH - 38f)
-                        if (i == 0) {
-                            drawText(cs, "SHA-512 $sha512", PDType1Font.HELVETICA, 5.5f, SLATE[0], SLATE[1], SLATE[2], 12f, 28f)
-                            drawText(cs, "SHA-256 $sha256", PDType1Font.HELVETICA, 5.5f, SLATE[0], SLATE[1], SLATE[2], 12f, 18f)
-                            drawText(cs, gpsLine, PDType1Font.HELVETICA, 6f, GOLD[0], GOLD[1], GOLD[2], 12f, 8f)
-                        }
+                        // Footer wording and layout as the website: seal type left and the
+                        // anchor sentence right on the top row; the identity line across the bottom row.
+                        val links = mutableListOf<SealFrontCover.LinkBox>()
+                        links += SealFrontCover.LinkBox(qrX - 2f, qrY - 2f, qs + 4f, qs + 4f)
+                        links += SealFrontCover.lineLink(hdrTxt, PDType1Font.HELVETICA, 7f, 12f, footerH + ph + headerH / 2f - 2f)
+                        links += drawFooterRows(cs, pw, footerH, options, priorChain, sealId, short512, ts, frontPages + i + 1, totalPages)
+                        pageLinks += page to links
+                        // The full SHA-512 and the GPS note used to be repeated here; the
+                        // front cover now carries the full SHA-512, and GPS stays private.
                     }
                 }
+
+                // Clickable links to the check of this seal (website voVerifyLink / voLinkInLine).
+                for ((lp, boxes) in pageLinks) addLinks(lp, boxes, pageLink)
 
                 // Metadata (step 7) — the interoperable seal carrier.
                 val useV2 = options.sealScheme == "v2"
@@ -273,14 +349,15 @@ object DocumentSealer {
                         previousChain = priorChain,
                         scheme = "v2",
                         origHash = sha512
-                    )
+                    ) + OTS_DELIVERED_FILE_MARKER
                     val cosSubject = COSString(
                         byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + subject.toByteArray(Charsets.UTF_16BE)
                     )
                     cosSubject.setForceHexForm(true)
                     info.cosObject.setItem(COSName.getPDFName("Subject"), cosSubject)
                 } else {
-                    info.subject = SealChain.buildSubject(sha512, sealId, priorChain, scheme = "legacy")
+                    info.subject = SealChain.buildSubject(sha512, sealId, priorChain, scheme = "legacy") +
+                        OTS_DELIVERED_FILE_MARKER
                 }
                 info.keywords = SealChain.buildKeywords(sha512, options.sealType)
                 info.producer = SealChain.PRODUCER
@@ -290,12 +367,10 @@ object DocumentSealer {
 
                 // Optional true AES-256 encryption (PDFBox enforces it; pdf-lib
                 // on the web silently ignores it — see the module KDoc).
-                if (password != null) {
-                    val policy = StandardProtectionPolicy("", password, AccessPermission())
-                    policy.setEncryptionKeyLength(256)
-                    policy.setPreferAES(true)
-                    sealed.protect(policy)
-                }
+                // Password encryption is applied AFTER the VO-SEAL2 hash is patched in
+                // (below): encrypting before save hid the placeholder Subject, so the
+                // patch could not find it and password sealing failed. The website also
+                // seals first and encrypts the finished sealed PDF afterwards.
 
                 val out = ByteArrayOutputStream()
                 sealed.save(out)
@@ -307,12 +382,25 @@ object DocumentSealer {
         // with the placeholder in place, then patch the real hash into the
         // hex-encoded Subject. Byte length is unchanged, so xref stays valid.
         var sealedFileSha512 = ""
-        val finalBytes = if (options.sealScheme == "v2") {
+        var finalBytes = if (options.sealScheme == "v2") {
             val (hash, patched) = SealV2IntegrityChecker.embedSealedHash(sealedBytes)
             sealedFileSha512 = hash
             patched
         } else {
             sealedBytes
+        }
+
+        // Optional true AES-256 encryption (PDFBox enforces it; pdf-lib on the web
+        // silently ignores it). Applied to the finished sealed bytes, cover included,
+        // as the website encrypts its finished sealed PDF.
+        if (password != null) {
+            finalBytes = PDDocument.load(finalBytes).use { doc ->
+                val policy = StandardProtectionPolicy("", password, AccessPermission())
+                policy.setEncryptionKeyLength(256)
+                policy.setPreferAES(true)
+                doc.protect(policy)
+                ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+            }
         }
 
         return SealedDocument(
@@ -433,6 +521,113 @@ object DocumentSealer {
         }
     }
 
+    /** Website footer band height: fy + fs*3. */
+    private fun coverFooterHeight(pw: Float, ph: Float): Float {
+        val fy = ph * 0.02f
+        val fs = minOf(pw, ph) * 0.018f
+        return fy + fs * 3f
+    }
+
+    private fun textWidth(t: String, f: PDType1Font, size: Float): Float =
+        f.getStringWidth(sanitize(t)) / 1000f * size
+
+    /**
+     * Footer rows in the website layout. Top row: seal type (+ chain) left, the anchor
+     * sentence right. Bottom row: "VERUM OMNIS SEALED ORIGINAL | Seal | SHA-512 | time | page x/y".
+     * Returns the link box over the printed verify address.
+     */
+    private fun drawFooterRows(
+        cs: PDPageContentStream,
+        pw: Float,
+        footerH: Float,
+        options: SealOptions,
+        priorChain: List<String>,
+        sealId: String,
+        short512: String,
+        ts: String,
+        physNo: Int,
+        pageCount: Int
+    ): List<SealFrontCover.LinkBox> {
+        val fy = footerH * 0.02f / 1.054f
+        val fs = footerH / 3.054f
+        val stLabel = if (options.sealType == "commercial" && options.org != null) {
+            "COMMERCIAL SEAL - ${options.org.uppercase(Locale.US)}"
+        } else {
+            "PRIVATE SEAL - FREE TIER"
+        }
+        val chainLabel = if (priorChain.isNotEmpty()) "  |  Chain: ${priorChain.size} prev" else ""
+        val footLeft = pw * 0.03f
+        val footRight = pw * 0.03f
+        val footSize = fs * 0.75f
+        val stTxt = stLabel + chainLabel
+        val stSize = fs * 0.8f
+        val stW = textWidth(stTxt, PDType1Font.HELVETICA_BOLD, stSize)
+        var siteSize = footSize
+        val siteMax = maxOf(pw * 0.5f, pw - footRight * 2f - stW - fs * 1.5f)
+        while (siteSize > 3.5f && textWidth(FOOTER_SITE_TEXT, PDType1Font.HELVETICA, siteSize) > siteMax) siteSize -= 0.2f
+        val siteW = textWidth(FOOTER_SITE_TEXT, PDType1Font.HELVETICA, siteSize)
+        val siteX = maxOf(footLeft + stW + footSize, pw - footRight - siteW)
+        val topY = fy + fs * 1.8f
+        drawText(cs, stTxt, PDType1Font.HELVETICA_BOLD, stSize, GOLD[0], GOLD[1], GOLD[2], footLeft, topY)
+        drawText(cs, FOOTER_SITE_TEXT, PDType1Font.HELVETICA, siteSize, SLATE[0], SLATE[1], SLATE[2], siteX, topY)
+        val idTxt = "VERUM OMNIS SEALED ORIGINAL  |  Seal: $sealId  |  SHA-512: $short512...  |  $ts  |  page $physNo/$pageCount" + chainLabel
+        var idSize = footSize
+        val idMax = pw - footLeft - footRight
+        while (idSize > 3.5f && textWidth(idTxt, PDType1Font.HELVETICA, idSize) > idMax) idSize -= 0.2f
+        drawText(cs, idTxt, PDType1Font.HELVETICA, idSize, SLATE[0], SLATE[1], SLATE[2], footLeft, fy + fs * 0.5f)
+        return listOf(SealFrontCover.lineLink(FOOTER_SITE_TEXT, PDType1Font.HELVETICA, siteSize, siteX, topY))
+    }
+
+    /** Cover footer band: same rows as the document pages, on the band below the navy cover. */
+    private fun drawFooterBand(
+        doc: PDDocument,
+        page: PDPage,
+        footerH: Float,
+        options: SealOptions,
+        priorChain: List<String>,
+        sealId: String,
+        sha512: String,
+        ts: String,
+        physNo: Int,
+        pageCount: Int,
+        pageLink: String
+    ): List<SealFrontCover.LinkBox> {
+        PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+            cs.setNonStrokingColor(DARK[0], DARK[1], DARK[2])
+            cs.addRect(0f, 0f, page.mediaBox.width, footerH)
+            cs.fill()
+            return drawFooterRows(cs, page.mediaBox.width, footerH, options, priorChain, sealId, sha512.substring(0, 16), ts, physNo, pageCount)
+        }
+    }
+
+    private fun addLinks(page: PDPage, boxes: List<SealFrontCover.LinkBox>, url: String) {
+        try {
+            val annots = page.annotations
+            for (b in boxes) {
+                if (b.w <= 0f || b.h <= 0f) continue
+                val link = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink()
+                link.rectangle = PDRectangle(b.x, b.y, b.w, b.h)
+                val border = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary()
+                border.width = 0f
+                link.borderStyle = border
+                val action = com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI()
+                action.uri = url
+                link.action = action
+                annots.add(link)
+            }
+            page.annotations = annots
+        } catch (e: Exception) {
+            // the seal never fails for a link
+        }
+    }
+
+    /** Cover record QR: error correction H, retried at M if the text is too long (website generateRecordQRDataURL). */
+    private fun recordQrBitmap(content: String): Bitmap = try {
+        qrBitmap(content, 800, ErrorCorrectionLevel.H)
+    } catch (e: Exception) {
+        qrBitmap(content, 800, ErrorCorrectionLevel.M)
+    }
+
     private fun drawText(
         cs: PDPageContentStream,
         text: String,
@@ -463,9 +658,9 @@ object DocumentSealer {
     }
 
     /** QR code bitmap: error correction H, quiet-zone margin 2 — no border, no box. */
-    private fun qrBitmap(content: String, size: Int): Bitmap {
+    private fun qrBitmap(content: String, size: Int, level: ErrorCorrectionLevel = ErrorCorrectionLevel.H): Bitmap {
         val hints = mapOf(
-            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H,
+            EncodeHintType.ERROR_CORRECTION to level,
             EncodeHintType.MARGIN to 2
         )
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints)

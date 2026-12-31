@@ -126,7 +126,7 @@ data class MethodRecord(
     val sourcesRead: Int,
     val sourcesUnavailable: Int,
     val modelName: String,
-    val promptSpec: String = "Engine Prompt v2.1 (seal VO-465462861DE4)"
+    val promptSpec: String = "AI and Forensic Engine Standard v2.0 (seal VO-98209308AC65)"
 )
 
 data class DeepResearchReport(

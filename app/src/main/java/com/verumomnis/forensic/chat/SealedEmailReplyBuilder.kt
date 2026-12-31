@@ -63,8 +63,8 @@ data class SealedEmailReplyResult(
  *   - Final approved reply output is ONLY a sealed navy-and-gold Verum Omnis PDF with NO "draft"
  *     label or wording anywhere, exportable strictly via [SealedExportGateway].
  *   - Verum Omnis never sends email itself.
- *   - Paralegal framing (Engine Prompt v2.1, VO-465462861DE4): anchored to document, page, person,
- *     and email headers; no accusations, no verdicts, no intent claims; uses "consistent with" wording.
+ *   - Paralegal framing (AI and Forensic Engine Standard v2.0, VO-98209308AC65): anchored to document, page, person,
+ *     and email headers; no accusations, no verdicts, no intent claims; documented facts are stated as fact, and only inferences are labelled [I].
  */
 object SealedEmailReplyBuilder {
 
@@ -326,7 +326,7 @@ object SealedEmailReplyBuilder {
             add(PdfBlock.Heading("4. GOVERNANCE & SEALING NOTICE"))
             add(PdfBlock.Body(
                 "This correspondence was approved by the sender and cryptographically sealed with Verum Omnis " +
-                    "(Engine Prompt v2.1, seal VO-465462861DE4) for attachment to email. Verum Omnis never sends " +
+                    "(AI and Forensic Engine Standard v2.0, seal VO-98209308AC65) for attachment to email. Verum Omnis never sends " +
                     "email on the sender's behalf, never accuses any person, and makes no finding of guilt or intent. " +
                     "The verdict on any named person is reserved for the court. A seal proves the truth of the record " +
                     "as it existed at the anchored timestamp."
@@ -351,9 +351,9 @@ object SealedEmailReplyBuilder {
         if (completer == null) return deterministic
 
         val prompt = buildString {
-            appendLine(ConstitutionalPrompt.communicatorStandard().take(900))
+            appendLine(ConstitutionalPrompt.communicatorStandard())
             appendLine("TASK: Write a formal, neutral correspondence reply letter (3-4 short paragraphs) as a paralegal.")
-            appendLine("RULES: Anchor factual statements to the listed vault documents (document name, page, person). Use 'consistent with' wording. No accusations, no verdicts, no intent claims. Do NOT write the word 'draft' in the letter. State clearly that any verdict on named persons is reserved for the court.")
+            appendLine("RULES: Anchor factual statements to the listed vault documents (document name, page, person). State documented facts as fact, never softened to might, possibly, appears to or suggests; label only an inference [I]. No accusations, no verdicts, no intent claims. Do NOT write the word 'draft' in the letter. State clearly that any verdict on named persons is reserved for the court.")
             if (previousParagraphs.isNotEmpty()) {
                 appendLine("Previous version:")
                 appendLine(previousParagraphs.joinToString("\n\n").take(1200))
@@ -405,7 +405,7 @@ object SealedEmailReplyBuilder {
                     (if (a.sealId.isNotBlank()) ", seal " + a.sealId else "") + ")"
             }
             out += "The matters raised have been cross-referenced against the sealed documentary record, " +
-                "which is consistent with the following archived material: " + refs + ". " +
+                "which matches the following archived material: " + refs + ". " +
                 "Each point referenced in this reply is anchored to the specific document and page listed in Section 3 below."
         } else {
             out += "The points raised in your correspondence are noted for the record. " +

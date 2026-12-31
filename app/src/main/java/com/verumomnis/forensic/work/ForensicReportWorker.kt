@@ -372,6 +372,15 @@ class ForensicReportWorker @JvmOverloads constructor(
                     reportSealId = v527SealId,
                     ledgerSealId = scan.protocolLedgerSealId ?: (scan.constitutionalAiResult ?: scan.protocolExtractionResult)?.manifest?.ledgerSealId.orEmpty(),
                     jurisdictionLabel = jurText,
+                    aiModelLine = run {
+                        val m = (scan.constitutionalAiResult ?: scan.protocolExtractionResult)?.manifest?.modelId
+                        when {
+                            m.isNullOrBlank() || m == "UNAVAILABLE_ON_DEVICE_MODEL" ->
+                                "AI model: none ran for this report (no on-device model was available). The findings were produced by the deterministic forensic engine on this device. Evidence was processed on this device."
+                            else ->
+                                "AI model: $m, run on this device. Evidence was processed on this device and was not sent off the device for analysis."
+                        }
+                    },
                     now = zdtSast
                 )
             )

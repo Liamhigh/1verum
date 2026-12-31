@@ -9,7 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -59,7 +66,7 @@ fun ActorProfileScreen(state: UiState) {
 
         VoCard(title = "ACTOR PROFILES", icon = Icons.Filled.Person) {
             Text(
-                "Per-person dishonesty scorecard extracted from sealed evidence.",
+                "Per-person evidence summary extracted from sealed evidence. Shows anchored mentions and recorded contradictions for human review — never a verdict or accusation.",
                 color = VoTextMuted, fontSize = 12.sp, lineHeight = 16.sp
             )
             Spacer(Modifier.height(8.dp))
@@ -89,8 +96,9 @@ fun ActorProfileScreen(state: UiState) {
 
 @Composable
 private fun PersonProfileCard(person: ExtractedPerson, report: ForensicReport?) {
-    val dishonestBadge = buildDishonestyBadge(person, report)
-    val dishonestColor = buildDishonestyColor(person, report)
+    val levelBadge = buildContradictionLevelBadge(person, report)
+    val levelColor = buildContradictionLevelColor(person, report)
+    var detailsExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -122,14 +130,14 @@ private fun PersonProfileCard(person: ExtractedPerson, report: ForensicReport?) 
             }
             Row(
                 modifier = Modifier
-                    .background(dishonestColor.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
-                    .border(1.dp, dishonestColor.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                    .background(levelColor.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
+                    .border(1.dp, levelColor.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                     .padding(10.dp, 6.dp),
                 horizontalArrangement = Arrangement.Center
             ) {
                 Text(
-                    dishonestBadge,
-                    color = dishonestColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp
+                    levelBadge,
+                    color = levelColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp
                 )
             }
         }
@@ -151,27 +159,68 @@ private fun PersonProfileCard(person: ExtractedPerson, report: ForensicReport?) 
 
         if (report != null) {
             Spacer(Modifier.height(4.dp))
-            val contradictionCount = report.contradictions.count {
+            val personContradictions = report.contradictions.filter {
                 it.anchoredPerson?.name == person.name || it.respondent == person.name
             }
-            if (contradictionCount > 0) {
+            if (personContradictions.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(VoRed.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
                         .border(1.dp, VoRed.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                        .clickable { detailsExpanded = !detailsExpanded }
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "$contradictionCount contradiction${if (contradictionCount > 1) "s" else ""}",
-                        color = VoTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                        "${personContradictions.size} contradiction${if (personContradictions.size > 1) "s" else ""}",
+                        color = VoTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "▶ Details",
-                        color = VoRed, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                        if (detailsExpanded) "▼ Hide details" else "▶ Details",
+                        color = VoRed, fontSize = 11.sp, fontWeight = FontWeight.Bold
                     )
+                }
+                if (detailsExpanded) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(VoSurface, RoundedCornerShape(8.dp))
+                            .border(1.dp, VoBorder, RoundedCornerShape(8.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        personContradictions.forEach { c ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${c.contradictionId} · ${c.severity.name}",
+                                    color = VoRed,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = JetBrainsMono
+                                )
+                                Text(
+                                    "${c.claimA.text} ↔ ${c.claimB.text}",
+                                    color = VoTextPrimary,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                                val anchorA = if (c.claimA.page > 0) "${c.claimA.source} p.${c.claimA.page}" else c.claimA.source
+                                val anchorB = if (c.claimB.page > 0) "${c.claimB.source} p.${c.claimB.page}" else c.claimB.source
+                                if (anchorA.isNotBlank() || anchorB.isNotBlank()) {
+                                    Text(
+                                        listOf(anchorA, anchorB).filter { it.isNotBlank() }.joinToString(" / "),
+                                        color = VoTextMuted,
+                                        fontSize = 10.sp,
+                                        fontFamily = JetBrainsMono
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -189,7 +238,7 @@ private fun ActorInfoRow(label: String, value: String) {
     }
 }
 
-private fun buildDishonestyBadge(person: ExtractedPerson, report: ForensicReport?): String {
+private fun buildContradictionLevelBadge(person: ExtractedPerson, report: ForensicReport?): String {
     if (report == null) return "—"
 
     val contradictionsCount = report.contradictions.count {
@@ -210,7 +259,7 @@ private fun buildDishonestyBadge(person: ExtractedPerson, report: ForensicReport
     }
 }
 
-private fun buildDishonestyColor(person: ExtractedPerson, report: ForensicReport?): Color {
+private fun buildContradictionLevelColor(person: ExtractedPerson, report: ForensicReport?): Color {
     // Site palette only (PD16): red family / gold / blue — no off-palette oranges.
-    return com.verumomnis.forensic.ui.theme.severityColor(buildDishonestyBadge(person, report))
+    return com.verumomnis.forensic.ui.theme.severityColor(buildContradictionLevelBadge(person, report))
 }

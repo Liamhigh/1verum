@@ -55,6 +55,8 @@ data class V527ReportInput(
     val jurisdictionLabel: String = "",
     val anchoringStatus: String = "Anchoring: not performed",
     val hasOtsReceipt: Boolean = false,
+    /** Standard v2.0 section 11: the report names the AI model and where it ran. */
+    val aiModelLine: String = "AI model: not recorded for this report.",
     val now: ZonedDateTime = ZonedDateTime.now(ZoneId.of("Africa/Johannesburg"))
 )
 
@@ -82,7 +84,7 @@ object V527ReportComposer {
         val docTitle = input.sourceName.cleanInline()
         blocks += V527Block.MemoHeader(
             title = "Forensic Analysis Report — $docTitle",
-            subtitle = "Prepared under Verum Omnis AI Rules v5.2.7 (v3-4 aligned) and standing evidentiary limits",
+            subtitle = "Prepared under the AI and Forensic Engine Standard v2.0 (seal ${com.verumomnis.forensic.core.StandardV2Prompt.SEAL_ID}) and standing evidentiary limits",
             toLines = listOf("Liam Anthony Highcock", "Forensic Investigator, Verum Omnis", "Margate, KwaZulu-Natal"),
             fromLines = listOf("Verum Omnis On-Device Forensic Engine", "9-brain constitutional pipeline with B2 visual/OCR/structural audit", input.now.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", java.util.Locale.ENGLISH)) + " SAST")
         )
@@ -117,7 +119,9 @@ object V527ReportComposer {
                 listOf("PDF Timestamps", "CreationDate: ${input.creationDateText ?: "not stated"}; ModDate: ${input.modificationDateText ?: "not stated"}"),
                 listOf("Instruction Specification", "AI Rules v5.2.7 (v3-4 aligned), sealed handover seal ${V527Prompt.HANDOVER_SEAL_ID}"),
                 listOf("Governing Protocol Seal", "Hybrid Protocol v3-4 (protocol seal VO-33126E9986AC, carrying forward v3-3)"),
-                listOf("Anchoring", anchor)
+                listOf("Anchoring", anchor),
+                listOf("AI Model and Where It Ran", input.aiModelLine.cleanInline()),
+                listOf("Governing Standard", "AI and Forensic Engine Standard v2.0 (seal ${com.verumomnis.forensic.core.StandardV2Prompt.SEAL_ID})")
             ),
             weights = listOf(0.3f, 0.7f)
         )
@@ -142,7 +146,7 @@ object V527ReportComposer {
         // 03 Quorum, identity & chronology
         blocks += V527Block.Heading("03", "Corroboration Quorum, Chronology & Who Knew What When")
         blocks += V527Block.Paragraph(
-            "Under v5.2.7 Principle 3, a finding is tagged [D] only where at least three independent documentary checks align (exact quote presence on the cited page, different page anchors, antithesis sentence, antithesis review and independent review). Items without that quorum are kept as [I] context with reasons or marked ${V527Prompt.CONCEALMENT_PHRASE} with the missing record named."
+            "Under v5.2.7 Principle 3, a contradiction is tagged [D] only where the documentary checks align (exact quote presence on the cited page, two separate passages, which may stand on one page or on two, the antithesis sentence and a completed antithesis review). Human review belongs to the release step. Items that do not meet these checks are kept as [I] context with reasons."
         )
         val manifestFindings = manifest?.findings.orEmpty()
         val promoted = mutableListOf<Pair<Finding, String>>()
@@ -158,9 +162,9 @@ object V527ReportComposer {
                 f.placement != "R" -> f.contextReason.ifBlank { "Held in [I] context by engine tier rules rather than promoted to [D]." }
                 !c.dTestPassed -> c.reconciliationReason.ifBlank { "Explicit antithesis sentence did not pass the [D] test; re-tiered to [I]." }
                 f.antithesis.verdict != "PASS" || f.antithesis.failure != null -> "Antithesis review verdict was ${f.antithesis.verdict.ifBlank { "not completed" }}${f.antithesis.failure?.let { " ($it)" } ?: ""}; retained in [I]."
-                f.review?.verdict != "PASS" -> "Independent human verification review did not record PASS (${f.review?.verdict ?: "not recorded"}); retained in [I]."
+                f.review?.verdict == "FAIL" -> "A recorded human review failed this entry; retained in [I]. Human review otherwise belongs to the release step (Standard v2.0 section 9)."
                 f.verification.consensus != "ACCEPTED" -> "Verification consensus was ${f.verification.consensus}; retained in [I]."
-                c.sideA.page == b.page -> "Cited PDF page numbers coincide (${c.sideA.page} and ${b.page}); [D] requires different page anchors, so held as [I] with reason."
+                c.sideA.page == b.page && c.sideA.sourceText.replace(Regex("\\s+"), " ").trim() == b.sourceText.replace(Regex("\\s+"), " ").trim() -> "The same passage is cited twice on PDF page ${c.sideA.page}; a contradiction needs two separate passages, so held as [I] with reason."
                 !quotePresent(input.pageTexts, c.sideA.page, c.sideA.sourceText) -> "Quote A failed source-presence re-check on PDF page ${c.sideA.page} (normalised whitespace); re-tiered to [I] and retained."
                 !quotePresent(input.pageTexts, b.page, b.sourceText) -> "Quote B failed source-presence re-check on PDF page ${b.page} (normalised whitespace); re-tiered to [I] and retained."
                 else -> "PROMOTE"
@@ -287,17 +291,23 @@ object V527ReportComposer {
         // 06 Concealment
         blocks += V527Block.Heading("06", "Record Gaps & Missing Evidence — INDETERMINATE DUE TO CONCEALMENT")
         val concealmentItems = linkedSetOf<String>()
-        manifest?.missingDocuments?.filter { it.isNotBlank() }?.forEach { concealmentItems += "Referenced but not supplied document: ${sanitizeProse(it).take(220)}" }
-        input.unreadPageNumbers.take(40).forEach { p -> concealmentItems += "Unreadable or unread source page on PDF page: $p (native legible copy or source file required)" }
-        if (input.unreadPageNumbers.size > 40) concealmentItems += "Additional unread source pages beyond the first 40 listed (${input.unreadPageNumbers.size} total)"
+        manifest?.missingDocuments?.filter { it.isNotBlank() }?.forEach { concealmentItems += "${sanitizeProse(it).take(220)} (cited in the record; not in the bundle)" }
         val coverageNotes = (manifest?.coverageWarnings.orEmpty() + input.b2SummaryLines.filter { "cap " in it }).distinct()
-        if (coverageNotes.isNotEmpty()) {
-            blocks += V527Block.Paragraph("Coverage limits affecting completeness of this reading:")
-            blocks += V527Block.Bullets(coverageNotes.take(10).map { sanitizeProse(it) })
+        val unreadNotes = input.unreadPageNumbers.take(40).map { p ->
+            "Coverage limit: PDF page $p could not be read reliably. No finding is reported for this page because its content could not be read reliably. This is a limit of the examination. It does not mean that it holds nothing relevant."
+        } + if (input.unreadPageNumbers.size > 40) listOf("Coverage limit: additional unread source pages beyond the first 40 listed (${input.unreadPageNumbers.size} total)") else emptyList()
+        if (coverageNotes.isNotEmpty() || unreadNotes.isNotEmpty()) {
+            blocks += V527Block.Paragraph("Coverage limits affecting completeness of this reading (unread pages are a coverage limit, not a missing record):")
+            blocks += V527Block.Bullets(unreadNotes + coverageNotes.take(10).map { sanitizeProse(it) })
         }
-        // Explicit missing-record statements required by T9
-        blocks += V527Block.Bullets(concealmentItems.map { "$V527Prompt.CONCEALMENT_PHRASE — $it." })
-        blocks += V527Block.Paragraph("Each item above is ${V527Prompt.CONCEALMENT_PHRASE} until production of the named native records. Claims lacking three independent corroborating checks are likewise recorded as ${V527Prompt.CONCEALMENT_PHRASE} rather than stated as established fact.")
+        // Missing-record statements use the Standard v2.0 section 13 definition: cited in the record and not in the
+        // bundle, or formally requested and not produced. The defined phrase is always printed.
+        if (concealmentItems.isEmpty()) {
+            blocks += V527Block.Paragraph("${V527Prompt.CONCEALMENT_PHRASE}: no record cited in the bundle, or formally requested and not produced, was found missing. Not established on this record.")
+        } else {
+            blocks += V527Block.Bullets(concealmentItems.map { "${V527Prompt.CONCEALMENT_PHRASE} — $it." })
+        }
+        blocks += V527Block.Paragraph("${V527Prompt.CONCEALMENT_PHRASE} is a forensic classification, not an accusation. It marks a record that is missing in one of two ways: it was formally requested and not produced, or the record cites it and it is not in the bundle. It describes the state of the record and names no one as responsible. Unread pages are listed above as coverage limits.")
 
         // 07 Jurisdiction legal anchors
         blocks += V527Block.Heading("07", "Jurisdiction Legal Anchors (Screening Only)")

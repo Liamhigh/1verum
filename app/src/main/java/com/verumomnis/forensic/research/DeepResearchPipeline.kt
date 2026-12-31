@@ -18,7 +18,7 @@ import kotlin.coroutines.coroutineContext
  *   2. Search free public sources (DuckDuckGo, Wikipedia, GDELT, CourtListener)
  *   3. Fetch, clean, and SHA-512 hash each retrieved page
  *   4. Synthesise anchored findings strictly on-device (LFM3 / MiniCPM5 or deterministic fallback)
- *   5. Validate anchors, quotes, and Engine Prompt v2.1 neutrality rules
+ *   5. Validate anchors, quotes, and Standard v2.0 neutrality rules
  *   6. Render and automatically seal PDF (VO-SEAL2, SHA-512, watermark, QR)
  *   7. Submit delivered sealed PDF digest to OpenTimestamps
  *
@@ -114,7 +114,7 @@ class DeepResearchPipeline(
             }
         } else emptyList()
 
-        // Stage 4 & 5: On-device synthesis and v2.1 validation
+        // Stage 4 & 5: On-device synthesis and Standard v2.0 validation
         coroutineContext.ensureActive()
         onProgress(
             ResearchProgress(

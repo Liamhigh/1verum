@@ -258,10 +258,11 @@ object ConstitutionalExtractionEngine {
 
             val contextReasons = mutableListOf<String>()
             if (sideB != null && candidate.sideB != null &&
-                sideB.documentId == candidate.sideA.documentId && sideB.page == candidate.sideA.page
+                sideB.documentId == candidate.sideA.documentId && sideB.page == candidate.sideA.page &&
+                normPassage(sideB.sourceText) == normPassage(candidate.sideA.sourceText)
             ) {
-                contextReasons += "Same-page pairing on PDF page ${sideB.page}: the quotations share a page and are held " +
-                    "in the [I] lower register under the protocol (R register requires cross-page or cross-document pairings)."
+                contextReasons += "Same passage cited twice on PDF page ${sideB.page}: a contradiction needs two separate " +
+                    "passages, so this entry is held in the [I] register."
             }
             if (candidate.sideB != null && !candidate.dTestPassed) {
                 contextReasons += candidate.reconciliationReason.ifBlank {
@@ -280,9 +281,9 @@ object ConstitutionalExtractionEngine {
             }
             if (reviewVerdict == "FAIL") {
                 contextReasons += "Independent review failed (flagged, retained): " + (review?.reasons?.joinToString(" ") ?: "No review reasons supplied.")
-            } else if (reviewVerdict != "PASS" && sideB != null) {
-                contextReasons += "Human verification not recorded as PASS; pairing kept in the lower register."
             }
+            // Standard v2.0 section 9: human review and release happen at the release step, not at pairing.
+            // A missing human review therefore does not hold a pairing back; a recorded human FAIL still does.
             val isContext = contextReasons.isNotEmpty()
             val contextTier = if (isContext) "I" else "D"
             val isVerified = verification.consensus == "ACCEPTED" && !isContext
@@ -299,7 +300,7 @@ object ConstitutionalExtractionEngine {
             }
             val states = FindingStates(
                 engineState = STATUS_ENGINE_ACCEPTED,
-                constitutionalState = if (isVerified) STATUS_VERIFIED else STATUS_PENDING,
+                constitutionalState = if (isVerified && review?.verdict == "PASS") STATUS_VERIFIED else STATUS_PENDING,
                 materialityState = if (isVerified && review != null && review.legallyMaterial && review.legalReferences.all(::completeLegalReference)) STATUS_MATERIAL else MATERIALITY_NOT_ATTESTED
             )
             findings += Finding(
@@ -864,7 +865,9 @@ object ConstitutionalExtractionEngine {
         val consensus = when {
             lanes.any { it == "FAIL" } -> "REJECTED"
             !antithesisCompleted -> "DISCLOSED_SIGNAL"
-            review == "PASS" && attack.verdict == "PASS" -> "ACCEPTED"
+            // Standard v2.0 section 9: human review belongs to release. A pairing is accepted on a completed,
+            // passing antithesis unless a recorded human review failed it.
+            review != "FAIL" && attack.verdict == "PASS" -> "ACCEPTED"
             else -> "PENDING"
         }
         return TripleVerificationRecord(
@@ -1023,8 +1026,10 @@ object ConstitutionalExtractionEngine {
         var bgCount = 0
         return findings.map { f ->
             val c = f.candidate
+            // Standard v2.0 section 21: two separate passages of one page may count (founder ruling, 31 December 2026).
             val pairCrossPage = c.sideB != null &&
-                (c.sideB.documentId != c.sideA.documentId || c.sideB.page != c.sideA.page)
+                (c.sideB.documentId != c.sideA.documentId || c.sideB.page != c.sideA.page ||
+                    normPassage(c.sideB.sourceText) != normPassage(c.sideA.sourceText))
             val why = whyMaterial(f, documents)
             when {
                 c.entryType == "BACKGROUND_CLAUSE" -> f.copy(
@@ -1443,4 +1448,7 @@ object ConstitutionalExtractionEngine {
             append(FINAL_LINE)
         }
     }
+
+    /** Whitespace-folded passage text, used to tell two separate passages on one page apart from one passage cited twice. */
+    private fun normPassage(s: String): String = s.replace(Regex("\\s+"), " ").trim()
 }

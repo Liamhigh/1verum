@@ -137,10 +137,11 @@ class HybridProtocolV34Test {
 
     @Test
     fun samePagePairIsHeldInLowerRegisterAndDTestSeparatesFalsePairing() {
+        // Standard v2.0 section 21: two separate passages of one page may count (founder ruling, 31 December 2026).
         val samePage = run(listOf(paired(pageB = 1)), pages = listOf("$quoteA\n$quoteB"))
-        assertEquals("I", samePage.manifest.findings.single().contextTier)
-        assertEquals("I", samePage.manifest.findings.single().placement)
-        assertFalse(samePage.releasedReport.contains("R-01 [D]"))
+        assertEquals("D", samePage.manifest.findings.single().contextTier)
+        assertEquals("R", samePage.manifest.findings.single().placement)
+        assertTrue(samePage.releasedReport.contains("R-01 [D]"))
 
         val falsePair = paired(
             contradiction = "Different payment occasions are both recorded.",

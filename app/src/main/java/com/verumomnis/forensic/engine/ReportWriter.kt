@@ -38,7 +38,7 @@ object DeterministicReportWriter : ReportWriter {
             appendLine("They must never be presented as engine-verified findings.")
             appendLine()
             candidates.forEachIndexed { index, record ->
-                appendLine("${index + 1}. [${record.severity}] ${record.contradiction_id} — ${record.type}")
+                appendLine("${index + 1}. ${record.contradiction_id} — ${record.type}")
                 appendLine("   Proposition A (${record.proposition_a_actor}): \"${record.proposition_a_text}\"")
                 appendLine("   Proposition B (${record.proposition_b_actor}): \"${record.proposition_b_text}\"")
                 appendLine("   Conflict: ${record.conflict_description}")
@@ -95,7 +95,13 @@ object Gemma3ReportWriter : ReportWriter {
 
     /** Construct the structured, bounded prompt described in PROMPT.md Section 7. */
     fun buildPrompt(findings: ForensicFindings, caseName: String, findingsJsonPath: String = ""): String = buildString {
-        appendLine("Write a detailed forensic analysis report.")
+        appendLine("SYSTEM INSTRUCTION (Standard v2.0 section 12): ${com.verumomnis.forensic.core.StandardV2Prompt.SYSTEM_INSTRUCTION}")
+        append(com.verumomnis.forensic.core.StandardV2Prompt.reportContext())
+        appendLine("TASK: Write a detailed forensic analysis report from the anchored findings below, then the filled matter block.")
+        appendLine("=== FILLED MATTER BLOCK (Standard v2.0 section 19) ===")
+        appendLine("MATTER: $caseName")
+        appendLine("JURISDICTIONS: ${findings.jurisdiction}")
+        appendLine("OUTPUT: full report")
         appendLine("CASE: $caseName")
         appendLine("JURISDICTION: ${findings.jurisdiction}")
         appendLine("DOCUMENTS ANALYZED: ${findings.documentsAnalyzed}")
@@ -104,13 +110,13 @@ object Gemma3ReportWriter : ReportWriter {
         appendLine("CONTRADICTIONS: ${findings.contradictions.size}")
         appendLine("PERSONS EXTRACTED:")
         findings.extractedPersons.take(12).forEach { p ->
-            appendLine("  - ${p.name}${p.age?.let { " · age $it" } ?: ""} · ${p.role}${p.idNumber?.let { " · ID $it" } ?: ""}")
+            appendLine("  - ${p.name} · ${p.role}")
         }
         appendLine("LEGAL FRAMEWORK:")
         findings.legalMappings.forEach { appendLine("  - $it") }
         appendLine("TOP CONTRADICTIONS:")
         findings.contradictions.take(8).forEach { c ->
-            appendLine("  [${c.severity}] ${c.contradictionId} · ${c.respondent}")
+            appendLine("  ${c.contradictionId} · ${c.respondent}")
             appendLine("    A: \"${c.claimA.text}\"")
             appendLine("    B: \"${c.claimB.text}\"")
             appendLine("    Law: ${c.applicableLaw.joinToString("; ")}")

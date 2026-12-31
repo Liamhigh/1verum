@@ -237,37 +237,39 @@ fun ReportScreen(
             VoGoldRule()
         }
 
-        if (state.report == null) {
+        if (state.report == null && state.scanResult != null) {
             VerumPrimaryButton(
                 label = "Generate Sealed Report",
                 onClick = { viewModel.generateReport() },
-                enabled = state.scanResult != null,
+                enabled = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            state.report?.let {
-                when {
-                    state.reportPdfFile != null -> VerumSecondaryButton(
-                        label = "Share Sealed PDF",
-                        onClick = { shareError = onSharePdf(state.reportPdfFile) ?: "" },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    state.reportPdfGenerating -> {
-                        Text("Creating watermarked PDF…", color = VoTextMuted, fontSize = 12.sp)
+        if (state.report != null || state.scanResult != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.report?.let {
+                    when {
+                        state.reportPdfFile != null -> VerumSecondaryButton(
+                            label = "Share Sealed PDF",
+                            onClick = { shareError = onSharePdf(state.reportPdfFile) ?: "" },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        state.reportPdfGenerating -> {
+                            Text("Creating watermarked PDF…", color = VoTextMuted, fontSize = 12.sp)
+                        }
+                        else -> VerumSecondaryButton(
+                            label = "Retry PDF export",
+                            onClick = viewModel::retryReportPdf,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                    else -> VerumSecondaryButton(
-                        label = "Retry PDF export",
-                        onClick = viewModel::retryReportPdf,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
+                VerumSecondaryButton(
+                    label = "New Scan",
+                    onClick = onNewScan,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-            VerumSecondaryButton(
-                label = "New Scan",
-                onClick = onNewScan,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
         if (state.reportPdfFile != null) {
             Text(
@@ -283,8 +285,6 @@ fun ReportScreen(
             Text(shareError, color = VoRed, fontSize = 12.sp, lineHeight = 18.sp)
         }
 
-        PdfPageReviewCard(state, viewModel)
-
         // Candidates surface as soon as a scan has run — they must never wait
         // on (or be buried inside) the sealed report.
         if (state.g3Candidates.isNotEmpty()) {
@@ -296,12 +296,13 @@ fun ReportScreen(
         if (report == null) {
             VoCard(title = "FORENSIC REPORT", icon = Icons.Filled.Description) {
                 Text(
-                    "No report yet. Start a forensic scan from the home screen, then return here to view the sealed report.",
+                    "No report yet. Choose Seal document with forensic report to create a sealed report.",
                     color = VoTextMuted, fontSize = 13.sp
                 )
                 Spacer(Modifier.height(12.dp))
                 VerumPrimaryButton(label = "Start New Scan", onClick = onNewScan)
             }
+            PdfPageReviewCard(state, viewModel)
             return@Column
         }
 
@@ -351,6 +352,8 @@ fun ReportScreen(
                 lineHeight = 20.sp
             )
         }
+
+        PdfPageReviewCard(state, viewModel)
 
         VoCard(title = "SEALED REPORT BODY", icon = Icons.Filled.Description) {
             Text(

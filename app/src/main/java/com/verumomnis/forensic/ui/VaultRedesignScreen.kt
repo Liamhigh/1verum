@@ -50,6 +50,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -408,6 +410,10 @@ private fun ScanSetRow(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         breakableFileName(set.name),
+                        // Screen readers and tests still see the exact filename, without the wrap hints.
+                        modifier = Modifier.clearAndSetSemantics {
+                            text = androidx.compose.ui.text.AnnotatedString(set.name)
+                        },
                         color = VoHeading,
                         fontFamily = Cormorant,
                         fontSize = 19.sp,

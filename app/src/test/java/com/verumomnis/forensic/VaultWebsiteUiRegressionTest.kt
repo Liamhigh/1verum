@@ -55,7 +55,7 @@ class VaultWebsiteUiRegressionTest {
         compose.setContent {
             VerumOmnisTheme {
                 VaultRedesignScreen(
-                    sets = sets,
+                    allSets = sets,
                     onOpenArtifact = { opened = true },
                     onDeleteSet = {},
                     onEmptyVault = {},

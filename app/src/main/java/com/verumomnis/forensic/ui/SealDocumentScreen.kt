@@ -87,6 +87,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,7 +146,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SealDocumentScreen(
     state: UiState,
@@ -157,6 +161,14 @@ fun SealDocumentScreen(
     val scrollState = rememberScrollState()
     var showOptionalDetails by rememberSaveable { mutableStateOf(false) }
     var copyingPdfSelection by remember { mutableStateOf(false) }
+    val sealErrorBringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(state.sealError) {
+        if (state.sealError.isNotEmpty()) {
+            // Let the error text compose first, then scroll it into view.
+            withFrameNanos { }
+            runCatching { sealErrorBringIntoView.bringIntoView() }
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -321,7 +333,9 @@ fun SealDocumentScreen(
                 onToggle = viewModel::setPasswordProtect,
                 password = state.sealPassword,
                 confirm = state.sealPasswordConfirm,
-                onPasswordChange = { p, c -> viewModel.setPassword(p, c) }
+                onPasswordChange = { p, c -> viewModel.setPassword(p, c) },
+                error = if (state.passwordProtect && state.sealError.contains("password", ignoreCase = true)) state.sealError else "",
+                errorBringIntoView = sealErrorBringIntoView
             )
             Spacer(Modifier.height(8.dp))
             TextButton(
@@ -364,6 +378,10 @@ fun SealDocumentScreen(
                     }
                 }
             )
+            Spacer(Modifier.height(20.dp))
+            // Batch 5 audio, video, photo and chat-export sealing, also offered here where users seal.
+            // Same panel and same sealing code (sealPickedFiles) as the Verify screen.
+            AudioSealPanel(viewModel)
             }
             if (state.sealBusy) {
                 Text(state.sealPdfName, color = VoTextPrimary, fontSize = 14.sp)
@@ -381,7 +399,15 @@ fun SealDocumentScreen(
             }
             if (state.sealError.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
-                Text(state.sealError, color = VoRed, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                val shownInline = state.passwordProtect && state.sealError.contains("password", ignoreCase = true) &&
+                    !state.sealBusy && !state.sealForensicRunning && !copyingPdfSelection &&
+                    !state.sealPdfLoading && state.sealResult == null
+                if (!shownInline) {
+                    Text(
+                        state.sealError, color = VoRed, fontSize = 13.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(sealErrorBringIntoView)
+                    )
+                }
             }
             if (state.sealPipeline.any { it.status != SealPipelineStepStatus.PENDING } || state.sealBusy) {
                 Spacer(Modifier.height(24.dp))
@@ -467,12 +493,8 @@ private fun NavLink(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun HeaderSection() {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-        Image(
-            painter = painterResource(R.drawable.vo_banner),
-            contentDescription = "Verum Omnis",
-            modifier = Modifier.fillMaxWidth(0.7f)
-        )
-        Spacer(Modifier.height(16.dp))
+        // The TopBar already shows the Verum Omnis banner; a second large banner here
+        // pushed the file picker and Seal button below the fold on phones.
         // Eyebrow kicker (§2.1): mono, uppercase, ls 0.15em, gold.
         VoKicker("Document content stays on your device", center = true)
         Spacer(Modifier.height(12.dp))
@@ -921,12 +943,15 @@ private fun IdentitySection(
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun PasswordSection(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     password: String,
     confirm: String,
-    onPasswordChange: (String, String) -> Unit
+    onPasswordChange: (String, String) -> Unit,
+    error: String = "",
+    errorBringIntoView: BringIntoViewRequester = remember { BringIntoViewRequester() }
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column {
@@ -971,6 +996,16 @@ private fun PasswordSection(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                 )
+                if (error.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        error,
+                        color = VoRed,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(errorBringIntoView)
+                    )
+                }
             }
         }
     }
@@ -1666,7 +1701,7 @@ private fun InfoSection() {
         VoGoldRule()
         Spacer(Modifier.height(12.dp))
         Text(
-            "Every document sealed by Verum Omnis receives a forensic-grade cryptographic seal that makes it tamper-evident and court-admissible.",
+            "Every document sealed by Verum Omnis receives a forensic-grade cryptographic seal. A seal proves the truth of the record: an exact byte-for-byte copy of the document as it stood when sealed. The court decides the matter.",
             fontSize = 15.sp,
             color = VoTextMuted,
             lineHeight = 22.sp
@@ -1682,7 +1717,7 @@ private fun InfoSection() {
             InfoItem("Clean QR Code", "QR code modules only — no border, no box, no interfering elements. Positioned top-right with natural white quiet zone and subtle gray panel. Scans instantly with any phone.", Modifier.weight(1f))
             InfoItem("Dual Hash", "SHA-256 for OpenTimestamps blockchain anchoring. SHA-512 as the Verum forensic fingerprint. Two independent hashes, zero trust required.", Modifier.weight(1f))
             InfoItem("Bitcoin Blockchain", "OpenTimestamps can submit a digest for later Bitcoin attestation. Check the recorded proof status; confirmation timing varies. A hash alone does not establish time or legal admissibility.", Modifier.weight(1f))
-            InfoItem("Identity Pipeline", "Optional sender identity (name, ID, address, email) encoded into the QR code for affidavit pre-fill and chain of custody.", Modifier.weight(1f))
+            InfoItem("Identity Pipeline", "Optional sender identity (name, ID, address, email) stays on the Private Certificate, together with GPS and device details, unless the sealer chooses to include it in the public QR code.", Modifier.weight(1f))
             InfoItem("GPS + Device", "Automatic geolocation and device fingerprint capture. Proves where and from what device the seal was applied.", Modifier.weight(1f))
             InfoItem("Password Protection", "Optional AES-256 password protection with delivery receipt cover page. Recipient must email sender for password — that email IS the read receipt.", Modifier.weight(1f))
             InfoItem("Tamper Detection", "Recipient uploads document to the Verification Hub. If SHA-512 doesn't match — 'TAMPERED — DO NOT ACCEPT'. Cryptographically impossible to forge.", Modifier.weight(1f))

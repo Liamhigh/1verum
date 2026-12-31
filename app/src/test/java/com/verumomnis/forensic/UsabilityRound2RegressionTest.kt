@@ -1,0 +1,133 @@
+package com.verumomnis.forensic
+
+import android.Manifest
+import android.app.Application
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.verumomnis.forensic.chat.EmailParser
+import com.verumomnis.forensic.chat.IncomingEvidenceAdvisor
+import com.verumomnis.forensic.identity.IdentityService
+import com.verumomnis.forensic.identity.InMemoryIdentityKeyStore
+import com.verumomnis.forensic.ui.VerumApp
+import com.verumomnis.forensic.ui.VerumViewModel
+import com.verumomnis.forensic.ui.breakableFileName
+import com.verumomnis.forensic.ui.chatSourceRef
+import com.verumomnis.forensic.ui.theme.VerumOmnisTheme
+import com.verumomnis.forensic.vault.EvidenceVault
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
+import java.io.File
+import javax.crypto.spec.SecretKeySpec
+
+/** Regression tests for usability round 2. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], qualifiers = "w411dp-h891dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class UsabilityRound2RegressionTest {
+    @get:Rule val compose = createComposeRule()
+    private val app: Application get() = RuntimeEnvironment.getApplication()
+
+    @Before fun setup() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.CAMERA)
+    }
+
+    private fun vm(populated: Boolean = false): VerumViewModel {
+        val vault = EvidenceVault(
+            File(app.cacheDir, "r2-reg-vault-" + System.nanoTime()),
+            masterKeyProvider = { SecretKeySpec(ByteArray(32) { 23 }, "AES") }
+        )
+        return VerumViewModel(app, IdentityService(app, InMemoryIdentityKeyStore()), vault = vault, seedSampleCase = populated).apply {
+            if (populated) { runScan(); generateReport() }
+        }
+    }
+
+    private fun pdf(): ByteArray = ByteArrayOutputStream().also { out ->
+        PDDocument().use { d -> d.addPage(PDPage()); d.save(out) }
+    }.toByteArray()
+
+    @Test fun chatSourceRefOmitsPageForUnpagedFiles() {
+        assertEquals("cct_affidavit.txt", chatSourceRef("cct_affidavit.txt", 0))
+        assertEquals("affidavit.pdf p3", chatSourceRef("affidavit.pdf", 3))
+    }
+
+    @Test fun chatContradictionReplyHasNoP0AndNoEmptyLaw() {
+        val v = vm(true)
+        compose.setContent { VerumOmnisTheme { VerumApp(v, initialScreen = "CHAT") } }
+        v.sendChat("What contradictions were found in my case?")
+        compose.waitForIdle()
+        compose.onAllNodesWithText(" p0", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Law: .", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("contradiction(s)", substring = true).fetchSemanticsNodes().isNotEmpty().let { assertTrue(it) }
+    }
+
+    @Test fun longFilenamesGetBreakOpportunitiesAfterSeparators() {
+        val zwsp = '\u200B'
+        val out = breakableFileName("findings_Matter_2026-12-31T05-04-47")
+        assertTrue(out.contains("_" + zwsp))
+        assertTrue(out.contains("-" + zwsp))
+        assertEquals("findings_Matter_2026-12-31T05-04-47", out.replace(zwsp.toString(), ""))
+        assertFalse(breakableFileName("trailing_").endsWith(zwsp))
+    }
+
+    @Test fun emptyVaultShowsSingleSealButtonAndNoSecondLogo() {
+        val v = vm(false)
+        compose.setContent { VerumOmnisTheme { VerumApp(v, initialScreen = "VAULT") } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Seal your first document", ignoreCase = true).assertIsDisplayed()
+        // The pinned bottom "SEAL DOCUMENT" button is gone on an empty vault.
+        compose.onAllNodesWithText("SEAL DOCUMENT").assertCountEquals(0)
+        // Only the TopBar banner remains.
+        compose.onAllNodesWithContentDescription("VERUM OMNIS").assertCountEquals(1)
+    }
+
+    @Test fun sealScreenHasNoDuplicateBannerAndShowsPasswordMismatchBesideFields() {
+        val v = vm(false)
+        compose.setContent { VerumOmnisTheme { VerumApp(v, initialScreen = "SEAL_DOCUMENT") } }
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("VERUM OMNIS").assertCountEquals(1)
+        compose.onNodeWithText("Choose PDF document(s)").assertIsDisplayed()
+
+        v.selectPdfForSealing(pdf(), "lease_annexure.pdf", 1200)
+        v.setPasswordProtect(true)
+        v.setPassword("correct-horse-1", "correct-horse-2")
+        compose.waitForIdle()
+        val btn = compose.onAllNodes(hasText("SEAL DOCUMENT") and hasClickAction())
+        btn[btn.fetchSemanticsNodes().size - 1].performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("Passwords do not match.", v.state.value.sealError)
+        compose.onNodeWithText("Passwords do not match.").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("Passwords do not match.").assertCountEquals(1)
+    }
+
+    @Test fun replyActionIsLabelledProposeAReplyWithoutDraftWording() {
+        val parsed = EmailParser.parseSharedOrPastedText(
+            text = "From: Jane Smith <jane@attorneys.co.za>\nSubject: Re: Lease\n\nPlease confirm the lease renewal.",
+            sourceLabel = "Pasted email"
+        )
+        val review = IncomingEvidenceAdvisor.review(item = parsed, vaultHistory = emptyList())
+        assertTrue(review.suggestedActions.any { it.label == "Propose a reply" })
+        assertFalse(review.suggestedActions.any { it.label.contains("draft", ignoreCase = true) })
+        assertFalse(review.proactiveGuidance.contains("draft", ignoreCase = true))
+    }
+}

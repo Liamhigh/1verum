@@ -52,9 +52,14 @@ object OpenTimestampsService : BlockchainService {
             .build()
     }
 
-    /** OTS digest = SHA-256 over the raw bytes of the SHA-512 hex (build spec sha512ToSha256). */
+    /**
+     * Legacy OTS digest = SHA-256 over the UTF-8 text of the lowercase SHA-512 hex,
+     * the same formula the website uses (verify.html deriveOtsDigestHex). Earlier
+     * Android builds hashed the decoded bytes instead, so receipts they made for
+     * this legacy formula do not match the website's recomputation.
+     */
     fun sha256OfSha512(sha512Hex: String): ByteArray =
-        MessageDigest.getInstance("SHA-256").digest(hexToBytes(sha512Hex))
+        MessageDigest.getInstance("SHA-256").digest(sha512Hex.trim().lowercase().toByteArray(Charsets.UTF_8))
 
     /** Assemble a single-calendar detached .ots proof. */
     fun buildProof(digest: ByteArray, calendarTimestamp: ByteArray): ByteArray =

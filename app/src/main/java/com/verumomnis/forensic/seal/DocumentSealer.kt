@@ -119,7 +119,7 @@ object DocumentSealer {
             context.assets.open("logos/banner_dark.png").use { BitmapFactory.decodeStream(it) }
         }.getOrNull()
         return try {
-            seal(originalPdfBytes, options, watermark, logo)
+            seal(originalPdfBytes, options, watermark, logo, context)
         } finally {
             watermark.recycle()
             logo?.recycle()
@@ -134,7 +134,8 @@ object DocumentSealer {
         originalPdfBytes: ByteArray,
         options: SealOptions,
         watermarkPng: Bitmap? = null,
-        logoPng: Bitmap? = null
+        logoPng: Bitmap? = null,
+        fontContext: Context? = null
     ): SealedDocument {
         val password = options.password?.takeIf { it.length >= 8 }
 
@@ -226,7 +227,8 @@ object DocumentSealer {
                             device = options.device,
                             identity = options.identity,
                             coverQrText = coverText
-                        )
+                        ),
+                        SealFrontCover.CoverFonts.website(sealed, fontContext)
                     )
                     pageLinks += cover to boxes
                     drawFooterBand(sealed, cover, footH, options, priorChain, sealId, sha512, ts, 1, totalPages, pageLink)

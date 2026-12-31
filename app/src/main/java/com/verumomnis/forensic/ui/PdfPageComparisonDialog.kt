@@ -65,11 +65,9 @@ internal fun PdfPageComparisonDialog(
                             com.verumomnis.forensic.model.PageReadStatus.OCR -> "On-device OCR"
                             else -> "No extracted text saved"
                         }}", color = VoTextMuted, fontSize = 11.sp)
-                        SelectionContainer {
-                            Text(page.extractedText?.takeIf { it.isNotEmpty() }
-                                ?: "No saved page text is available to preview.",
-                                color = VoTextPrimary, fontSize = 13.sp)
-                        }
+                        Text(page.extractedText?.takeIf { it.isNotEmpty() }
+                            ?: "No saved page text is available to preview.",
+                            color = VoTextPrimary, fontSize = 13.sp)
                 }
                 TextButton(onClick = onDismiss) { Text("Back to pages", color = VoAccentBlue) }
             }

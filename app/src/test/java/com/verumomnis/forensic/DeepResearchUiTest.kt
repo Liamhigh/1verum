@@ -46,7 +46,7 @@ class DeepResearchUiTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
 
     private val shotsDir: File
-        get() = File(System.getProperty("deepResearchShotsDir") ?: File(app.cacheDir, "deep-research-shots").absolutePath)
+        get() = File((System.getenv("DEEP_RESEARCH_SHOTS_DIR")?.takeIf { it.isNotBlank() } ?: System.getProperty("deepResearchShotsDir")) ?: File(app.cacheDir, "deep-research-shots").absolutePath)
             .apply { mkdirs() }
 
     @Before

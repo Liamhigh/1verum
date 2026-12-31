@@ -405,6 +405,10 @@ object DocumentSealer {
                 doc.protect(policy)
                 ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
             }
+            // Readable without the password, and part of the delivered bytes.
+            finalBytes = PasswordRequest.markLocked(
+                finalBytes, sealId, java.time.Instant.ofEpochMilli(options.timestampMs)
+            )
         }
 
         return SealedDocument(

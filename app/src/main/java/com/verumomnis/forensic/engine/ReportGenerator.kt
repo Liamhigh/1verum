@@ -110,7 +110,7 @@ object ReportGenerator {
             appendLine("externally sourced and NOT part of the cryptographic seal above.")
             appendLine()
             judicialFindings.forEach { c ->
-                appendLine("${c.contradictionId} [${c.severity}] ${c.category} / ${c.type} — Respondent: ${c.respondent}")
+                appendLine("${c.contradictionId} ${c.category} / ${c.type} — Respondent: ${c.respondent}")
                 appendLine("   Claim A: \"${c.claimA.text}\"")
                 appendLine("            (${c.claimA.source})")
                 appendLine("   Claim B: \"${c.claimB.text}\"")
@@ -432,7 +432,7 @@ object ReportGenerator {
             }
             appendLine()
         }
-        appendLine("10. NINE-BRAIN VERDICTS")
+        appendLine("10. NINE-BRAIN RESULTS")
         findings.brainVerdicts.forEach { (brain, verdict) -> appendLine("   $brain: $verdict") }
         if (findings.rndValidation.isNotEmpty()) {
             appendLine("   R&D (B9) notes:")

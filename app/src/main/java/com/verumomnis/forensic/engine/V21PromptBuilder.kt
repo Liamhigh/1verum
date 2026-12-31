@@ -1,6 +1,7 @@
 package com.verumomnis.forensic.engine
 
 import com.verumomnis.forensic.core.ConstitutionalPrompt
+import com.verumomnis.forensic.core.StandardV2Prompt
 import com.verumomnis.forensic.core.V21ReportPrompt
 import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult
 import com.verumomnis.forensic.model.ForensicFindings
@@ -100,6 +101,7 @@ data class V21MatterEvidence(
             appendLine("SEAL_IDS: $sealIdsStr")
             appendLine("RECORD_PAIRS: $pairsStr")
             appendLine("RECORD_SOURCE: $sourceStr")
+            appendLine("PARTY_NAMES: each party is called by the name the record itself uses; role as stated on the page")
             appendLine("JURISDICTIONS: $jurStr")
             appendLine("REGISTRAR_QUERIES: ${registrarQueries.ifBlank { "none in the record" }}")
             appendLine("REQUESTED_NOT_PRODUCED: $reqStr")
@@ -141,21 +143,24 @@ data class V21MatterEvidence(
     }
 }
 
-/** Builds the task prompt: 10-word core directive + verbatim v2.1 prompt + boundary overlay + §12 config + anchored bundle. */
+/**
+ * Builds the report-writing task prompt under AI and Forensic Engine Standard v2.0 (seal VO-98209308AC65):
+ * the section 12 system instruction, Part Two sections 12-20 verbatim as read-only context, the filled
+ * matter block (section 19), then the anchored bundle. Replaces the retired v2.1 assembly; the v2.1 text in
+ * [V21ReportPrompt] and its asset are kept only as a historical record.
+ */
 object V21PromptBuilder {
     const val DEFAULT_MAX_EVIDENCE_CHARS = 28_000
 
     fun buildPrompt(evidence: V21MatterEvidence, maxEvidenceChars: Int = DEFAULT_MAX_EVIDENCE_CHARS): String = buildString {
         appendLine("10-WORD SYSTEM DIRECTIVE (Constitution v8.0 Directive 14): ${ConstitutionalPrompt.coreDirective()}")
         appendLine()
-        appendLine("=== VERBATIM SEALED SYSTEM PROMPT v2.1 (seal ${V21ReportPrompt.SEAL_ID}; text SHA-256 ${V21ReportPrompt.PROMPT_TEXT_SHA256}) ===")
-        appendLine(V21ReportPrompt.SYSTEM_PROMPT.trimEnd())
-        appendLine("=== END OF VERBATIM v2.1 PROMPT TEXT ===")
+        appendLine("SYSTEM INSTRUCTION (Standard v2.0 section 12): ${StandardV2Prompt.SYSTEM_INSTRUCTION}")
         appendLine()
-        appendLine(V21ReportPrompt.BOUNDARY_OVERLAY)
-        appendLine("- Template bracket examples in section 12 above are format examples only. Use only the filled values in the configuration block below and citations present on record pages or in the verified statute list.")
+        append(StandardV2Prompt.reportContext())
+        appendLine("- Template bracket examples in section 19 above are format examples only. Use only the filled values in the matter block below and citations present on record pages or in the verified statute list.")
         appendLine()
-        appendLine("=== FILLED PER-MATTER CONFIGURATION BLOCK (section 12) ===")
+        appendLine("=== FILLED MATTER BLOCK (Standard v2.0 section 19) ===")
         appendLine(evidence.configBlock())
         appendLine()
         appendLine("=== VERIFIED STATUTE TABLE (engine-verified current provisions for screening; application left to tribunal) ===")

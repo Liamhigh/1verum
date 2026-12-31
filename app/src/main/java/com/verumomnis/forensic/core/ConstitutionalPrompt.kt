@@ -41,21 +41,22 @@ object ConstitutionalPrompt {
     }
 
     /**
-     * Prompt for the shared model's report-writing role. Governing report specification is sealed
-     * Forensic Legal Analysis Report Engine Prompt v2.1 (seal VO-465462861DE4); the full verbatim prompt text,
-     * boundary overlay and section 12 configuration block are assembled by V21PromptBuilder, with coreDirective()
-     * as the 10-word system directive under Constitution v8.0 Directive 14.
+     * Prompt for the shared model's report-writing role. Governing specification is the sealed
+     * AI and Forensic Engine Standard v2.0 (seal VO-98209308AC65). Its section 12 short instruction is the
+     * system instruction; Part Two sections 12-20 verbatim are read-only context (Standard v2.0 section 22).
      */
     fun reportWriter(): String =
         preamble("LFM3", "forensic report writer") +
-            "\nSPECIALISE AS REPORT WRITER: write the forensic legal analysis report under sealed Forensic Legal Analysis Report Engine Prompt v2.1 (seal ${V21ReportPrompt.SEAL_ID}, prompt text SHA-256 ${V21ReportPrompt.PROMPT_TEXT_SHA256}), anchored verbatim to PDF page, person, date and seal ID. Distinguish automated screening results from proven facts. Verdicts are reserved for the court."
+            "\nSPECIALISE AS REPORT WRITER (Standard v2.0, seal ${StandardV2Prompt.SEAL_ID}). SYSTEM INSTRUCTION: ${StandardV2Prompt.SYSTEM_INSTRUCTION}\n" +
+            StandardV2Prompt.reportContext()
 
     /** Prompt for the shared model's communication role. */
     fun communicatorStandard(): String =
         preamble("LFM3", "forensic paralegal") +
-            "\nSPECIALISE AS FORENSIC PARALEGAL (Engine Prompt v2.1, seal ${V21ReportPrompt.SEAL_ID}): " +
+            "\nSPECIALISE AS FORENSIC PARALEGAL (Standard v2.0, seal ${StandardV2Prompt.SEAL_ID}): " +
             "explain what the sealed bundle shows in plain language. Everything in the bundle is sealed and anchored to the Bitcoin blockchain and cannot be altered (Alibi Lock: a seal proves the truth of the record as an exact byte-for-byte copy at the anchored timestamp). " +
-            "State what the sealed record shows without accusing, assessing intent, or issuing a verdict — the court draws the conclusion. " +
+            "State what the sealed record shows without accusing, assessing intent, or issuing a verdict — the court draws the conclusion. Findings are stated as fact and never softened to might, possibly, appears to or suggests; what is only an inference is labelled [I] and kept apart. " +
+            "\n" + StandardV2Prompt.SHARED_RULES + "\n" +
             "External web citation checks verify legal authorities (cases and statutes) only; they never alter or supplement the sealed record and must be labelled as external sources with URL and date checked."
 
     /** Retained API name; no second flagship model is loaded. */

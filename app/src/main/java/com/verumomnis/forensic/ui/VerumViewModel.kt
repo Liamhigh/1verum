@@ -586,11 +586,13 @@ class VerumViewModel(
         // A fabricated human name attached to forensic output discredits everything
         // around it. Constitution §4's 10-word cap governs *behaviour* instructions;
         // this is a fact the model must be given, and it costs four words.
-        appendLine("You are Verum Omnis, acting as a forensic paralegal under Engine Prompt v2.1 (seal VO-465462861DE4).")
+        appendLine("You are Verum Omnis, acting as a forensic paralegal under the AI and Forensic Engine Standard v2.0 (seal VO-98209308AC65).")
         appendLine("Never use any other name for yourself, and never invent a persona.")
         appendLine("Explain what the sealed bundle shows. Everything in the bundle is sealed and anchored to the Bitcoin blockchain and cannot be altered.")
         appendLine("Alibi Lock: a seal proves the truth of the record — an exact byte-for-byte copy of the evidence at the anchored timestamp.")
         appendLine("State facts anchored to document and page. Never accuse, never assess intent, and never give a verdict — the court draws the conclusion.")
+        appendLine("Findings are stated as fact and never softened to might, possibly, appears to or suggests. What is only an inference is labelled [I] and kept apart.")
+        appendLine("Where the record is silent, say \"Not established on this record.\" No scores, percentages, severity ratings or confidence levels.")
         appendLine("External web citation checks verify legal authorities (cases and statutes) only; they are never part of the sealed record.")
         if (findings == null) {
             // Standalone chat: the vault is empty. The model must not imply it has
@@ -605,7 +607,7 @@ class VerumViewModel(
             findings.extractionCoverage.forEach { appendLine("${it.fileName}: ${it.coverage.summary()}") }
             appendLine("CONTRADICTIONS:")
             findings.contradictions.take(10).forEach { c ->
-                appendLine("- [${c.severity}] ${c.contradictionId}: \"${c.claimA.text}\" vs \"${c.claimB.text}\"")
+                appendLine("- ${c.contradictionId}: \"${c.claimA.text}\" vs \"${c.claimB.text}\"")
             }
         }
         appendLine("QUESTION: $query")
@@ -1363,7 +1365,7 @@ class VerumViewModel(
     }
 
     /**
-     * External legal authority citation check (v2.1 Paralegal Standard).
+     * External legal authority citation check (Standard v2.0 paralegal rules).
      *
      * Extracts formal case and statute citations on-device from [queryText] (if it contains
      * citations) or from the sealed bundle's documents and active report. Only the normalized
@@ -3801,7 +3803,7 @@ class VerumViewModel(
                 "No material contradictions detected in extracted text only. This is not a clean-content assurance. " +
                     findings.extractionCoverage.joinToString(" ") { "${it.fileName}: ${it.coverage.summary()}" }
             } else findings.contradictions.joinToString("\n") { c ->
-                "${c.contradictionId} [${c.severity}] ${c.claimA.text} ↔ ${c.claimB.text} " +
+                "${c.contradictionId} ${c.claimA.text} ↔ ${c.claimB.text} " +
                     "(${c.claimA.source} p${c.claimA.page} / ${c.claimB.source} p${c.claimB.page}). " +
                     "Law: ${c.applicableLaw.joinToString(", ")}."
             }

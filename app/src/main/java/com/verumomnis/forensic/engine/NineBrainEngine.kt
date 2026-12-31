@@ -92,7 +92,7 @@ object NineBrainEngine {
             "B6-Financial" to "${financial?.flaggedAnomalies?.size ?: 0} ANOMALY INDICATORS · ${financial?.reviewObservations?.size ?: 0} REVIEW OBSERVATIONS",
             "B7-LegalMapping" to "${legalMappings.count { it.contains(" — Official source: ") }} OFFICIAL-SOURCE MAPPINGS · ${legalMappings.count { it.startsWith("Source-cited law") }} UNVERIFIED SOURCE CITATIONS",
             "B8-Audio" to audioVerdict(audio, audioAnalysis),
-            "B9-Guardian" to when {
+            "B9-Research and Development" to when {
                 guardianAssessment.hardStopRequired -> "HARD STOP"
                 guardianAssessment.violations.isNotEmpty() -> "${guardianAssessment.violations.size} VIOLATIONS"
                 else -> "${guardianAssessment.notes.size} NOTES"

@@ -169,9 +169,39 @@ class DocumentSealFlowTest {
         assertNotNull(state.sealResult)
         assertTrue(state.websiteSealedFile!!.isFile)
         assertEquals("original-sealed.pdf", state.websiteSealedFile!!.name)
-        val sharedUri = FileProvider.getUriForFile(
-            app, "${app.packageName}.fileprovider", state.websiteSealedFile!!
+        // PR #53: the vault file itself is not exposed. Only a copy staged by
+        // SealedExportGateway, inside cache/share-sealed/, can be shared.
+        val vaultUri = runCatching {
+            FileProvider.getUriForFile(
+                app, "${app.packageName}.fileprovider", state.websiteSealedFile!!
+            )
+        }
+        assertTrue("Vault sealed file must not be exposed by FileProvider", vaultUri.isFailure)
+        // This workflow fixture is not a real sealed PDF, so the gateway must refuse it.
+        val fixtureDecision = com.verumomnis.forensic.seal.SealedExportGateway.prepareForExport(
+            context = app,
+            sourceFile = state.websiteSealedFile!!
         )
+        assertTrue(fixtureDecision.toString(), fixtureDecision is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked)
+        PDFBoxResourceLoader.init(app)
+        val realSource = javaClass.classLoader!!.getResourceAsStream("website-cover-qr/sample-evidence.pdf")!!.use { it.readBytes() }
+        val realSealed = DocumentSealer.seal(
+            realSource,
+            DocumentSealer.SealOptions(timestampMs = now.toEpochMilli(), anchorToBlockchain = false, originalName = "original.pdf")
+        ).sealedPdf
+        val realFile = java.io.File(app.filesDir, "vault/reports/sealed/real-original-sealed.pdf").apply {
+            parentFile!!.mkdirs()
+            writeBytes(realSealed)
+        }
+        val staged = com.verumomnis.forensic.seal.SealedExportGateway.prepareForExport(
+            context = app,
+            sourceFile = realFile
+        )
+        assertTrue(staged.toString(), staged is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed)
+        val allowed = staged as com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed
+        assertEquals("share-sealed", allowed.stagedFile.parentFile!!.name)
+        assertTrue(allowed.stagedFile.readBytes().contentEquals(realSealed))
+        val sharedUri = allowed.uri
         // Robolectric starts with an empty MIME registry; Android includes PDF.
         shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("pdf", "application/pdf")
         assertEquals("application/pdf", app.contentResolver.getType(sharedUri))
@@ -179,7 +209,7 @@ class DocumentSealFlowTest {
             sharedUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
         )!!.use { cursor ->
             assertTrue(cursor.moveToFirst())
-            assertEquals(state.websiteSealedFile!!.name, cursor.getString(0))
+            assertEquals(allowed.stagedFile.name, cursor.getString(0))
         }
         assertEquals(0, extractionCalls.get())
         assertFalse(state.sealForensicRequested)

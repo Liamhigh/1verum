@@ -105,7 +105,7 @@ private fun ScanSet.matches(filter: VaultFilter): Boolean = when (filter) {
  */
 @Composable
 fun VaultRedesignScreen(
-    sets: List<ScanSet>,
+    allSets: List<ScanSet>,
     onOpenArtifact: (VaultArtifact) -> Unit,
     onDeleteSet: (ScanSet) -> Unit,
     onEmptyVault: () -> Unit,
@@ -123,6 +123,15 @@ fun VaultRedesignScreen(
     var confirmEmpty by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
     var viewingArchivedChat by remember { mutableStateOf<com.verumomnis.forensic.chat.ArchivedChatSession?>(null) }
+    // An archived chat is stored both as a sealed chat_archive_*.pdf and as an archived-chat entry.
+    // Show it once, as the archived-chat row, instead of listing the same seal a second time.
+    val sets = remember(allSets, archivedChats) {
+        val archivedSealIds = archivedChats.map { it.sealId }.filter { it.isNotBlank() }.toSet()
+        allSets.filterNot { set ->
+            set.artifacts.isNotEmpty() && set.artifacts.all { it.fileName.startsWith("chat_archive_") } &&
+                archivedSealIds.any { id -> set.artifacts.any { it.fileName.contains(id) } }
+        }
+    }
 
     val filteredChats = archivedChats.filter { chat ->
         query.isBlank() ||

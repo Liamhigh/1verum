@@ -215,7 +215,7 @@ class ChatPlusEmailArchiveUiTest {
         compose.setContent {
             VerumOmnisTheme {
                 VaultRedesignScreen(
-                    sets = emptyList(),
+                    allSets = emptyList(),
                     onOpenArtifact = {},
                     onDeleteSet = {},
                     onEmptyVault = {},

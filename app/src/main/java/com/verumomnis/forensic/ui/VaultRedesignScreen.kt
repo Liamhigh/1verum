@@ -79,7 +79,8 @@ private enum class VaultFilter(val label: String) {
     EVIDENCE("Sealed evidence"),
     REPORTS("Reports"),
     CERTIFICATES("Certificates"),
-    TIMESTAMPS("Timestamp proofs")
+    TIMESTAMPS("Timestamp proofs"),
+    ARCHIVED_CHATS("Archived chats")
 }
 
 private fun ScanSet.matches(filter: VaultFilter): Boolean = when (filter) {
@@ -89,6 +90,7 @@ private fun ScanSet.matches(filter: VaultFilter): Boolean = when (filter) {
         artifacts.any { it.kind == VaultArtifact.Kind.REPORT || it.kind == VaultArtifact.Kind.FINDINGS }
     VaultFilter.CERTIFICATES -> artifacts.any { it.kind == VaultArtifact.Kind.SEAL_CERTIFICATE }
     VaultFilter.TIMESTAMPS -> artifacts.any { it.kind == VaultArtifact.Kind.TIMESTAMP_PROOF }
+    VaultFilter.ARCHIVED_CHATS -> false
 }
 
 /**
@@ -109,21 +111,35 @@ fun VaultRedesignScreen(
     onRetryReportPdf: (String) -> Unit = {},
     reportPdfError: String = "",
     reportPdfGenerating: Boolean = false,
-    onShareArtifact: (VaultArtifact) -> Unit = onOpenArtifact
+    onShareArtifact: (VaultArtifact) -> Unit = onOpenArtifact,
+    archivedChats: List<com.verumomnis.forensic.chat.ArchivedChatSession> = emptyList(),
+    onOpenArchivedChatPdf: (com.verumomnis.forensic.chat.ArchivedChatSession) -> Unit = {},
+    onShareArchivedChatPdf: (com.verumomnis.forensic.chat.ArchivedChatSession) -> Unit = {}
 ) {
     var filter by remember { mutableStateOf(VaultFilter.ALL) }
     var query by remember { mutableStateOf("") }
     var confirmEmpty by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
+    var viewingArchivedChat by remember { mutableStateOf<com.verumomnis.forensic.chat.ArchivedChatSession?>(null) }
 
+    val filteredChats = archivedChats.filter { chat ->
+        query.isBlank() ||
+            chat.title.contains(query, ignoreCase = true) ||
+            chat.sealId.contains(query, ignoreCase = true)
+    }
     val counts = VaultFilter.entries.associateWith { category ->
-        if (category == VaultFilter.ALL) sets.size else sets.count { it.matches(category) }
+        when (category) {
+            VaultFilter.ALL -> sets.size + archivedChats.size
+            VaultFilter.ARCHIVED_CHATS -> archivedChats.size
+            else -> sets.count { it.matches(category) }
+        }
     }
     val filtered = sets.filter { it.matches(filter) && VaultLabels.matches(it, query) }
+    val showChatsInList = filter == VaultFilter.ARCHIVED_CHATS || (filter == VaultFilter.ALL && filteredChats.isNotEmpty())
 
     Box(modifier = Modifier.fillMaxSize().background(VoBackground)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            VaultHeader(count = sets.size)
+            VaultHeader(count = sets.size + archivedChats.size)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -173,7 +189,7 @@ fun VaultRedesignScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (filtered.isEmpty()) {
+                if (filtered.isEmpty() && (!showChatsInList || filteredChats.isEmpty())) {
                     Box(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
                         contentAlignment = Alignment.Center
@@ -226,6 +242,15 @@ fun VaultRedesignScreen(
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (showChatsInList) {
+                            items(filteredChats, key = { "chat:" + it.sessionId }) { session ->
+                                ArchivedChatVaultRow(
+                                    session = session,
+                                    onOpenReadOnly = { viewingArchivedChat = session },
+                                    onShareSealedPdf = { onShareArchivedChatPdf(session) }
+                                )
+                            }
+                        }
                         items(filtered, key = { it.id }) { set ->
                             ScanSetRow(
                                 set = set,
@@ -240,6 +265,15 @@ fun VaultRedesignScreen(
                         }
                     }
                 }
+            }
+
+            viewingArchivedChat?.let { session ->
+                ArchivedChatViewerDialog(
+                    session = session,
+                    onDismiss = { viewingArchivedChat = null },
+                    onOpenSealedPdf = { onOpenArchivedChatPdf(session) },
+                    onShareSealedPdf = { onShareArchivedChatPdf(session) }
+                )
             }
 
             // Fixed bottom action bar outside LazyColumn: never covers documents and never steals list height.
@@ -610,4 +644,53 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
     bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
     else -> "$bytes B"
+}
+
+
+@Composable
+private fun ArchivedChatVaultRow(
+    session: com.verumomnis.forensic.chat.ArchivedChatSession,
+    onOpenReadOnly: () -> Unit,
+    onShareSealedPdf: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(VoPanel)
+            .border(1.dp, VoGold.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onOpenReadOnly)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                "ARCHIVED CHAT · SEALED PDF",
+                color = VoGold,
+                fontFamily = JetBrainsMono,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                session.title,
+                color = VoHeading,
+                fontFamily = Cormorant,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Seal " + session.sealId + " · " + session.archivedAtSast + " · " + session.messageCount + " message(s)",
+                color = VoTextMuted,
+                fontFamily = SourceSans,
+                fontSize = 11.sp
+            )
+        }
+        IconButton(onClick = onShareSealedPdf) {
+            Icon(Icons.Filled.Share, contentDescription = "Share sealed chat archive", tint = VoGold)
+        }
+    }
 }

@@ -54,6 +54,9 @@ class MainActivity : ComponentActivity() {
 
         // The shared model is installed by VerumViewModel after its storage check;
         // do not open a second native copy here.
+        // Handle incoming ACTION_SEND share intents from Gmail / mail apps / file managers.
+        handleIncomingShareIntent(intent)
+
         // The story intro is shown on first run only.
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val storySeen = prefs.getBoolean(KEY_STORY_SEEN, false)
@@ -73,10 +76,41 @@ class MainActivity : ComponentActivity() {
                     onExportEmail = { email -> runCatching { pdfExporter.share(pdfExporter.exportEmail(email)) } },
                     onReadConstitution = ::openConstitution,
                     onStorySeen = { prefs.edit().putBoolean(KEY_STORY_SEEN, true).apply() },
-                    initialScreen = if (intent.getBooleanExtra("open_evidence_vault", false)) "VAULT"
+                    initialScreen = if (isIncomingShareIntent(intent)) "CHAT"
+                        else if (intent.getBooleanExtra("open_evidence_vault", false)) "VAULT"
                         else if (storySeen) "LANDING" else "STORY"
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun isIncomingShareIntent(intent: Intent?): Boolean =
+        intent?.action == Intent.ACTION_SEND
+
+    @Suppress("DEPRECATION")
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val streamUri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+        if (streamUri != null) {
+            viewModel.ingestIncomingUri(this, streamUri, sourceLabel = "Shared from external app")
+            return
+        }
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        if (!sharedText.isNullOrBlank()) {
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            val sender = intent.getStringArrayExtra(Intent.EXTRA_EMAIL)?.firstOrNull()
+            viewModel.ingestPastedOrSharedEmail(
+                text = sharedText,
+                subject = subject,
+                sender = sender,
+                sourceLabel = "Shared from mail app"
+            )
         }
     }
 

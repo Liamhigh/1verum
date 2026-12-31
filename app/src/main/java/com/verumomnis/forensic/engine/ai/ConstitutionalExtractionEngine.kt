@@ -300,7 +300,7 @@ object ConstitutionalExtractionEngine {
             }
             val states = FindingStates(
                 engineState = STATUS_ENGINE_ACCEPTED,
-                constitutionalState = if (isVerified) STATUS_VERIFIED else STATUS_PENDING,
+                constitutionalState = if (isVerified && review?.verdict == "PASS") STATUS_VERIFIED else STATUS_PENDING,
                 materialityState = if (isVerified && review != null && review.legallyMaterial && review.legalReferences.all(::completeLegalReference)) STATUS_MATERIAL else MATERIALITY_NOT_ATTESTED
             )
             findings += Finding(

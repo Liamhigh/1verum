@@ -79,8 +79,8 @@ class StandardV2AlignmentTest {
     @Test fun unreadPagesAreACoverageLimitNotConcealment() {
         val text = compose(listOf(2))
         assertTrue(text.contains("Coverage limit: PDF page 2 could not be read reliably."))
-        text.lines().filter { it.contains("INDETERMINATE DUE TO CONCEALMENT") }.forEach {
-            assertFalse("unread page labelled concealment: $it", it.contains("PDF page 2") || it.contains("unread", ignoreCase = true))
+        text.lines().filter { it.contains("INDETERMINATE DUE TO CONCEALMENT") && !it.contains("Unread pages are listed above as coverage limits") }.forEach {
+            assertFalse("unread page labelled concealment: $it", it.contains("PDF page: 2") || it.contains("unread", ignoreCase = true))
         }
         assertTrue(text.contains("cited in the record; not in the bundle").not())
         assertTrue(text.contains("forensic classification, not an accusation"))

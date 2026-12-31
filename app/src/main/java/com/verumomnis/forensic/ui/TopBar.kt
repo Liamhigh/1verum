@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
@@ -28,22 +30,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.R
-import com.verumomnis.forensic.ui.theme.Cormorant
 import com.verumomnis.forensic.ui.theme.JetBrainsMono
 import com.verumomnis.forensic.ui.theme.VoBackground
 import com.verumomnis.forensic.ui.theme.VoAccentBlue
 import com.verumomnis.forensic.ui.theme.VoBlueBorder
-import com.verumomnis.forensic.ui.theme.VoHeading
 import com.verumomnis.forensic.ui.theme.VoTextMuted
 
 /**
  * Shared Verum Omnis top bar, mirroring the verumglobal.foundation site header:
- * circular logo badge, gold serif "VERUM OMNIS" wordmark, the current screen title
+ * the Verum Omnis logo lockup, the current screen title
  * as a letter-spaced mono label, and a hairline rule separating it from content.
  *
  * The bar owns the status-bar inset ([windowInsetsPadding]) because the app runs
@@ -78,36 +77,20 @@ fun VerumTopBar(
             } else {
                 Spacer(Modifier.width(12.dp))
             }
-            // The globe travels with the wordmark on every screen — it is the mark
-            // people recognise from verumglobal.foundation, and dropping it on
-            // back-arrow screens made chat look like a different product. It was
-            // dropped because badge + wordmark + two trailing actions truncated the
-            // wordmark to "VERUM O…"; the badge and its gap are tightened here to
-            // buy that width back rather than sacrificing the mark.
-            Image(
-                painter = painterResource(R.drawable.vo_badge),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-            )
-            Spacer(Modifier.width(8.dp))
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                // White, as on the website and in the logo lockup. Gold is the CTA
-                // colour on both surfaces; spending it on the wordmark in the bar
-                // was the single biggest reason the app read as a different brand.
-                Text(
-                    "VERUM OMNIS",
-                    fontFamily = Cormorant,
-                    fontWeight = FontWeight.Bold,
-                    color = VoHeading,
-                    fontSize = 15.sp,
-                    letterSpacing = 0.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                // The same logo lockup used by the website and Fraud Firewall headers.
+                Image(
+                    painter = painterResource(R.drawable.vo_banner),
+                    contentDescription = "VERUM OMNIS",
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .height(40.dp)
+                        .aspectRatio(877f / 368f, matchHeightConstraintsFirst = true)
+                        .clip(RoundedCornerShape(4.dp))
                 )
                 // The subtitle names the screen. On chat the screen *is* "Verum
                 // Omnis", so it rendered the brand twice, one above the other,

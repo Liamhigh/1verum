@@ -1839,6 +1839,7 @@ class VerumViewModel(
                     identityPublishedInQr = includeInQr,
                     identity = identity,
                     gps = gps?.let { "${it.latitude}, ${it.longitude}" },
+                    gpsAccuracyM = gps?.accuracy?.takeIf { it > 0 }?.let { Math.round(it).toInt() },
                     device = device,
                     otsAccepted = proof != null,
                     otsDigest = if (proof != null) deliveredSha256 else null,
@@ -2017,7 +2018,7 @@ class VerumViewModel(
                         identity = sealIdentity,
                         gpsLat = gps?.latitude?.toString(),
                         gpsLng = gps?.longitude?.toString(),
-                        gpsAccuracyM = gps?.accuracy?.toInt(),
+                        gpsAccuracyM = gps?.accuracy?.takeIf { it > 0 }?.let { Math.round(it).toInt() },
                         device = device,
                         originalName = originalName,
                         anchorToBlockchain = false,
@@ -2525,11 +2526,12 @@ class VerumViewModel(
                         identity = sealIdentity,
                         gpsLat = gps?.latitude?.toString(),
                         gpsLng = gps?.longitude?.toString(),
-                        gpsAccuracyM = gps?.accuracy?.toInt(),
+                        gpsAccuracyM = gps?.accuracy?.takeIf { it > 0 }?.let { Math.round(it).toInt() },
                         device = device,
                         originalName = name,
                         anchorToBlockchain = false,
                         password = password,
+                        assembledBundle = isBundle,
                         includeIdentityAndGpsInQr = includeInQr
                     )
                 )

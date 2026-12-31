@@ -1,6 +1,11 @@
 package com.verumomnis.forensic.ui
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
@@ -122,6 +127,8 @@ fun VerifyDocumentScreen(
         Spacer(Modifier.height(20.dp))
 
         HowItWorksCard()
+        Spacer(Modifier.height(20.dp))
+        ReceiptFactsCard()
         Spacer(Modifier.height(24.dp))
         VoSealFooter()
     }
@@ -217,5 +224,68 @@ private fun openVerificationHub(context: Context, onFailure: () -> Unit = {}) {
     result.exceptionOrNull()?.let { error ->
         Log.w("VerumVerify", "Could not open the Verification Hub in a browser", error)
         onFailure()
+    }
+}
+
+/**
+ * Loads an .ots receipt and shows the timestamp facts in it. It gives no verdict
+ * on any document; that check stays at the Verification Hub.
+ */
+@Composable
+private fun ReceiptFactsCard() {
+    val context = LocalContext.current
+    var receipt by remember { mutableStateOf<ByteArray?>(null) }
+    var facts by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            receipt = bytes
+            facts = if (bytes == null) "The receipt could not be read." else ""
+            busy = bytes != null
+        }
+    }
+    LaunchedEffect(receipt) {
+        val bytes = receipt ?: return@LaunchedEffect
+        facts = withContext(Dispatchers.IO) {
+            runCatching { com.verumomnis.forensic.seal.ReceiptFacts.describe(bytes, checkNetwork = true) }
+                .getOrDefault("The receipt could not be read.")
+        }
+        busy = false
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(VoPanel, RoundedCornerShape(16.dp))
+            .border(1.dp, VoBorder, RoundedCornerShape(16.dp))
+            .padding(20.dp)
+    ) {
+        Text(
+            "Read an OpenTimestamps receipt",
+            fontFamily = Cormorant,
+            fontWeight = FontWeight.Medium,
+            fontSize = 20.sp,
+            color = VoGold
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Open a .ots receipt to see the digest it commits to and whether its Bitcoin block is confirmed. " +
+                "This does not judge a document.",
+            color = VoTextMuted,
+            fontSize = 13.sp,
+            lineHeight = 20.sp
+        )
+        Spacer(Modifier.height(12.dp))
+        VerumSecondaryButton(
+            label = if (busy) "Reading receipt…" else "Choose an .ots receipt",
+            onClick = { picker.launch(arrayOf("*/*")) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (facts.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(facts, fontFamily = JetBrainsMono, fontSize = 11.sp, color = VoTextPrimary, lineHeight = 17.sp)
+        }
     }
 }

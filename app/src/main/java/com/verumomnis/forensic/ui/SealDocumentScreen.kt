@@ -624,7 +624,7 @@ private fun SealingModeSelector(selected: String, onSelect: (String) -> Unit) {
         ModeCard(
             icon = Icons.Filled.Search,
             title = "Seal document with forensic report",
-            body = "Everything above, plus Hybrid Protocol analysis: AI as paralegal under Constitution v8.0 reads the sealed input, the deterministic engine verifies quotations and file structure, and human review completes findings. Content stays on your device.",
+            body = "Everything above, plus a forensic report. The engine checks the wording of every page it can read and the structure of the file, on this phone, and human review completes the findings. After that you can give the sealed document to another AI for a full written report, if you choose to.",
             active = selected == "forensic",
             onClick = { onSelect("forensic") }
         )
@@ -790,7 +790,8 @@ internal fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
             if (state.sealAiNote.isNotBlank()) {
                 Text(
                     state.sealAiNote,
-                    color = VoRedText, fontSize = 13.sp, lineHeight = 19.sp
+                    color = if (state.sealAiNote == ForensicReportWorker.NOTE_AI_OFF) VoTextPrimary else VoRedText,
+                    fontSize = 13.sp, lineHeight = 19.sp
                 )
                 Spacer(Modifier.height(10.dp))
             }

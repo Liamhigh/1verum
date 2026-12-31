@@ -209,6 +209,7 @@ No confirmed critical bugs at this time.
 - **Status:** FIXED
 - **Description of the faults:** While the on-device AI model (about 1 GB) downloaded, the report card showed one fixed sentence and a bar held at 72%. A failed download left no word on the finished report. The download ran on mobile data without asking, and the Settings button could write to the same file as the automatic download.
 - **Fix description:** The report card and Settings show the percentage and the size, or the reason for a failure. On a connection the phone counts as mobile data (`ModelDownloadPolicy`) the download waits for Wi-Fi, for a yes, or for the person to make the report without the AI; a report waits at most 30 minutes. A report tries a dropped download three more times. A report made without the AI says so, with the reason. Every download goes through `ModelAutoProvisioner`.
+- **Later decision (founder, 31 December 2026):** the AI on the phone is optional and off until it is turned on in Settings (`SettingsRepository.phoneAiEnabled`). While it is off nothing is downloaded, loaded or waited for.
 - **Tests:** `ModelAutoProvisionerTest`, `SimpleSealingScreenshotTest`, `ProtocolReportWorkerIntegrationTest`
 - **Date resolved:** 2026-12-31
 

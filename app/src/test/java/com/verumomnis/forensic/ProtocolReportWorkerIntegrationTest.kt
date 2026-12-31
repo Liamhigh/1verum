@@ -87,9 +87,11 @@ class ProtocolReportWorkerIntegrationTest {
 
     private fun workerWith(
         runtime: com.verumomnis.forensic.llm.Gemma3Runtime,
-        aiLimitMillis: Long = com.verumomnis.forensic.work.ReportAiRun.LIMIT_MILLIS
+        aiLimitMillis: Long = com.verumomnis.forensic.work.ReportAiRun.LIMIT_MILLIS,
+        phoneAiOn: Boolean = true
     ): Pair<ForensicReportWorker, EvidenceVault> {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        com.verumomnis.forensic.core.SettingsRepository(app).phoneAiEnabled = phoneAiOn
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         Gemma3RuntimeProvider.runtime = runtime
 
@@ -152,6 +154,7 @@ class ProtocolReportWorkerIntegrationTest {
                     },
                     anchorReport = { offlineAnchor },
                     ensureAiModel = {
+                        assertTrue("the AI model is not looked for when it is turned off", phoneAiOn)
                         com.verumomnis.forensic.engine.llm.ModelProvisionOutcome(
                             false,
                             com.verumomnis.forensic.engine.llm.ModelProvisionStatus(
@@ -164,6 +167,18 @@ class ProtocolReportWorkerIntegrationTest {
                 )
             }).build()
         return worker to vault
+    }
+
+    @Test
+    fun withThePhonesAiTurnedOffTheEngineMakesTheReportAndSaysSo() = runBlocking {
+        val (worker, _) = workerWith(com.verumomnis.forensic.llm.UnavailableGemma3Runtime, phoneAiOn = false)
+        val result = worker.doWork()
+        assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+        assertEquals(ForensicReportWorker.NOTE_AI_OFF, result.outputData.getString(ForensicReportWorker.OUTPUT_AI_NOTE))
+        val text = com.tom_roush.pdfbox.pdmodel.PDDocument.load(File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!))
+            .use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
+        assertTrue(text, text.contains("none ran for this report (the AI on this phone is turned off)"))
+        assertTrue(text.contains("The verdict on any named person is reserved for the court."))
     }
 
     @Test

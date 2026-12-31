@@ -5,7 +5,7 @@
 - **System**: Verum Omnis Constitutional Forensic Platform
 - **Architecture**: Fifth Edition hybrid extraction, one shared on-device model
 - **Runtime**: llama.cpp `b11960` (`8642541b255bfb5dc39cd351a178be09013a55d6`)
-- **Updated**: 2026-12-21
+- **Updated**: 2026-12-31
 - **Authority**: `CONSTITUTION-v8.md`; the exact Constitution bytes are pinned by SHA-512
 
 This document describes the code as implemented. It does not invent device benchmarks or make a legal verdict part of AI output.
@@ -15,6 +15,8 @@ This document describes the code as implemented. It does not invent device bench
 Model inference is local. Evidence text is never sent silently to a cloud model. Network operations such as model download, judicial retrieval, and OpenTimestamps are separate, visible operations; they do not authorize uploading a sealed bundle.
 
 Humans collect and seal documents. The AI may read only authenticated, hash-bound source text from those sealed documents. Original file bytes remain in the encrypted vault. The AI cannot alter evidence, install rules, write the authoritative ledger, promote its own candidates, or supply its own structural-tamper proof.
+
+The on-device model is **optional and off by default** (founder's decision, 31 December 2026; `SettingsRepository.phoneAiEnabled`). While it is off nothing is downloaded or loaded, the forensic engine makes the report, and the report says that no AI took part. The person can instead hand the sealed document to an AI app of their choice (`OtherAiShare`); the app says first that the document leaves the phone, and sends nothing by itself.
 
 ## 2. One shared model
 

@@ -88,6 +88,10 @@ class ForensicReportWorker @JvmOverloads constructor(
         const val OUTPUT_AI_NOTE = "ai_note"
         const val STAGE_AI_MODEL = "On-device AI"
 
+        /** Not a fault: the person has not turned the phone's AI on. */
+        const val NOTE_AI_OFF = "The forensic engine made this report, from every page it could read. " +
+            "The AI on this phone is turned off, so no AI took part."
+
         private const val CHANNEL_ID = "forensic_report_progress"
         private const val CHANNEL_NAME = "Forensic report progress"
     }
@@ -214,7 +218,10 @@ class ForensicReportWorker @JvmOverloads constructor(
             }
 
             var aiNote: String? = null
-            if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
+            val phoneAiOn = com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.isTurnedOn(applicationContext)
+            if (!phoneAiOn && !com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
+                aiNote = NOTE_AI_OFF
+            } else if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
                 publish(STAGE_AI_MODEL, "Checking that the AI model is on this phone", 72)
                 val outcome = coroutineScope {
                     val watcher = launch {
@@ -245,7 +252,7 @@ class ForensicReportWorker @JvmOverloads constructor(
             }
             publish(
                 "Analysing evidence",
-                if (aiNote == null) "Running the on-device forensic checks" else "Running the forensic checks without the on-device AI",
+                if (aiNote == null || aiNote == NOTE_AI_OFF) "Running the forensic checks on every page" else "Running the forensic checks without the on-device AI",
                 73
             )
             // Workers may restart before an Activity exists. Use the same verified
@@ -257,7 +264,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     ruleRegistry.currentRules(), localRules.promotedRules()
                 )
             }
-            if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
+            if (phoneAiOn && !com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
                 com.verumomnis.forensic.llm.LlamaCppGemma3Runtime.discover(applicationContext.filesDir)?.let {
                     com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime = it
                 }
@@ -419,7 +426,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                         val m = (scan.constitutionalAiResult ?: scan.protocolExtractionResult)?.manifest?.modelId
                         when {
                             m.isNullOrBlank() || m == "UNAVAILABLE_ON_DEVICE_MODEL" ->
-                                "AI model: none ran for this report (no on-device model was available). The findings were produced by the deterministic forensic engine on this device. Evidence was processed on this device."
+                                "AI model: none ran for this report (" + (if (aiNote == NOTE_AI_OFF) "the AI on this phone is turned off" else "no on-device model was available") + "). The findings were produced by the deterministic forensic engine on this device. Evidence was processed on this device."
                             else ->
                                 "AI model: $m, run on this device. Evidence was processed on this device and was not sent off the device for analysis."
                         }

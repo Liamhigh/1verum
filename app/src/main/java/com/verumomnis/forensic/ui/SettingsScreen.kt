@@ -112,13 +112,27 @@ fun SettingsScreen(
 
         // Model Management
         if (state.models.isNotEmpty()) {
-            VoCard(title = "MODEL MANAGEMENT", icon = Icons.Filled.Settings) {
+            VoCard(title = "AI ON THIS PHONE (OPTIONAL)", icon = Icons.Filled.Settings) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "On-device models for this device:",
-                        color = VoTextMuted, fontSize = 12.sp
+                        "You do not need this. The forensic engine seals documents and makes its report without it, and " +
+                            "another AI can write the full report.\n\nTurn it on if you want an AI to read your documents and " +
+                            "answer in the chat without anything leaving this phone. It downloads about 1 GB, uses a lot of " +
+                            "memory, and can take 30 minutes or more for each report.",
+                        color = VoTextMuted, fontSize = 12.sp, lineHeight = 17.sp
                     )
-                    state.models.forEach { model ->
+                    if (state.sealForensicRunning) {
+                        Text("You can change this when the report being made is finished.", color = VoTextPrimary, fontSize = 12.sp)
+                    } else {
+                        ToggleSetting("Use the AI on this phone", state.phoneAiEnabled) { viewModel.setPhoneAi(it) }
+                    }
+                    if (!state.phoneAiEnabled && !state.sealForensicRunning && state.phoneAiBytes > 0) {
+                        SettingsActionLink(
+                            label = "Remove its files (frees ${com.verumomnis.forensic.engine.llm.ModelDownloadPolicy.megabytes(state.phoneAiBytes)})",
+                            onClick = { viewModel.removePhoneAiFiles() }
+                        )
+                    }
+                    if (state.phoneAiEnabled) state.models.forEach { model ->
                         val loaded = model.name in state.modelsLoaded
                         val progress = state.modelDownloadProgress[model.name]
                         Column(
@@ -154,18 +168,18 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Text(
-                        "The model is about 1 GB. It downloads by itself on Wi-Fi. On mobile data the app asks first.",
+                    if (state.phoneAiEnabled) Text(
+                        "It downloads by itself on Wi-Fi. On mobile data the app asks first.",
                         color = VoTextMuted, fontSize = 11.sp, lineHeight = 15.sp
                     )
-                    if (state.modelProvision.state == ModelProvisionStatus.State.WAITING_FOR_WIFI) {
+                    if (state.phoneAiEnabled && state.modelProvision.state == ModelProvisionStatus.State.WAITING_FOR_WIFI) {
                         SettingsActionLink(
                             label = "▶ Download now on mobile data",
                             onClick = { viewModel.useMobileDataForModel() }
                         )
                     }
-                    SettingsActionLink(
-                        label = "▶ Download & load models",
+                    if (state.phoneAiEnabled && state.modelsLoaded.isEmpty()) SettingsActionLink(
+                        label = "▶ Try the download again now",
                         onClick = { viewModel.downloadAndLoadModels() }
                     )
                 }
@@ -264,7 +278,7 @@ private fun ToggleSetting(label: String, checked: Boolean, onCheckedChange: (Boo
             onCheckedChange = onCheckedChange,
             colors = CheckboxDefaults.colors(
                 checkedColor = VoGold,
-                uncheckedColor = VoBorder
+                uncheckedColor = VoTextMuted
             )
         )
     }

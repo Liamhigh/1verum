@@ -232,6 +232,10 @@ data class UiState(
     /** What the on-device AI model is doing now, in words, wherever it was started from. */
     val modelProvision: com.verumomnis.forensic.engine.llm.ModelProvisionStatus =
         com.verumomnis.forensic.engine.llm.ModelProvisionStatus(),
+    /** The Settings switch for the AI on this phone. */
+    val phoneAiEnabled: Boolean = false,
+    /** What the AI's files take up on this phone. */
+    val phoneAiBytes: Long = 0,
     /** Set when the finished report was made without the on-device AI, with the reason. */
     val sealAiNote: String = "",
     val modelsLoaded: Set<String> = emptySet(),
@@ -427,6 +431,7 @@ class VerumViewModel(
      * like one that had none.
      */
     fun loadInstalledModels() {
+        if (!SettingsRepository(getApplication()).phoneAiEnabled) return
         val models = _state.value.models.ifEmpty { ModelLoader.loadModels(_state.value.deviceRamGb) }
         val communicatorName = ModelLoader.communicator(models).name
         viewModelScope.launch(Dispatchers.IO) {
@@ -436,6 +441,10 @@ class VerumViewModel(
                 val spec = ModelCatalog.variantsForName(llm.name)
                     .firstOrNull { modelDownloadManager.isVerified(it) } ?: continue
                 val loaded = SharedModelHolder.getOrLoad(modelDownloadManager.modelFile(spec), nCtx = 24576) ?: continue
+                if (!SettingsRepository(getApplication()).phoneAiEnabled) {
+                    SharedModelHolder.unload() // switched off while it was loading
+                    return@launch
+                }
                 if (llm.role == LlmRole.REPORT_WRITER) reportWriterModel = loaded
                 if (llm.name == communicatorName) communicatorModel = loaded
                 _state.update {
@@ -489,12 +498,14 @@ class VerumViewModel(
     private var autoReadyAnnounced = false
 
     /**
-     * Installing/opening the APK automatically provisions the one on-device AI model via
+     * If the person has turned the phone's AI on, provisions the one on-device AI model via
      * WorkManager (network-constrained, SHA-256 verified) and adopts the shared loaded
      * instance into this ViewModel without loading a second copy of the weights.
      */
     private fun observeAutoModelProvisioning() {
+        _state.update { it.copy(phoneAiEnabled = SettingsRepository(getApplication()).phoneAiEnabled) }
         runCatching { ModelAutoProvisioner.enqueueAutoDownload(getApplication<Application>()) }
+        refreshPhoneAiSize()
         viewModelScope.launch {
             ModelAutoProvisioner.status.collect { st ->
                 val spec = ModelCatalog.forName("LFM3") ?: return@collect
@@ -527,6 +538,44 @@ class VerumViewModel(
     private fun installHybridEngineRuntime() {
         val model = reportWriterModel ?: communicatorModel ?: SharedModelHolder.currentModel() ?: return
         Gemma3RuntimeProvider.runtime = LlamaCppGemma3Runtime.wrap(model, SharedModelHolder.MODEL_PUBLIC_NAME)
+    }
+
+    /**
+     * The Settings switch. Off is where every phone starts: no download, no memory used, and the
+     * forensic engine makes the report by itself. It cannot change while a report is being made.
+     */
+    fun setPhoneAi(on: Boolean) {
+        val app = getApplication<Application>()
+        if (_state.value.sealForensicRunning) return
+        SettingsRepository(app).phoneAiEnabled = on
+        _state.update { it.copy(phoneAiEnabled = on) }
+        ModelAutoProvisioner.enqueueAutoDownload(app) // cancels a waiting download when off
+        if (on) {
+            loadInstalledModels()
+            return
+        }
+        reportWriterModel = null
+        communicatorModel = null
+        _state.update { it.copy(modelsLoaded = emptySet(), modelDownloadProgress = emptyMap()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            ModelAutoProvisioner.release(app)
+            refreshPhoneAiSize()
+        }
+    }
+
+    /** Frees the space of the AI's files. Offered only while the switch is off. */
+    fun removePhoneAiFiles() {
+        viewModelScope.launch(Dispatchers.IO) {
+            ModelAutoProvisioner.removeFiles(getApplication<Application>())
+            refreshPhoneAiSize()
+        }
+    }
+
+    private fun refreshPhoneAiSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = runCatching { ModelAutoProvisioner.storedBytes(getApplication<Application>()) }.getOrDefault(0)
+            _state.update { it.copy(phoneAiBytes = bytes) }
+        }
     }
 
     /**
@@ -4019,7 +4068,8 @@ class VerumViewModel(
                     "Thinking…"
                 } else {
                     vaultStanding() + " You can still talk to me. Ask about the Constitution, how sealing and verification " +
-                        "work, or say 'deep research' for external case research."
+                        "work, or say 'deep research' for external case research." +
+                        if (_state.value.phoneAiEnabled || _state.value.models.isEmpty()) "" else " For a free conversation, turn on the AI on this phone in Settings (about 1 GB)."
                 }
             }
         }

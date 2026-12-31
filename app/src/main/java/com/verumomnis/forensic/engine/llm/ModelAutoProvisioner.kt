@@ -6,8 +6,10 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.verumomnis.forensic.core.SettingsRepository
 import com.verumomnis.forensic.llm.Gemma3RuntimeProvider
 import com.verumomnis.forensic.llm.LlamaCppGemma3Runtime
+import com.verumomnis.forensic.llm.UnavailableGemma3Runtime
 import com.verumomnis.forensic.work.ModelAutoDownloadWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -56,6 +58,16 @@ object SharedModelHolder {
         return true
     }
 
+    /** Frees the model's memory. Waits for an answer being written to end. */
+    fun unload() = synchronized(lock) {
+        Gemma3RuntimeProvider.runtime = UnavailableGemma3Runtime
+        val previous = model
+        model = null
+        loadedPath = null
+        runCatching { previous?.close() }
+        Unit
+    }
+
     const val MODEL_PUBLIC_NAME = "Verum Omnis"
 }
 
@@ -79,7 +91,10 @@ data class ModelProvisionOutcome(
 )
 
 /**
- * Automatic, SHA-256-verified on-device model provisioning.
+ * SHA-256-verified on-device model provisioning, for people who chose to have the AI on their phone.
+ *
+ * The person turns the phone's AI on in Settings. Until then nothing is downloaded or loaded,
+ * and the forensic engine makes the reports by itself.
  *
  * Policy: one shared model only (catalogue REPORT_WRITER default, never multiple weight
  * files), explicit physical-RAM minimum from the device tier, explicit non-silent failure
@@ -224,13 +239,46 @@ object ModelAutoProvisioner {
         return ModelProvisionOutcome(false, waiting)
     }
 
+    const val TURNED_OFF = "The AI on this phone is turned off."
+
+    fun isTurnedOn(context: Context) = SettingsRepository(context).phoneAiEnabled
+
+    /** After the Settings switch went off: ends a download and frees the memory. The files stay. */
+    suspend fun release(context: Context) {
+        val app = context.applicationContext
+        ModelDownloadPolicy.setMobileDataAllowed(app, false)
+        // A download that is running sees the setting, ends, and lets go of the lock.
+        mutex.withLock {
+            if (isTurnedOn(app)) return // switched back on in the meantime
+            withContext(Dispatchers.IO) { SharedModelHolder.unload() }
+            _status.value = ModelProvisionStatus()
+        }
+    }
+
+    /** What the AI takes up on this phone, in bytes: the model, a part of one, and its saved instructions. */
+    fun storedBytes(context: Context): Long = storedFiles(context).sumOf { it.length() }
+
+    /** Removes the files of the AI. Only when it is turned off, so nothing is reading them. */
+    suspend fun removeFiles(context: Context) = mutex.withLock {
+        if (!isTurnedOn(context)) withContext(Dispatchers.IO) { storedFiles(context).forEach { it.delete() } }
+    }
+
+    private fun storedFiles(context: Context): List<File> {
+        val manager = ModelDownloadManager(context.applicationContext)
+        val models = listOf(ModelCatalog.LFM3, ModelCatalog.MINICPM5).map { manager.modelFile(it) }
+        return (models + models.map { File(it.parentFile, "${it.name}.part") }).filter { it.isFile } +
+            LlamaBridge.memoryDir.takeIf { it.isNotBlank() }?.let { File(it).listFiles()?.toList() }.orEmpty()
+    }
+
     /** Full device provisioning; shares one loaded model with the ViewModel and report worker. */
     suspend fun ensureModel(context: Context): ModelProvisionOutcome {
         val app = context.applicationContext
         val ramGb = detectRamGb(app)
         val manager = ModelDownloadManager(app)
         val spec = autoSpecForRam(ramGb)
+        fun mayDownload() = isTurnedOn(app) && ModelDownloadPolicy.mayDownload(app)
         return mutex.withLock {
+            if (!isTurnedOn(app)) return@withLock withoutModel(TURNED_OFF)
             withContext(Dispatchers.IO) {
                 runProvision(
                     spec = spec,
@@ -238,7 +286,7 @@ object ModelAutoProvisioner {
                     isRuntimeAvailable = { Gemma3RuntimeProvider.runtime.isAvailable() },
                     isSpecVerified = { manager.isVerified(it) },
                     modelFile = { manager.modelFile(it) },
-                    download = { s, cb -> manager.download(s, { ModelDownloadPolicy.mayDownload(app) }, cb) },
+                    download = { s, cb -> manager.download(s, { mayDownload() }, cb) },
                     load = { file ->
                         val loaded = SharedModelHolder.getOrLoad(file, nCtx = 24576)
                         loaded != null && SharedModelHolder.installAsRuntime()
@@ -248,7 +296,7 @@ object ModelAutoProvisioner {
                         dir.mkdirs()
                         dir.usableSpace >= needed + MIN_FREE_SPACE_MARGIN_BYTES
                     },
-                    mayDownload = { ModelDownloadPolicy.mayDownload(app) },
+                    mayDownload = { mayDownload() },
                     connected = { ModelDownloadPolicy.connection(app) != ModelDownloadPolicy.Connection.NONE },
                     downloadFailure = { manager.lastFailure },
                     emit = { _status.value = it }
@@ -260,6 +308,7 @@ object ModelAutoProvisioner {
     /** Worker-facing report-time ensure: also adopts side-loaded verified models before downloading. */
     suspend fun ensureForReport(context: Context): ModelProvisionOutcome {
         val app = context.applicationContext
+        if (!isTurnedOn(app)) return withoutModel(TURNED_OFF)
         SharedModelHolder.installAsRuntime()
         if (Gemma3RuntimeProvider.runtime.isAvailable()) {
             return ModelProvisionOutcome(true, ModelProvisionStatus(ModelProvisionStatus.State.READY, 1f, "On-device forensic AI model is loaded."))
@@ -340,6 +389,11 @@ object ModelAutoProvisioner {
         context: Context,
         policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP
     ): Boolean = runCatching {
+        if (!isTurnedOn(context)) {
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_WORK_NAME)
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(EARLIER_WORK_NAME)
+            return@runCatching false
+        }
         val network = if (ModelDownloadPolicy.mobileDataAllowed(context)) NetworkType.CONNECTED else NetworkType.UNMETERED
         val req = OneTimeWorkRequestBuilder<ModelAutoDownloadWorker>()
             .setConstraints(

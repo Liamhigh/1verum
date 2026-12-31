@@ -48,7 +48,7 @@ internal fun OtherAiCard(sealedPdf: File, documentName: String, sealId: String?)
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "Gives your sealed document and the report instructions to an AI app you choose.",
+            "For the full written report. Gives your sealed document and the report instructions to an AI app you choose.",
             color = VoTextMuted, fontSize = 12.sp, lineHeight = 17.sp
         )
         if (problem.isNotBlank()) Text(problem, color = VoRedText, fontSize = 13.sp, lineHeight = 19.sp)

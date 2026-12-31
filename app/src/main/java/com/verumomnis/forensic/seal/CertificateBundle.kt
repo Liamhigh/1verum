@@ -36,6 +36,8 @@ object CertificateBundle {
         val identityPublishedInQr: Boolean,
         val identity: SealMetadataCodec.SealIdentity? = null,
         val gps: String? = null,
+        /** Device-reported GPS accuracy in metres, printed beside the coordinates. */
+        val gpsAccuracyM: Int? = null,
         val device: String? = null,
         val otsAccepted: Boolean = false,
         val otsDigest: String? = null,
@@ -109,7 +111,9 @@ object CertificateBundle {
             "ID / passport number" to input.identity?.id.orBlank("Not supplied"),
             "Physical address" to input.identity?.a.orBlank("Not supplied"),
             "Contact email" to input.identity?.e.orBlank("Not supplied"),
-            "GPS coordinates" to input.gps.orBlank("Not recorded"),
+            "GPS coordinates" to input.gps?.takeIf { it.isNotBlank() }?.let { g ->
+                g + (input.gpsAccuracyM?.takeIf { it > 0 }?.let { " (±${it}m)" } ?: "")
+            }.orBlank("Not recorded"),
             "Device" to input.device.orBlank("Not recorded"),
             "Public QR" to if (input.identityPublishedInQr) {
                 "Sender opted in: identity and GPS are also in the public QR."

@@ -1,0 +1,10 @@
+VERUM OMNIS - SEALED BUNDLE
+Seal: VO-693D9D10BFC0
+Sealed: 31/12/2026 04:57:23 Africa/Johannesburg
+Pages: 3 (this cover is page 1)
+SHA-512 (file as uploaded, before the seal):
+693d9d10bfc02be99cf622268c1b13702ef53ca0edff30ec5617f53fbcdf93aa
+92187903f71202b1a361ec4574759ef0f13407de7bab850d97f3a1eae9392abf
+Seal type: private (free tier)
+Verify online: https://verumglobal.foundation/verify.html?h=693d9d10bfc02be99cf622268c1b1370&s=VO-693D9D10BFC0
+Seals prove integrity and time of sealing only.

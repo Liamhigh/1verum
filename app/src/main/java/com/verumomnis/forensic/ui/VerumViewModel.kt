@@ -3012,13 +3012,21 @@ class VerumViewModel(
         runCatching {
             val context = getApplication<Application>()
             val file = SealedPdfExporter(context).exportEmail(sealed)
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val staged = com.verumomnis.forensic.seal.SealedExportGateway.prepareForExport(
+                context = context,
+                sourceFile = file,
+                wrapIfUnsealed = true
+            )
+            if (staged !is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed) {
+                _state.update { it.copy(emailStatus = "Draft sealed but export was blocked by the seal gate.") }
+                return
+            }
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/pdf"
                 putExtra(Intent.EXTRA_EMAIL, arrayOf(sealed.draft.recipient))
                 putExtra(Intent.EXTRA_SUBJECT, sealed.draft.subject)
-                putExtra(Intent.EXTRA_TEXT, sealed.draft.body)
-                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, "Please find the Verum Omnis sealed correspondence PDF attached.")
+                putExtra(Intent.EXTRA_STREAM, staged.uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(

@@ -179,20 +179,19 @@ class PdfRetryIntegrationTest {
                 it.getString(0)
             }
         }
-        assertTrue(names.any { it.contains("original") && it.contains(attemptId) && it.endsWith(".pdf") })
-        assertTrue(names.any { it.contains("original") && it.contains(attemptId) && it.endsWith(".json") })
+        assertTrue(names.all { it.endsWith(".pdf") })
+        assertTrue(names.none { it.endsWith(".json") })
+        assertTrue(names.any { it.contains("original") && it.contains(attemptId) && it.contains("report") })
+        assertTrue(names.any { it.contains("original") && it.contains(attemptId) && it.contains("findings_sealed") })
         assertTrue(send.getStringExtra(android.content.Intent.EXTRA_SUBJECT)!!.contains(source.fileName))
         assertTrue(send.getStringExtra(android.content.Intent.EXTRA_SUBJECT)!!.contains(attemptId))
         assertTrue(send.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
-        val cachedShareFiles = File(app.cacheDir, "retry-share").listFiles().orEmpty()
-        assertArrayEquals(
-            pdf.readBytes(),
-            cachedShareFiles.single { it.name == names.single { name -> name.endsWith(".pdf") } }.readBytes()
-        )
-        assertArrayEquals(
-            json.readBytes(),
-            cachedShareFiles.single { it.name == names.single { name -> name.endsWith(".json") } }.readBytes()
-        )
+        val cachedShareFiles = File(app.cacheDir, com.verumomnis.forensic.seal.SealedExportGateway.SHARE_DIR_NAME).listFiles().orEmpty()
+        names.forEach { name ->
+            val staged = cachedShareFiles.single { it.name == name }
+            val check = com.verumomnis.forensic.seal.SealedExportGateway.verifySealedPdf(staged.readBytes())
+            assertTrue("Expected sealed PDF for $name but got $check", check.isSealed)
+        }
     }
 
     @Test fun missingMatchingJsonBlocksSharingWithoutChangingTheRetryPdf() {

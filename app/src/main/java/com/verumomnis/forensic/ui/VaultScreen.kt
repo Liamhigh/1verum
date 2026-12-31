@@ -554,43 +554,42 @@ private fun listVaultGroups(context: Context): List<Pair<VaultGroup, List<VaultF
     }
 }
 
-private fun vaultUri(context: Context, file: File) =
-    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-
-/** Opens a vault file with an external app via FileProvider; falls back to share. */
 /**
- * Opens (or shares) a vaulted artifact. Exposed for the redesigned vault screen
- * so both share one launch path rather than drifting apart.
+ * Opens (or shares) a vaulted artifact through [com.verumomnis.forensic.seal.SealedExportGateway].
+ * Unsealed files are wrapped into a sealed PDF before leaving the app, and any temporary
+ * decrypted bytes are deleted immediately after wrapping.
  */
 internal fun openVaultArtifact(context: Context, file: File) = openVaultFile(context, file)
 
 private fun openVaultFile(context: Context, file: File) {
     runCatching {
         val readableFile = readableVaultFile(context, file)
-        val uri = vaultUri(context, readableFile)
-        val mime = mimeFor(readableFile.name)
-        val view = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mime)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        if (view.resolveActivity(context.packageManager) != null) {
-            context.startActivity(Intent.createChooser(view, "Open sealed file"))
-        } else {
-            shareVaultFile(context, readableFile)
+        try {
+            com.verumomnis.forensic.seal.SealedExportGateway.openExternal(
+                context = context,
+                sourceFile = readableFile,
+                wrapIfUnsealed = true
+            )
+        } finally {
+            if (readableFile != file) readableFile.delete()
         }
     }
 }
 
-/** Shares a vault file to any app that accepts it (mail, drive, messaging). */
+/** Shares a vault file through [com.verumomnis.forensic.seal.SealedExportGateway]. */
 private fun shareVaultFile(context: Context, file: File) {
     runCatching {
         val readableFile = readableVaultFile(context, file)
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = mimeFor(readableFile.name)
-            putExtra(Intent.EXTRA_STREAM, vaultUri(context, readableFile))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            com.verumomnis.forensic.seal.SealedExportGateway.share(
+                context = context,
+                sourceFile = readableFile,
+                chooserTitle = "Share sealed file",
+                wrapIfUnsealed = true
+            )
+        } finally {
+            if (readableFile != file) readableFile.delete()
         }
-        context.startActivity(Intent.createChooser(send, "Share sealed file"))
     }
 }
 

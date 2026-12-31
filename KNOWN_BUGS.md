@@ -2,7 +2,7 @@
 
 **Document Purpose:** Tracks all existing bugs, unfinished features, and technical debt. The coding assistant checks this file before starting work and updates it as issues are resolved.
 
-**Last Updated:** 2026-07-13  
+**Last Updated:** 2026-12-31  
 **Version:** v5.2.8  
 **Status:** 0 confirmed critical bugs
 
@@ -176,7 +176,24 @@ No confirmed critical bugs at this time.
 
 ---
 
+### BUG-014: Other Alphabets on Three Remaining Pages
+- **Severity:** LOW
+- **Status:** OPEN
+- **Area:** Sealing
+- **Description:** The sealer's own details on the front cover (`SealFrontCover.safe`), the Google Drive QR page (`DriveQrPage`), the password request (`PasswordRequest`) and the protocol PDF (`ProtocolV34Pdf`) still print a question mark for letters outside Western European text.
+- **Expected:** The words as typed, drawn with `EvidenceText` as the chat pages are.
+
+---
+
 ## RESOLVED
+
+### BUG-013: Voice-Note, Photo and Chat Sealing Lost Parts of the Record — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED
+- **Description of the faults:** The recording certificate printed 96 of the 128 SHA-512 characters. The custody line printed 89 of them and lost the sealing time, the seal number and GENESIS. The custody log had one page, so recordings after the fourteenth fell off it. The Private Certificate of a recording was made and thrown away. Accented letters, other alphabets and emoji were printed as question marks. Only the first 40 files of a ZIP were read, without a word, and files with one name overwrote each other. The timestamp of a photo was over the page before sealing and its receipt was left out. A changed copy of a sealed PDF was sealed again without asking.
+- **Fix description:** `EvidenceText` / `EvidencePages` write every page of these records: text is wrapped by its measured width, never cut, and continues on new pages; letters the PDF typefaces lack are drawn by the phone, with the characters recorded behind them. `AudioSeal.unpackZip` reads the whole ZIP or refuses it with the reason, and the message names every file that was not sealed. Each sealed PDF in the bundle has an `.ots` receipt over the finished file. Private Certificates are saved in the Vault and stay out of the bundle. A PDF that names a seal it does not match waits for the person to choose the original or to seal the copy as a new document.
+- **Tests:** `AudioSealTest`, `SealPickedFilesTest`, `PresealedDocumentCheckTest`
+- **Date resolved:** 2026-12-31
 
 ### BUG-001: Nine-Brain Engine Core — FIXED
 - **Severity:** HIGH

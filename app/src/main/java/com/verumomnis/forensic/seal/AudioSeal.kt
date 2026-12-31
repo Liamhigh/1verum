@@ -1,7 +1,6 @@
 package com.verumomnis.forensic.seal
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -15,9 +14,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -46,71 +46,96 @@ object AudioSeal {
         val manifestTime: String? = null
     )
 
-    fun sealOne(context: Context, name: String, bytes: ByteArray, sealedAtMs: Long, anchor: Boolean = true): Item {
+    /** What the sealer chose to record about themself. It goes on the Private Certificate only. */
+    data class PrivateDetails(
+        val identity: SealMetadataCodec.SealIdentity? = null,
+        val gps: String? = null,
+        val device: String? = null
+    )
+
+    fun sealOne(
+        context: Context,
+        name: String,
+        bytes: ByteArray,
+        sealedAtMs: Long,
+        anchor: ((ByteArray) -> OpenTimestampsClient.OtsResult)? = OpenTimestampsClient::submitDeliveredFile,
+        privateDetails: PrivateDetails = PrivateDetails()
+    ): Item {
         val sha512 = SealHasher.sha512Hex(bytes)
         val sha256 = SealHasher.sha256Hex(bytes)
         val sealId = "VO-" + sha512.take(12).uppercase()
-        val ots = if (anchor) OpenTimestampsClient.submitDeliveredFile(bytes) else null
+        val ots = anchor?.invoke(bytes)
         val proof = (ots as? OpenTimestampsClient.OtsResult.Success)?.proof?.takeIf { it.isNotEmpty() }
-        val cert = audioCertificate(name, sealId, sha512, sha256, sealedAtMs, proof != null, privateRecord = false)
-        val priv = audioCertificate(name, sealId, sha512, sha256, sealedAtMs, proof != null, privateRecord = true)
+        val cert = audioCertificate(context, name, sealId, sha512, sha256, sealedAtMs, proof != null, null)
+        val priv = audioCertificate(context, name, sealId, sha512, sha256, sealedAtMs, proof != null, privateDetails)
         return Item(name, bytes, sha512, sha256, sealId, cert, priv, proof, proof != null)
     }
 
-
+    /** [privateDetails] null makes the certificate that travels with the recording. */
     private fun audioCertificate(
+        context: Context,
         name: String,
         sealId: String,
         sha512: String,
         sha256: String,
         sealedAtMs: Long,
         otsAccepted: Boolean,
-        privateRecord: Boolean
+        privateDetails: PrivateDetails?
     ): ByteArray {
-        PDDocument().use { doc ->
-            val page = PDPage(PDRectangle.A4)
-            doc.addPage(page)
-            PDPageContentStream(doc, page).use { cs ->
-                cs.setNonStrokingColor(0.016f, 0.051f, 0.106f)
-                cs.addRect(0f, 0f, page.mediaBox.width, page.mediaBox.height)
-                cs.fill()
-                var y = 780f
-                fun line(text: String, size: Float, bold: Boolean, r: Float, g: Float, b: Float) {
-                    cs.beginText()
-                    cs.setFont(if (bold) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA, size)
-                    cs.setNonStrokingColor(r, g, b)
-                    cs.newLineAtOffset(42f, y)
-                    cs.showText(text.map { if (it.code in 32..126) it else '?' }.joinToString("").take(96))
-                    cs.endText()
-                    y -= size + 6f
-                }
-                line(if (privateRecord) "PERSONAL RECORD  ·  DO NOT SHARE" else "VERUM OMNIS  ·  SHAREABLE RECORD", 8f, false, 0.831f, 0.659f, 0.263f)
-                y -= 8f
-                line(if (privateRecord) "Private Certificate" else "Seal Certificate", 22f, true, 0.973f, 0.976f, 0.980f)
-                y -= 10f
-                fun row(label: String, value: String) {
-                    line(label.uppercase(), 8f, false, 0.290f, 0.494f, 0.780f)
-                    wrapWords(value, 78).forEach { line(it, 10f, false, 0.835f, 0.847f, 0.867f) }
-                    y -= 8f
-                }
-                row("Recording", name)
-                row("Seal ID", sealId)
-                row("Sealed", java.time.Instant.ofEpochMilli(sealedAtMs).toString())
-                row("SHA-512 of the unchanged file", sha512)
-                row("SHA-256 of the unchanged file", sha256)
-                row("OpenTimestamps", if (otsAccepted) "Calendar accepted the digest of the exact file." else "Not timestamped: no calendar could be reached.")
-                row("Verify", SealMetadataCodec.VERIFY_BASE_URL)
-                row("Scope", "The audio bytes are the evidence and were not modified. Verum Omnis never accuses or issues verdicts.")
-                line("Check this seal at verumglobal.foundation/verify.html.", 8f, false, 0.831f, 0.659f, 0.263f)
+        val gold = Rgb(0.831f, 0.659f, 0.263f)
+        val title = if (privateDetails != null) "Private Certificate" else "Seal Certificate"
+        return EvidencePages.pdf(
+            context,
+            paper = Rgb(0.016f, 0.051f, 0.106f),
+            ink = Rgb(0.835f, 0.847f, 0.867f),
+            title = title,
+            subject = (if (privateDetails != null) "PRIVATE-CERT|" else "SEAL-CERT|") + sha512 + "|" + sealId
+        ) {
+            line(if (privateDetails != null) "PERSONAL RECORD  ·  DO NOT SHARE" else "VERUM OMNIS  ·  SHAREABLE RECORD", 8f, ink = gold)
+            space(16f)
+            line(title, 22f, PDType1Font.HELVETICA_BOLD, Rgb(0.973f, 0.976f, 0.980f))
+            space(10f)
+            fun label(text: String) {
+                keepTogether(40f)
+                line(text.uppercase(), 8f, ink = Rgb(0.290f, 0.494f, 0.780f))
             }
-            doc.documentInformation.title = if (privateRecord) "Private Certificate" else "Seal Certificate"
-            doc.documentInformation.subject = (if (privateRecord) "PRIVATE-CERT|" else "SEAL-CERT|") + sha512 + "|" + sealId
-            return ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+            fun row(label: String, value: String) {
+                label(label)
+                line(value)
+                space(8f)
+            }
+            fun hashRow(label: String, value: String) {
+                label(label)
+                hash(value)
+                space(8f)
+            }
+            row("Recording", name)
+            row("Seal ID", sealId)
+            row("Sealed", Instant.ofEpochMilli(sealedAtMs).toString())
+            hashRow("SHA-512 of the unchanged file", sha512)
+            hashRow("SHA-256 of the unchanged file", sha256)
+            row("OpenTimestamps", if (otsAccepted) "Calendar accepted the digest of the exact file." else "Not timestamped: no calendar could be reached.")
+            if (privateDetails != null) {
+                val who = privateDetails.identity
+                row("Full name", who?.n ?: "Not supplied")
+                row("ID / passport number", who?.id ?: "Not supplied")
+                row("Physical address", who?.a ?: "Not supplied")
+                row("Contact email", who?.e ?: "Not supplied")
+                row("GPS coordinates", privateDetails.gps ?: "Not recorded")
+                row("Device", privateDetails.device ?: "Not recorded")
+            }
+            row("Verify", SealMetadataCodec.VERIFY_BASE_URL)
+            row("Scope", "The audio bytes are the evidence and were not modified. Verum Omnis never accuses or issues verdicts.")
+            line(
+                if (privateDetails != null) "Keep this file for your own records."
+                else "Check this seal at verumglobal.foundation/verify.html.",
+                8f, ink = gold
+            )
         }
     }
 
     fun reportPdf(context: Context, items: List<Item>, generatedAt: Instant): ByteArray {
-        val raw = reportBody(items, generatedAt)
+        val raw = reportBody(context, items, generatedAt)
         return DocumentSealer.sealWithBundledWatermark(
             context,
             raw,
@@ -122,43 +147,27 @@ object AudioSeal {
         ).sealedPdf
     }
 
-    private fun reportBody(items: List<Item>, generatedAt: Instant): ByteArray {
-        PDDocument().use { doc ->
-            var page = PDPage(PDRectangle.A4)
-            doc.addPage(page)
-            var cs = PDPageContentStream(doc, page)
-            var y = 780f
-            fun line(text: String, size: Float = 10f, bold: Boolean = false) {
-                if (y < 56f) {
-                    cs.close()
-                    page = PDPage(PDRectangle.A4)
-                    doc.addPage(page)
-                    cs = PDPageContentStream(doc, page)
-                    y = 780f
-                }
-                cs.beginText()
-                cs.setFont(if (bold) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA, size)
-                cs.newLineAtOffset(42f, y)
-                cs.showText(text.replace(Regex("[^\\x20-\\x7e]"), "?").take(105))
-                cs.endText()
-                y -= size + 5f
-            }
-            line("Voice-Note Evidence Report", 20f, true)
-            line("Generated " + generatedAt.toString())
+    private fun reportBody(context: Context, items: List<Item>, generatedAt: Instant): ByteArray =
+        EvidencePages.pdf(context) {
+            line("Voice-Note Evidence Report", 20f, PDType1Font.HELVETICA_BOLD)
+            line("Generated $generatedAt")
+            line("Recordings in this report: ${items.size}")
             line("The audio bytes are the evidence and were not modified.")
             line("A machine transcript is a reading aid, not evidence. Check quoted words against the sealed audio.")
             line("Verum Omnis never accuses or issues verdicts.")
-            y -= 8f
+            space(8f)
             items.forEachIndexed { index, item ->
-                line((index + 1).toString() + ". " + item.name, 12f, true)
+                keepTogether(100f)
+                line("${index + 1}. ${item.name}", 12f, PDType1Font.HELVETICA_BOLD)
                 line("Seal ID: " + item.sealId)
-                line("SHA-512: " + item.sha512.take(64))
-                line(item.sha512.drop(64))
-                line("SHA-256 of the exact file: " + item.sha256)
+                line("SHA-512 of the exact file:")
+                hash(item.sha512, 9f)
+                line("SHA-256 of the exact file:")
+                hash(item.sha256, 9f)
                 line(if (item.otsAccepted) "OpenTimestamps: calendar accepted the digest." else "OpenTimestamps: not timestamped.")
                 if (!item.manifestLine.isNullOrBlank()) {
                     line("Chat export line:")
-                    wrapWords(item.manifestLine, 100).forEach { line(it, 9f) }
+                    line(item.manifestLine, 9f)
                     if (!item.manifestSender.isNullOrBlank()) {
                         val whenText = if (item.manifestTime.isNullOrBlank()) "" else " at " + item.manifestTime
                         line("As recorded in the chat export: sent by " + item.manifestSender + whenText + ".", 9f)
@@ -166,16 +175,13 @@ object AudioSeal {
                 }
                 if (!item.transcript.isNullOrBlank()) {
                     line("Machine transcript:")
-                    item.transcript.split('\n').forEach { part -> wrapWords(part, 100).forEach { line(it, 9f) } }
+                    line(item.transcript, 9f)
                 } else if (!item.transcriptNote.isNullOrBlank()) {
-                    wrapWords(item.transcriptNote, 100).forEach { line(it) }
+                    line(item.transcriptNote)
                 }
-                y -= 6f
+                space(6f)
             }
-            cs.close()
-            return ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
         }
-    }
 
     private val http = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
 
@@ -209,7 +215,7 @@ object AudioSeal {
         }
     }
 
-    fun photoToPdf(name: String, bytes: ByteArray): ByteArray {
+    fun photoToPdf(name: String, bytes: ByteArray, context: Context? = null): ByteArray {
         val png = bytes.size > 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()
         val jpg = bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
         require(png || jpg) { "Only PNG and JPEG pictures can be sealed." }
@@ -218,9 +224,12 @@ object AudioSeal {
         PDDocument().use { doc ->
             val image = if (jpg) JPEGFactory.createFromByteArray(doc, bytes) else LosslessFactory.createFromImage(doc, bitmap)
             val margin = 18f
-            val caption = 30f
             val pageW = 595.28f
             val maxW = pageW - 2 * margin
+            val words = EvidenceText(doc, context)
+            val font = PDType1Font.HELVETICA
+            val title = words.wrap("Photo: " + name + " (" + bytes.size + " bytes)", font, 7f, maxW)
+            val caption = 21f + 9f * title.size
             val maxH = 841.89f - 2 * margin - caption
             val scale = minOf(maxW / bitmap.width, maxH / bitmap.height)
             val dw = bitmap.width * scale
@@ -230,11 +239,9 @@ object AudioSeal {
             doc.addPage(page)
             PDPageContentStream(doc, page).use { cs ->
                 cs.drawImage(image, (pageW - dw) / 2f, margin + caption, dw, dh)
-                cs.beginText()
-                cs.setFont(PDType1Font.HELVETICA, 7f)
-                cs.newLineAtOffset(margin, margin + 13f)
-                cs.showText(("Photo: " + name + " (" + bytes.size + " bytes)").replace(Regex("[^\\x20-\\x7e]"), "?").take(90))
-                cs.endText()
+                title.forEachIndexed { i, line ->
+                    words.draw(cs, line, font, 7f, margin, margin + 13f + 9f * (title.size - 1 - i))
+                }
                 cs.beginText()
                 cs.setFont(PDType1Font.COURIER, 5.6f)
                 cs.newLineAtOffset(margin, margin + 3f)
@@ -248,22 +255,54 @@ object AudioSeal {
         }
     }
 
-    data class Unpacked(val name: String, val bytes: ByteArray)
+    /** One file from a ZIP, unpacked into [file]. [name] is the name it had in the ZIP. */
+    data class Unpacked(val name: String, val file: File)
 
-    fun unpackZip(bytes: ByteArray): List<Unpacked> {
-        val out = mutableListOf<Unpacked>()
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+    /** Every file the ZIP holds is in [files] or named in [notRead]. */
+    data class UnpackedZip(val files: List<Unpacked>, val notRead: List<String>)
+
+    class ZipTooLarge(maxBytes: Long) : IOException(
+        "The ZIP holds more than this phone can seal at once (" + maxBytes / (1024 * 1024) + " MB unpacked). " +
+            "Nothing was sealed. Export the chat without media, or choose the files in smaller groups."
+    )
+
+    /** The unpacked files a bundle can hold, so that it can still be built in the phone's memory. */
+    fun unpackLimitBytes(): Long = Runtime.getRuntime().maxMemory() / 3
+
+    /**
+     * Unpacks the whole ZIP into [directory]. A ZIP holding more than [maxBytes] is refused
+     * whole: sealing the first part of a chat and leaving the rest out would look like the
+     * full chat to whoever receives it.
+     */
+    fun unpackZip(input: InputStream, directory: File, maxBytes: Long = unpackLimitBytes()): UnpackedZip {
+        directory.mkdirs()
+        val files = mutableListOf<Unpacked>()
+        val notRead = mutableListOf<String>()
+        var total = 0L
+        ZipInputStream(input).use { zip ->
+            val buffer = ByteArray(64 * 1024)
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (entry.isDirectory) continue
                 val name = entry.name.substringAfterLast('/').substringAfterLast('\\')
-                if (name.isBlank() || name.startsWith(".")) continue
-                val data = zip.readBytes()
-                if (data.isNotEmpty()) out += Unpacked(name, data)
-                if (out.size >= 40) break
+                if (name.isBlank() || name.startsWith(".")) {
+                    notRead += entry.name + " (hidden system file)"
+                    continue
+                }
+                val target = File(directory, "entry-" + files.size)
+                target.outputStream().use { out ->
+                    while (true) {
+                        val n = zip.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > maxBytes) throw ZipTooLarge(maxBytes)
+                        out.write(buffer, 0, n)
+                    }
+                }
+                if (target.length() == 0L) notRead += "$name (empty)" else files += Unpacked(name, target)
             }
         }
-        return out
+        return UnpackedZip(files, notRead)
     }
 
     fun isAudioOrVideo(name: String): Boolean {
@@ -300,49 +339,22 @@ object AudioSeal {
         return m.groupValues[1].trim() to sender
     }
 
-    fun wrapWords(text: String, maxChars: Int): List<String> {
-        val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val lines = mutableListOf<String>()
-        var cur = ""
-        for (word in words) {
-            val cand = if (cur.isEmpty()) word else "$cur $word"
-            if (cand.length > maxChars && cur.isNotEmpty()) {
-                lines += cur
-                cur = word
-            } else cur = cand
-        }
-        if (cur.isNotEmpty()) lines += cur
-        return lines.ifEmpty { listOf("") }
-    }
-
     fun custodyPdf(context: Context, items: List<Item>, sealedAt: Instant, manifestName: String?): ByteArray {
-        val body = PDDocument().use { doc ->
-            val page = PDPage(PDRectangle.A4)
-            doc.addPage(page)
-            PDPageContentStream(doc, page).use { cs ->
-                var y = 780f
-                fun line(text: String, size: Float = 10f, bold: Boolean = false) {
-                    cs.beginText()
-                    cs.setFont(if (bold) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA, size)
-                    cs.newLineAtOffset(42f, y)
-                    cs.showText(text.map { if (it.code in 32..126) it else '?' }.joinToString("").take(100))
-                    cs.endText()
-                    y -= size + 5f
-                }
-                line("Audio custody log", 20f, true)
-                line("Sealed " + sealedAt.toString())
-                line("Each recording is listed with the hash of the unchanged file.")
-                line("Verum Omnis never accuses or issues verdicts.")
-                y -= 8f
-                if (!manifestName.isNullOrBlank()) line("Chat export: " + manifestName)
-                items.forEachIndexed { i, item ->
-                    line((i + 1).toString() + ". " + item.name, 12f, true)
-                    line("VO-CUSTODY|" + item.sha512 + "|sealed|" + sealedAt.toString() + "|" + item.sealId + "|GENESIS", 8f)
-                    line("Seal ID: " + item.sealId)
-                    y -= 4f
-                }
+        val body = EvidencePages.pdf(context) {
+            line("Audio custody log", 20f, PDType1Font.HELVETICA_BOLD)
+            line("Sealed $sealedAt")
+            line("Recordings in this log: ${items.size}")
+            line("Each recording is listed with the hash of the unchanged file.")
+            line("Verum Omnis never accuses or issues verdicts.")
+            space(8f)
+            if (!manifestName.isNullOrBlank()) line("Chat export: $manifestName")
+            items.forEachIndexed { i, item ->
+                keepTogether(70f)
+                line("${i + 1}. ${item.name}", 12f, PDType1Font.HELVETICA_BOLD)
+                line(custodyLine(item, sealedAt), 8f)
+                line("Seal ID: " + item.sealId)
+                space(4f)
             }
-            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
         }
         return DocumentSealer.sealWithBundledWatermark(
             context, body,
@@ -354,34 +366,18 @@ object AudioSeal {
         ).sealedPdf
     }
 
-    fun chatTextPdf(context: Context, name: String, text: String, sealedAt: Instant): ByteArray {
-        val body = PDDocument().use { doc ->
-            var page = PDPage(PDRectangle.A4)
-            doc.addPage(page)
-            var cs = PDPageContentStream(doc, page)
-            var y = 780f
-            fun line(t: String) {
-                if (y < 56f) {
-                    cs.close()
-                    page = PDPage(PDRectangle.A4)
-                    doc.addPage(page)
-                    cs = PDPageContentStream(doc, page)
-                    y = 780f
-                }
-                cs.beginText()
-                cs.setFont(PDType1Font.HELVETICA, 9f)
-                cs.newLineAtOffset(42f, y)
-                cs.showText(t.map { if (it.code in 32..126) it else '?' }.joinToString("").take(105))
-                cs.endText()
-                y -= 13f
-            }
-            line("Chat export: " + name)
-            line("Placed on sealed pages so it can travel with the voice-note bundle.")
-            text.split(Regex("\\r?\\n")).forEach { raw ->
-                wrapWords(raw.ifBlank { " " }, 100).forEach { line(it) }
-            }
-            cs.close()
-            ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+    fun custodyLine(item: Item, sealedAt: Instant): String =
+        "VO-CUSTODY|" + item.sha512 + "|sealed|" + sealedAt + "|" + item.sealId + "|GENESIS"
+
+    /** The chat export on sealed pages. The pages name the SHA-512 of the exact .txt file. */
+    fun chatTextPdf(context: Context, name: String, bytes: ByteArray, sealedAt: Instant): ByteArray {
+        val body = EvidencePages.pdf(context) {
+            line("Chat export: $name", 9f, gap = 4f)
+            line("Placed on sealed pages so it can travel with the voice-note bundle.", 9f, gap = 4f)
+            line("Original file: ${bytes.size} bytes. SHA-512 of the original file:", 9f, gap = 4f)
+            hash(bytes.let(SealHasher::sha512Hex), 9f)
+            space(8f)
+            line(bytes.toString(Charsets.UTF_8), 9f, gap = 4f)
         }
         return DocumentSealer.sealWithBundledWatermark(
             context, body,

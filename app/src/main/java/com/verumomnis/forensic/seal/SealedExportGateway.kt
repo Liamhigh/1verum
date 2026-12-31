@@ -7,12 +7,8 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.pdmodel.PDPage
-import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
-import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.verumomnis.forensic.model.OtsStatus
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Base64
 
@@ -284,7 +280,7 @@ object SealedExportGateway {
         timestampMs: Long = System.currentTimeMillis()
     ): ByteArray? = runCatching {
         runCatching { PDFBoxResourceLoader.init(context.applicationContext) }
-        val rawPdf = renderPlainTextPdf(title, bodyText)
+        val rawPdf = renderPlainTextPdf(context, title, bodyText)
         sealExistingPdf(context, rawPdf, title, timestampMs)
     }.getOrNull()
 
@@ -312,76 +308,12 @@ object SealedExportGateway {
         sealed.sealedPdf
     }.getOrNull()
 
-    private fun renderPlainTextPdf(title: String, text: String): ByteArray {
-        val margin = 44f
-        val fontSize = 9.5f
-        val leading = 13f
-        val maxCharsPerLine = 92
-        val wrappedLines = mutableListOf<String>()
-        text.replace("\r\n", "\n").replace("\r", "\n").split("\n").forEach { rawLine ->
-            val clean = sanitizePdfAscii(rawLine)
-            if (clean.length <= maxCharsPerLine) {
-                wrappedLines += clean
-            } else {
-                var idx = 0
-                while (idx < clean.length) {
-                    val end = (idx + maxCharsPerLine).coerceAtMost(clean.length)
-                    wrappedLines += clean.substring(idx, end)
-                    idx = end
-                }
-            }
+    private fun renderPlainTextPdf(context: Context, title: String, text: String): ByteArray =
+        EvidencePages.pdf(context) {
+            line(title, 10f, PDType1Font.COURIER_BOLD)
+            space(6f)
+            line(text.ifEmpty { "(empty)" }, 9.5f, PDType1Font.COURIER, gap = 3.5f)
         }
-        if (wrappedLines.isEmpty()) wrappedLines += "(empty)"
-
-        return PDDocument().use { doc ->
-            val pageW = PDRectangle.A4.width
-            val pageH = PDRectangle.A4.height
-            val linesPerPage = ((pageH - margin * 2 - 24f) / leading).toInt().coerceAtLeast(1)
-            var offset = 0
-            while (offset < wrappedLines.size) {
-                val page = PDPage(PDRectangle.A4)
-                doc.addPage(page)
-                val slice = wrappedLines.subList(offset, (offset + linesPerPage).coerceAtMost(wrappedLines.size))
-                PDPageContentStream(doc, page).use { cs ->
-                    cs.beginText()
-                    cs.setFont(PDType1Font.COURIER_BOLD, 10f)
-                    cs.newLineAtOffset(margin, pageH - margin)
-                    cs.showText(sanitizePdfAscii(title).take(84))
-                    cs.endText()
-
-                    cs.beginText()
-                    cs.setFont(PDType1Font.COURIER, fontSize)
-                    cs.setLeading(leading)
-                    cs.newLineAtOffset(margin, pageH - margin - 20f)
-                    slice.forEach { line ->
-                        cs.showText(line)
-                        cs.newLine()
-                    }
-                    cs.endText()
-                }
-                offset += linesPerPage
-            }
-            ByteArrayOutputStream().use { out ->
-                doc.save(out)
-                out.toByteArray()
-            }
-        }
-    }
-
-    private fun sanitizePdfAscii(s: String): String = buildString(s.length) {
-        for (ch in s) {
-            when {
-                ch == '\t' -> append("    ")
-                ch.code in 32..126 -> append(ch)
-                ch == '\u2014' || ch == '\u2013' -> append('-')
-                ch == '\u2018' || ch == '\u2019' -> append('\'')
-                ch == '\u201C' || ch == '\u201D' -> append('"')
-                ch == '\u00B7' || ch == '\u2022' -> append('*')
-                ch == '\u2026' -> append("...")
-                else -> append('?')
-            }
-        }
-    }
 
     /** Share a single verified sealed file through Android's chooser. */
     fun share(
@@ -464,19 +396,22 @@ object SealedExportGateway {
 
 
     /** An unchanged recording may leave only beside a certificate that names its SHA-512. */
-    private fun audioCoveredByCertificate(file: File, files: List<File>): Boolean {
+    private fun audioCoveredByCertificate(file: File, certificateWords: List<String>): Boolean {
         if (!AudioSeal.isAudioOrVideo(file.name)) return false
         val sha = SealHasher.sha512Hex(file.readBytes())
-        return files.any { other ->
-            other.isFile && other.extension.equals("pdf", true) && runCatching {
-                PDDocument.load(other).use { doc ->
-                    val subject = doc.documentInformation.subject.orEmpty()
-                    val text = com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc).filterNot { it.isWhitespace() }
-                    subject.contains(sha, ignoreCase = true) || text.contains(sha, ignoreCase = true)
-                }
-            }.getOrDefault(false)
-        }
+        return certificateWords.any { it.contains(sha, ignoreCase = true) }
     }
+
+    /** The subject and the printed words of each PDF, without spaces and line breaks. */
+    private fun wordsOfPdfs(files: List<File>): List<String> =
+        files.filter { it.isFile && it.extension.equals("pdf", true) }.mapNotNull { pdf ->
+            runCatching {
+                PDDocument.load(pdf).use { doc ->
+                    doc.documentInformation.subject.orEmpty() + "\n" +
+                        com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc).filterNot { it.isWhitespace() }
+                }
+            }.getOrNull()
+        }
 
     private fun safeFileName(raw: String, ext: String): String {
         val clean = raw.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('.', '_').take(80)
@@ -493,6 +428,8 @@ object SealedExportGateway {
         if (files.isEmpty()) return ExportDecision.Blocked("There are no sealed files to put in a bundle.")
         val accepted = mutableListOf<Pair<String, File>>()
         var sawSealedPdf = false
+        // Read once for the whole bundle: a chat can hold hundreds of recordings.
+        val certificateWords by lazy { wordsOfPdfs(files) }
         for (file in files) {
             if (!file.isFile || file.length() <= 0L) continue
             if (SealedShareBundle.isPrivateCertificate(file.name)) continue
@@ -503,7 +440,7 @@ object SealedExportGateway {
                 continue
             }
             if (ext != "pdf") {
-                if (audioCoveredByCertificate(file, files)) {
+                if (audioCoveredByCertificate(file, certificateWords)) {
                     accepted += file.name to file
                     sawSealedPdf = true
                     continue
@@ -543,10 +480,9 @@ object SealedExportGateway {
                 }
             }
         }
-        val zip = SealedShareBundle.build(entries, zipPassword?.takeIf { it.isNotEmpty() })
         cleanExpired(context)
-        val dir = shareDirectory(context)
-        val staged = stageBytes(dir, safeFileName(SealedShareBundle.bundleName(sealId), "zip"), zip)
+        val staged = File(shareDirectory(context), safeFileName(SealedShareBundle.bundleName(sealId), "zip"))
+        staged.outputStream().buffered().use { SealedShareBundle.write(entries, zipPassword?.takeIf { p -> p.isNotEmpty() }, it) }
         val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", staged)
         return ExportDecision.Allowed(staged, uri, "application/zip")
     }

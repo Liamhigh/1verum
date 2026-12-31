@@ -2,6 +2,7 @@ package com.verumomnis.forensic.seal
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.security.SecureRandom
 import java.time.Instant
 import java.time.ZoneId
@@ -98,9 +99,23 @@ object SealedShareBundle {
         return lines.joinToString("\r\n")
     }
 
-    fun build(entries: List<Entry>, password: String?, modifiedAtMs: Long = System.currentTimeMillis()): ByteArray {
+    fun build(entries: List<Entry>, password: String?, modifiedAtMs: Long = System.currentTimeMillis()): ByteArray =
+        ByteArrayOutputStream().also { write(entries, password, it, modifiedAtMs) }.toByteArray()
+
+    /** Writes the ZIP as it goes, so that a large bundle is not held in memory a second time. */
+    fun write(entries: List<Entry>, password: String?, out: OutputStream, modifiedAtMs: Long = System.currentTimeMillis()) {
         require(entries.isNotEmpty())
-        return if (password.isNullOrEmpty()) plainZip(entries, modifiedAtMs) else aesZip(entries, password, modifiedAtMs)
+        val counted = CountingOutput(out)
+        if (password.isNullOrEmpty()) plainZip(entries, modifiedAtMs, counted) else aesZip(entries, password, modifiedAtMs, counted)
+        counted.flush()
+    }
+
+    private class CountingOutput(private val out: OutputStream) : OutputStream() {
+        var size = 0L
+            private set
+        override fun write(b: Int) { out.write(b); size++ }
+        override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); size += len }
+        override fun flush() = out.flush()
     }
 
     private fun dos(ms: Long): Pair<Int, Int> {
@@ -121,21 +136,20 @@ object SealedShareBundle {
         return x
     }
 
-    private fun le16(out: ByteArrayOutputStream, v: Int) { out.write(v and 0xff); out.write((v ushr 8) and 0xff) }
-    private fun le32(out: ByteArrayOutputStream, v: Long) {
+    private fun le16(out: OutputStream, v: Int) { out.write(v and 0xff); out.write((v ushr 8) and 0xff) }
+    private fun le32(out: OutputStream, v: Long) {
         out.write((v and 0xff).toInt()); out.write(((v ushr 8) and 0xff).toInt())
         out.write(((v ushr 16) and 0xff).toInt()); out.write(((v ushr 24) and 0xff).toInt())
     }
 
-    private fun plainZip(entries: List<Entry>, ms: Long): ByteArray {
+    private fun plainZip(entries: List<Entry>, ms: Long, locals: CountingOutput) {
         val (time, date) = dos(ms)
         val xt = extraTime(ms)
-        val locals = ByteArrayOutputStream()
         val central = ByteArrayOutputStream()
         for (e in entries) {
             val name = e.name.toByteArray(Charsets.UTF_8)
             val crc = CRC32().apply { update(e.bytes) }.value
-            val offset = locals.size().toLong()
+            val offset = locals.size
             le32(locals, 0x04034b50); le16(locals, 20); le16(locals, 0x0800); le16(locals, 0)
             le16(locals, time); le16(locals, date); le32(locals, crc)
             le32(locals, e.bytes.size.toLong()); le32(locals, e.bytes.size.toLong())
@@ -150,16 +164,15 @@ object SealedShareBundle {
             central.write(name); central.write(xt)
         }
         val cd = central.toByteArray()
-        val offset = locals.size().toLong()
+        val offset = locals.size
         locals.write(cd)
         le32(locals, 0x06054b50); le16(locals, 0); le16(locals, 0)
         le16(locals, entries.size); le16(locals, entries.size)
         le32(locals, cd.size.toLong()); le32(locals, offset); le16(locals, 0)
-        return locals.toByteArray()
     }
 
     /** WinZip AES-256, AE-2, stored entries. */
-    private fun aesZip(entries: List<Entry>, password: String, ms: Long): ByteArray {
+    private fun aesZip(entries: List<Entry>, password: String, ms: Long, locals: CountingOutput) {
         val (time, date) = dos(ms)
         val xt = extraTime(ms)
         val aesExtra = byteArrayOf(
@@ -170,7 +183,6 @@ object SealedShareBundle {
             0, 0
         )
         val extra = aesExtra + xt
-        val locals = ByteArrayOutputStream()
         val central = ByteArrayOutputStream()
         val random = SecureRandom()
         for (e in entries) {
@@ -183,7 +195,7 @@ object SealedShareBundle {
             val cipherText = aesCtr(encKey, e.bytes)
             val mac = Mac.getInstance("HmacSHA1").apply { init(SecretKeySpec(macKey, "HmacSHA1")) }.doFinal(cipherText)
             val payload = salt + verify + cipherText + mac.copyOf(10)
-            val offset = locals.size().toLong()
+            val offset = locals.size
             le32(locals, 0x04034b50); le16(locals, 51); le16(locals, 0x0801); le16(locals, 99)
             le16(locals, time); le16(locals, date); le32(locals, 0)
             le32(locals, payload.size.toLong()); le32(locals, e.bytes.size.toLong())
@@ -198,12 +210,11 @@ object SealedShareBundle {
             central.write(name); central.write(extra)
         }
         val cd = central.toByteArray()
-        val offset = locals.size().toLong()
+        val offset = locals.size
         locals.write(cd)
         le32(locals, 0x06054b50); le16(locals, 0); le16(locals, 0)
         le16(locals, entries.size); le16(locals, entries.size)
         le32(locals, cd.size.toLong()); le32(locals, offset); le16(locals, 0)
-        return locals.toByteArray()
     }
 
     private fun pbkdf2(password: String, salt: ByteArray): ByteArray {

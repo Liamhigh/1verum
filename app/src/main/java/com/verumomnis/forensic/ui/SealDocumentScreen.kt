@@ -409,6 +409,19 @@ fun SealDocumentScreen(
                     )
                 }
             }
+            if (state.sealCopyNeedsConfirm && !state.sealBusy) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "If you have the original sealed file, choose that one instead. If this copy is all you have, you can " +
+                        "seal it as a new document with today's date. It will not carry the date of the seal it names.",
+                    color = VoTextMuted, fontSize = 13.sp, lineHeight = 19.sp,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { viewModel.sealCopyAsNewDocument() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Seal this copy as a new document")
+                }
+            }
             if (state.sealPipeline.any { it.status != SealPipelineStepStatus.PENDING } || state.sealBusy) {
                 Spacer(Modifier.height(24.dp))
                 PipelineSection(state.sealPipeline, showForensicStep = !state.sealForensicRequested)

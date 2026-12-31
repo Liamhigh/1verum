@@ -92,7 +92,8 @@ internal object SealFrontCover {
         coverQr: Bitmap?,
         coverQrIsRecord: Boolean,
         data: CoverData,
-        fonts: CoverFonts = CoverFonts.standard()
+        fonts: CoverFonts = CoverFonts.standard(),
+        context: android.content.Context? = null
     ): List<LinkBox> {
         val links = mutableListOf<LinkBox>()
         val cW = page.mediaBox.width
@@ -150,9 +151,19 @@ internal object SealFrontCover {
             text("SEALED BUNDLE", timesBold, 22f, GOLD, cx("SEALED BUNDLE", timesBold, 22f), cy - 18f)
             cy -= 30f
             val nameLines = wrap(data.title.ifBlank { "Document bundle" }, timesItalic, 12f, cW - 120f, ::width)
-            for (nl in 0 until minOf(nameLines.size, 2)) {
-                text(nameLines[nl], timesItalic, 12f, LIGHT, cx(nameLines[nl], timesItalic, 12f), cy - 12f)
-                cy -= 15f
+            if (safe(data.title) == data.title) {
+                for (nl in 0 until minOf(nameLines.size, 2)) {
+                    text(nameLines[nl], timesItalic, 12f, LIGHT, cx(nameLines[nl], timesItalic, 12f), cy - 12f)
+                    cy -= 15f
+                }
+            } else {
+                // A file name in another script, or with an emoji, is printed as it is.
+                val words = EvidenceText(doc, context)
+                for (nameLine in words.wrap(data.title, timesItalic, 12f, cW - 120f).take(2)) {
+                    val w = words.measure(nameLine, timesItalic, 12f)
+                    words.draw(cs, nameLine, timesItalic, 12f, (cW - w) / 2f, cy - 12f + footerH, rgb(LIGHT), rgb(NAVY))
+                    cy -= 15f
+                }
             }
             cy -= 10f
             cs.setStrokingColor(GOLD[0], GOLD[1], GOLD[2])
@@ -290,6 +301,8 @@ internal object SealFrontCover {
         }
         return sb.toString()
     }
+
+    private fun rgb(c: FloatArray) = Rgb(c[0], c[1], c[2])
 
     /** WinAnsi-safe text, keeping the Latin-1 and typographic characters the website keeps. */
     fun safe(t: String): String {

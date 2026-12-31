@@ -3,8 +3,8 @@
 # Builds a debug APK on every push to main/develop and on pull requests.
 # The APK is uploaded as a downloadable artifact (14-day retention).
 #
-# Unit tests are run separately with continue-on-error so a failing test
-# never blocks the APK from being produced.
+# A failing unit test fails the build. The APK is still built and uploaded
+# after a test failure, so it can be inspected, but the run is red.
 
 name: Verum Omnis CI
 
@@ -46,7 +46,6 @@ jobs:
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
-        continue-on-error: true
 
       - name: Upload test results
         if: always()
@@ -57,9 +56,12 @@ jobs:
           retention-days: 7
 
       - name: Build debug APK
+        id: apk
+        if: ${{ !cancelled() }}
         run: ./gradlew assembleDebug
 
       - name: Upload debug APK
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: verum-omnis-debug-${{ github.sha }}

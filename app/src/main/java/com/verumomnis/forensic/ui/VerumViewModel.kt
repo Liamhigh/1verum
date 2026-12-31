@@ -73,6 +73,7 @@ import com.verumomnis.forensic.pdf.SealedOutputNames
 import com.verumomnis.forensic.pdf.PdfBundleBuilder
 import com.verumomnis.forensic.pdf.PdfBundleInput
 import com.verumomnis.forensic.security.SilenceLedger
+import com.verumomnis.forensic.seal.AudioSeal
 import com.verumomnis.forensic.seal.DocumentSealer
 import com.verumomnis.forensic.seal.OpenTimestampsClient
 import com.verumomnis.forensic.seal.SealMetadataCodec
@@ -295,6 +296,8 @@ data class UiState(
     val sealResult: SealResult? = null,
     val sealOutputs: List<SavedSealOutput> = emptyList(),
     val sealError: String = "",
+    /** The chosen PDF names a seal it does not match; sealing waits for the person to decide. */
+    val sealCopyNeedsConfirm: Boolean = false,
     val sealBusy: Boolean = false,
     /** Outputs are linked to this request, never to an unrelated earlier scan. */
     val sealForensicRequested: Boolean = false,
@@ -936,6 +939,7 @@ class VerumViewModel(
         sealBundleSources = emptyList(),
         sealResult = null,
         sealError = "",
+        sealCopyNeedsConfirm = false,
         sealNotice = "",
         sealSourceAlreadySealed = false,
         laterAnchorStatus = "",
@@ -2244,108 +2248,196 @@ class VerumViewModel(
     }
 
 
-    fun sealPickedFiles(context: Context, uris: List<android.net.Uri>, transcribe: Boolean, zipPassword: String? = null): String {
-        val picked = mutableListOf<Pair<String, ByteArray>>()
-        for (uri in uris) {
+    /** A file chosen for sealing, or one from a chosen ZIP. Read when its turn comes. */
+    private class PickedFile(val name: String, val read: () -> ByteArray?)
+
+    /**
+     * Seals voice notes, videos, photos and chat exports, and shares them as one bundle.
+     * Every chosen file is either sealed or named in the returned message.
+     */
+    fun sealPickedFiles(
+        context: Context,
+        uris: List<Uri>,
+        transcribe: Boolean,
+        zipPassword: String? = null,
+        now: Instant = Instant.now(),
+        onProgress: (String) -> Unit = {}
+    ): String {
+        val unpacked = File(context.cacheDir, "audio-seal-unpacked").apply { deleteRecursively() }
+        return try {
+            sealPickedFiles(context, uris, transcribe, zipPassword, now, onProgress, unpacked)
+        } finally {
+            unpacked.deleteRecursively()
+        }
+    }
+
+    private fun sealPickedFiles(
+        context: Context,
+        uris: List<Uri>,
+        transcribe: Boolean,
+        zipPassword: String?,
+        now: Instant,
+        onProgress: (String) -> Unit,
+        unpackDirectory: File
+    ): String {
+        val picked = mutableListOf<PickedFile>()
+        val notSealed = mutableListOf<String>()
+        uris.forEachIndexed { index, uri ->
             val name = runCatching {
                 context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     if (c.moveToFirst() && i >= 0) c.getString(i) else null
                 }
             }.getOrNull() ?: uri.lastPathSegment ?: "file"
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: continue
             if (name.lowercase().endsWith(".zip")) {
-                picked += com.verumomnis.forensic.seal.AudioSeal.unpackZip(bytes).map { it.name to it.bytes }
+                onProgress("Unpacking $name…")
+                val zip = try {
+                    context.contentResolver.openInputStream(uri)
+                        ?.let { AudioSeal.unpackZip(it, File(unpackDirectory, index.toString())) }
+                } catch (e: AudioSeal.ZipTooLarge) {
+                    return e.message.orEmpty()
+                } catch (e: Exception) {
+                    return "$name could not be unpacked (${e.message}). Nothing was sealed."
+                }
+                if (zip == null) notSealed += "$name (could not be read)"
+                else {
+                    picked += zip.files.map { entry -> PickedFile(entry.name) { entry.file.readBytes() } }
+                    notSealed += zip.notRead
+                }
             } else {
-                picked += name to bytes
+                picked += PickedFile(name) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
             }
         }
+        val total = picked.size + notSealed.size
         if (picked.isEmpty()) return "No files could be read."
-        val dir = java.io.File(context.cacheDir, "audio-seal").apply { mkdirs() }
-        val share = mutableListOf<java.io.File>()
-        val items = mutableListOf<com.verumomnis.forensic.seal.AudioSeal.Item>()
+
+        val dir = File(context.cacheDir, "audio-seal").apply { deleteRecursively(); mkdirs() }
+        val share = mutableListOf<File>()
+        val items = mutableListOf<AudioSeal.Item>()
         val notes = mutableListOf<String>()
-        var manifestName: String? = null
-        var manifestText: String? = null
-        for ((chatName, chatBytes) in picked) {
-            if (chatName.lowercase().endsWith(".txt")) {
-                manifestName = chatName
-                manifestText = chatBytes.toString(Charsets.UTF_8)
-            }
+        val untimed = " Not timestamped: no calendar could be reached."
+
+        /** Adds a sealed PDF and the .ots receipt for exactly that file. False when there is no receipt. */
+        fun addSealedPdf(fileName: String, pdf: ByteArray): Boolean {
+            val file = SealedOutputNames.createUniqueFile(dir, fileName).apply { writeBytes(pdf) }
+            share += file
+            val proof = (documentSealServices.anchorDelivered(pdf) as? OpenTimestampsClient.OtsResult.Success)
+                ?.proof?.takeIf { it.isNotEmpty() } ?: return false
+            share += File(dir, file.nameWithoutExtension + ".ots").apply { writeBytes(proof) }
+            return true
         }
-        val now = System.currentTimeMillis()
-        for ((name, bytes) in picked) {
-            val safe = name.replace(Regex("[^A-Za-z0-9._-]+"), "_")
-            when {
-                com.verumomnis.forensic.seal.AudioSeal.isAudioOrVideo(name) -> {
-                    var item = com.verumomnis.forensic.seal.AudioSeal.sealOne(context, name, bytes, now)
-                    if (transcribe) {
-                        val (text, note) = com.verumomnis.forensic.seal.AudioSeal.transcribeRecording(bytes, name)
-                        item = item.copy(transcript = text, transcriptNote = note)
-                    }
-                    val hit = com.verumomnis.forensic.seal.AudioSeal.manifestLineFor(manifestText, name)
-                    if (hit != null) item = item.copy(manifestLine = hit.line, manifestSender = hit.sender, manifestTime = hit.time)
-                    items += item
-                    val base = safe.substringBeforeLast('.')
-                    val original = java.io.File(dir, safe).apply { writeBytes(bytes) }
-                    val cert = java.io.File(dir, base + "-" + item.sealId + "-seal-certificate.pdf").apply { writeBytes(item.certificate) }
-                    share += original
-                    share += cert
-                    val proofBytes = item.ots
-                    if (proofBytes != null) {
-                        share += java.io.File(dir, base + "-" + item.sealId + ".ots").apply { writeBytes(proofBytes) }
-                    }
-                    notes += name + " sealed unchanged as " + item.sealId + if (item.otsAccepted) "" else " (not timestamped)"
+
+        val chats = picked.filter { it.name.lowercase().endsWith(".txt") }
+            .mapNotNull { chat -> runCatching { chat.read()?.toString(Charsets.UTF_8) }.getOrNull()?.let { chat.name to it } }
+        val gps = _state.value.gps
+        val identity = _state.value.sealIdentity
+        val privateDetails = AudioSeal.PrivateDetails(
+            identity = SealMetadataCodec.SealIdentity(
+                n = identity.fullName.takeIf { it.isNotBlank() },
+                id = identity.idNumber.takeIf { it.isNotBlank() },
+                a = identity.address.takeIf { it.isNotBlank() },
+                e = identity.email.takeIf { it.isNotBlank() }
+            ),
+            gps = gps?.let {
+                "${it.latitude}, ${it.longitude}" +
+                    (it.accuracy.takeIf { m -> m > 0 }?.let { m -> " (±${Math.round(m)}m)" } ?: "")
+            },
+            device = deviceString()
+        )
+        var sealedCount = 0
+        var privateSaved = 0
+        var privateFailed = 0
+        picked.forEachIndexed { index, file ->
+            val name = file.name
+            onProgress("Sealing ${index + 1} of ${picked.size}: $name…")
+            try {
+                val lower = name.lowercase()
+                val known = AudioSeal.isAudioOrVideo(name) || AudioSeal.isPhoto(name) || lower.endsWith(".txt")
+                if (!known) {
+                    notSealed += if (lower.endsWith(".pdf")) "$name (a PDF: seal it from Seal Document)"
+                        else "$name (not a voice note, video, photo or chat export)"
+                    return@forEachIndexed
                 }
-                com.verumomnis.forensic.seal.AudioSeal.isPhoto(name) -> {
-                    val pdf = com.verumomnis.forensic.seal.AudioSeal.photoToPdf(name, bytes)
-                    val sealed = com.verumomnis.forensic.seal.DocumentSealer.sealWithBundledWatermark(
-                        context, pdf,
-                        com.verumomnis.forensic.seal.DocumentSealer.SealOptions(
-                            timestampMs = now,
-                            anchorToBlockchain = true,
-                            originalName = name
+                val bytes = file.read()?.takeIf { it.isNotEmpty() }
+                if (bytes == null) {
+                    notSealed += "$name (empty or could not be read)"
+                    return@forEachIndexed
+                }
+                val stem = SealedOutputNames.sourceStem(name.substringBeforeLast('.'))
+                when {
+                    AudioSeal.isAudioOrVideo(name) -> {
+                        var item = AudioSeal.sealOne(
+                            context, name, bytes, now.toEpochMilli(), documentSealServices.anchorDelivered, privateDetails
                         )
-                    )
-                    val out = java.io.File(dir, safe.substringBeforeLast('.') + "-sealed.pdf").apply { writeBytes(sealed.sealedPdf) }
-                    share += out
-                    notes += name + " placed on a PDF page and sealed as " + sealed.sealId
+                        if (transcribe) {
+                            val (text, note) = AudioSeal.transcribeRecording(bytes, name)
+                            item = item.copy(transcript = text, transcriptNote = note)
+                        }
+                        val hit = chats.firstNotNullOfOrNull { AudioSeal.manifestLineFor(it.second, name) }
+                        if (hit != null) item = item.copy(manifestLine = hit.line, manifestSender = hit.sender, manifestTime = hit.time)
+                        val original = SealedOutputNames.createUniqueFile(dir, SealedOutputNames.recording(name))
+                        original.writeBytes(bytes)
+                        val base = original.nameWithoutExtension + "-" + item.sealId
+                        share += original
+                        share += File(dir, "$base-seal-certificate.pdf").apply { writeBytes(item.certificate) }
+                        item.ots?.let { proof -> share += File(dir, "$base.ots").apply { writeBytes(proof) } }
+                        runCatching {
+                            SealedOutputNames.createUniqueFile(
+                                websiteSealDir(), SealedOutputNames.recordingPrivateCertificate(name, item.sealId)
+                            ).writeBytes(item.privateCertificate)
+                        }.onSuccess { privateSaved++ }.onFailure { privateFailed++ }
+                        // The recording is on disk now; a chat can hold hundreds of them.
+                        items += item.copy(bytes = ByteArray(0))
+                        notes += "$name was sealed unchanged as ${item.sealId}." + if (item.otsAccepted) "" else untimed
+                    }
+                    AudioSeal.isPhoto(name) -> {
+                        val sealed = DocumentSealer.sealWithBundledWatermark(
+                            context, AudioSeal.photoToPdf(name, bytes, context),
+                            DocumentSealer.SealOptions(
+                                timestampMs = now.toEpochMilli(), anchorToBlockchain = false, originalName = name
+                            )
+                        )
+                        val timed = addSealedPdf("$stem-sealed.pdf", sealed.sealedPdf)
+                        notes += "$name was placed on a PDF page and sealed as ${sealed.sealId}." + if (timed) "" else untimed
+                    }
+                    else -> {
+                        val timed = addSealedPdf("$stem-chat-export-sealed.pdf", AudioSeal.chatTextPdf(context, name, bytes, now))
+                        notes += "$name was placed on sealed pages and tied to matching voice notes in the report." +
+                            if (timed) "" else untimed
+                    }
                 }
-                name.lowercase().endsWith(".txt") -> {
-                    val sealedChat = com.verumomnis.forensic.seal.AudioSeal.chatTextPdf(context, name, bytes.toString(Charsets.UTF_8), java.time.Instant.ofEpochMilli(now))
-                    share += java.io.File(dir, safe.substringBeforeLast('.') + "-chat-export-sealed.pdf").apply { writeBytes(sealedChat) }
-                    notes += name + " was placed on sealed pages and tied to matching voice notes in the report."
-                }
-                name.lowercase().endsWith(".pdf") -> {
-                    notes += name + " is a PDF. Seal PDFs from Seal Document."
-                }
-                else -> notes += name + " was skipped."
+                sealedCount++
+            } catch (e: Exception) {
+                notSealed += "$name (${e.message ?: "sealing failed"})"
             }
         }
         if (items.isNotEmpty()) {
-            val report = com.verumomnis.forensic.seal.AudioSeal.reportPdf(context, items, java.time.Instant.ofEpochMilli(now))
-            share += java.io.File(dir, "voice-note-evidence-report-sealed.pdf").apply { writeBytes(report) }
-            val receipt = com.verumomnis.forensic.seal.OpenTimestampsClient.submitDeliveredFile(report)
-            val proof = (receipt as? com.verumomnis.forensic.seal.OpenTimestampsClient.OtsResult.Success)?.proof
-            if (proof != null && proof.isNotEmpty()) {
-                share += java.io.File(dir, "voice-note-evidence-report.ots").apply { writeBytes(proof) }
-            }
-            notes += "Voice-Note Evidence Report sealed."
-            val custody = com.verumomnis.forensic.seal.AudioSeal.custodyPdf(context, items, java.time.Instant.ofEpochMilli(now), manifestName)
-            share += java.io.File(dir, "audio-custody-log-sealed.pdf").apply { writeBytes(custody) }
-            notes += "Audio custody log sealed."
+            onProgress("Sealing the report and the custody log…")
+            val report = addSealedPdf("voice-note-evidence-report-sealed.pdf", AudioSeal.reportPdf(context, items, now))
+            notes += "Voice-Note Evidence Report sealed." + if (report) "" else untimed
+            val custody = addSealedPdf(
+                "audio-custody-log-sealed.pdf",
+                AudioSeal.custodyPdf(context, items, now, chats.joinToString(", ") { it.first }.ifBlank { null })
+            )
+            notes += "Audio custody log sealed." + if (custody) "" else untimed
         }
-        val lock = zipPassword?.takeIf { it.length >= 8 }
-        if (share.isEmpty()) return notes.joinToString("\n").ifBlank { "Nothing was sealed." }
+        if (privateSaved > 0) {
+            notes += "Private certificates saved on this device: $privateSaved. Find them in the Vault. They hold your details and are not in the bundle."
+            refreshVaultStats()
+        }
+        if (privateFailed > 0) notes += "Private certificates that could not be saved: $privateFailed."
+        val summary = "Sealed $sealedCount of $total files." +
+            if (notSealed.isEmpty()) "" else "\nNot sealed: " + notSealed.joinToString("; ") + "."
+        if (share.isEmpty()) return summary
         val decision = com.verumomnis.forensic.seal.SealedExportGateway.shareBundle(
-            context, items.firstOrNull()?.sealId ?: "voice-notes", share, lock
+            context, items.firstOrNull()?.sealId ?: "voice-notes", share, zipPassword?.takeIf { it.length >= 8 }
         )
         val gate = when (decision) {
             is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed -> "Bundle ready to share."
             is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held -> decision.reason
             is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked -> decision.reason
         }
-        return (notes + gate).joinToString("\n")
+        return (listOf(summary) + notes + gate).joinToString("\n")
     }
 
     fun shareSealedBundle(context: Context, zipPassword: String? = null): String {
@@ -2497,6 +2589,7 @@ class VerumViewModel(
                 sealBundleSources = emptyList(),
                 sealResult = null,
                 sealError = "",
+                sealCopyNeedsConfirm = false,
                 sealForensicRequested = false,
                 sealForensicRunning = false,
                 sealForensicError = "",
@@ -2541,7 +2634,7 @@ class VerumViewModel(
             _state.update { it.copy(sealError = "The selected PDFs could not be staged safely. Please select them again.") }
             return
         }
-        _state.update { it.copy(sealPdfLoading = true, sealError = "", sealNotice = "") }
+        _state.update { it.copy(sealPdfLoading = true, sealError = "", sealCopyNeedsConfirm = false, sealNotice = "") }
         DocumentSealScope.scope.launch {
             val prepared = runCatching {
                 withContext(Dispatchers.IO) {
@@ -2679,6 +2772,7 @@ class VerumViewModel(
                 sealBundleSources = emptyList(),
                 sealResult = null,
                 sealError = "",
+                sealCopyNeedsConfirm = false,
                 sealPipeline = UiState.defaultSealPipeline(),
                 sealBusy = false,
                 sealMode = "seal-only",
@@ -2720,7 +2814,17 @@ class VerumViewModel(
      * Seal the selected PDF using the VO-DSS-1.2 pipeline.
      * Mirrors the web sealer flow and stores the sealed PDF for sharing/download.
      */
-    fun sealDocument(now: Instant = Instant.now()) {
+    fun sealDocument(now: Instant = Instant.now()) = sealSelectedDocument(now, copyConfirmed = false)
+
+    /**
+     * The person has only a copy that names an earlier seal and does not match it, and
+     * asked for that copy to be sealed as a new document, with today's date.
+     */
+    fun sealCopyAsNewDocument(now: Instant = Instant.now()) {
+        if (_state.value.sealCopyNeedsConfirm) sealSelectedDocument(now, copyConfirmed = true)
+    }
+
+    private fun sealSelectedDocument(now: Instant, copyConfirmed: Boolean) {
         if (_state.value.sealBusy || _state.value.sealForensicRunning) return
         val request = _state.value
         if (request.scanning || request.reportPdfGenerating) {
@@ -2749,7 +2853,7 @@ class VerumViewModel(
         if (forensic) clearCase()
         _state.update {
             it.copy(
-                sealBusy = true, sealError = "", sealResult = null, sealOutputs = emptyList(),
+                sealBusy = true, sealError = "", sealCopyNeedsConfirm = false, sealResult = null, sealOutputs = emptyList(),
                 sealForensicRequested = forensic, sealForensicRunning = forensic,
                 sealForensicError = "", sealReportReference = "",
                 forensicWorkStage = if (forensic) "Queued" else "",
@@ -2830,6 +2934,21 @@ class VerumViewModel(
                     scheduledForensicWorkId = handleVerifiedSealedOriginal(
                         bytes, name, now, forensic, request, requireNotNull(sealCheck)
                     )
+                    return@runCatching
+                }
+                if (sealCheck != null && sealCheck.namesSealItDoesNotMatch && !copyConfirmed) {
+                    _state.update {
+                        it.copy(
+                            sealBusy = false,
+                            sealForensicRequested = false,
+                            sealForensicRunning = false,
+                            forensicWorkStage = "",
+                            forensicWorkDetail = "",
+                            sealPipeline = UiState.defaultSealPipeline(),
+                            sealCopyNeedsConfirm = true,
+                            sealError = name + " " + sealCheck.copyNotice + " Nothing was sealed."
+                        )
+                    }
                     return@runCatching
                 }
                 val sourceHash = vault.preservePdfSource(bytes)

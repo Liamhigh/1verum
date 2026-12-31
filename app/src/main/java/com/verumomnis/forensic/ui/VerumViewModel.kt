@@ -3804,8 +3804,9 @@ class VerumViewModel(
                     findings.extractionCoverage.joinToString(" ") { "${it.fileName}: ${it.coverage.summary()}" }
             } else findings.contradictions.joinToString("\n") { c ->
                 "${c.contradictionId} ${c.claimA.text} ↔ ${c.claimB.text} " +
-                    "(${c.claimA.source} p${c.claimA.page} / ${c.claimB.source} p${c.claimB.page}). " +
-                    "Law: ${c.applicableLaw.joinToString(", ")}."
+                    "(${chatSourceRef(c.claimA.source, c.claimA.page)} / ${chatSourceRef(c.claimB.source, c.claimB.page)})." +
+                    c.applicableLaw.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
+                        ?.let { " Law: ${it.joinToString(", ")}." }.orEmpty()
             }
             "timeline" in q || "chronolog" in q -> if (findings.timeline.isEmpty()) {
                 "INSUFFICIENT: no dated events extracted."
@@ -4228,6 +4229,30 @@ class VerumViewModel(
         }
         postAi("Running forensic analysis on \"" + review.item.displayTitle + "\" against your vault…")
         runScan(caseName = review.item.displayTitle.take(48))
+        // Keep the review card honest about what the analysis sealed.
+        val analysedSeal = _state.value.scanResult?.seal?.shortcode.orEmpty()
+        val current = _state.value.incomingReview
+        if (current != null && current.item.id == review.item.id &&
+            current.sealedStatus !is com.verumomnis.forensic.chat.SealedItemStatus.Sealed &&
+            current.sealedStatus !is com.verumomnis.forensic.chat.SealedItemStatus.Sealing
+        ) {
+            val sealWord = if (review.item.kind == com.verumomnis.forensic.chat.IncomingItemKind.EMAIL) "email" else "file"
+            val notice = if (analysedSeal.isNotBlank()) {
+                "Forensic analysis complete. The evidence set, including this " + sealWord +
+                    ", was sealed by the analysis (seal " + analysedSeal + "). This " + sealWord +
+                    " has not been sealed on its own; tap Seal this " + sealWord + " to seal it separately."
+            } else {
+                "Forensic analysis finished, but this " + sealWord + " was not sealed. Tap Seal this " + sealWord + " to seal it."
+            }
+            _state.update {
+                it.copy(
+                    incomingReview = current.copy(
+                        sealedStatus = com.verumomnis.forensic.chat.SealedItemStatus.Analysed(analysedSeal),
+                        statusNotice = notice
+                    )
+                )
+            }
+        }
     }
 
     private fun isReplyRevisionRequest(text: String): Boolean {
@@ -4500,3 +4525,7 @@ class VerumViewModel(
     }
 
 }
+
+/** Chat citation for a claim: unpaged files (text, email, audio) have no page, so never print "p0". */
+internal fun chatSourceRef(source: String, page: Int): String =
+    if (page > 0) "$source p$page" else source

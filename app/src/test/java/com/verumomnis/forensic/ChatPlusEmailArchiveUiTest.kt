@@ -116,7 +116,7 @@ class ChatPlusEmailArchiveUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("INCOMING EMAIL REVIEW").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Seal this email").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Draft a sealed reply").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Propose a reply").performScrollTo().assertIsDisplayed()
         compose.onRoot().captureRoboImage(File(shotsDir, "02_email_review_card.png").absolutePath)
     }
 
@@ -215,7 +215,7 @@ class ChatPlusEmailArchiveUiTest {
         compose.setContent {
             VerumOmnisTheme {
                 VaultRedesignScreen(
-                    sets = emptyList(),
+                    allSets = emptyList(),
                     onOpenArtifact = {},
                     onDeleteSet = {},
                     onEmptyVault = {},

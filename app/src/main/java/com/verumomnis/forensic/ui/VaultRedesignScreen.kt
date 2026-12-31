@@ -50,6 +50,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,7 +105,7 @@ private fun ScanSet.matches(filter: VaultFilter): Boolean = when (filter) {
  */
 @Composable
 fun VaultRedesignScreen(
-    sets: List<ScanSet>,
+    allSets: List<ScanSet>,
     onOpenArtifact: (VaultArtifact) -> Unit,
     onDeleteSet: (ScanSet) -> Unit,
     onEmptyVault: () -> Unit,
@@ -121,6 +123,15 @@ fun VaultRedesignScreen(
     var confirmEmpty by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
     var viewingArchivedChat by remember { mutableStateOf<com.verumomnis.forensic.chat.ArchivedChatSession?>(null) }
+    // An archived chat is stored both as a sealed chat_archive_*.pdf and as an archived-chat entry.
+    // Show it once, as the archived-chat row, instead of listing the same seal a second time.
+    val sets = remember(allSets, archivedChats) {
+        val archivedSealIds = archivedChats.map { it.sealId }.filter { it.isNotBlank() }.toSet()
+        allSets.filterNot { set ->
+            set.artifacts.isNotEmpty() && set.artifacts.all { it.fileName.startsWith("chat_archive_") } &&
+                archivedSealIds.any { id -> set.artifacts.any { it.fileName.contains(id) } }
+        }
+    }
 
     val filteredChats = archivedChats.filter { chat ->
         query.isBlank() ||
@@ -136,6 +147,9 @@ fun VaultRedesignScreen(
     }
     val filtered = sets.filter { it.matches(filter) && VaultLabels.matches(it, query) }
     val showChatsInList = filter == VaultFilter.ARCHIVED_CHATS || (filter == VaultFilter.ALL && filteredChats.isNotEmpty())
+    // The empty-vault card already offers "Seal your first document"; don't repeat it in the bottom bar.
+    val emptyVaultCardShowsSealButton = sets.isEmpty() && archivedChats.isEmpty() &&
+        filtered.isEmpty() && (!showChatsInList || filteredChats.isEmpty())
 
     Box(modifier = Modifier.fillMaxSize().background(VoBackground)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -277,7 +291,7 @@ fun VaultRedesignScreen(
             }
 
             // Fixed bottom action bar outside LazyColumn: never covers documents and never steals list height.
-            Row(
+            if (!emptyVaultCardShowsSealButton) Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(VoBackground)
@@ -319,11 +333,7 @@ fun VaultRedesignScreen(
 private fun VaultHeader(count: Int) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                painter = painterResource(R.drawable.vo_banner),
-                contentDescription = "Verum Omnis",
-                modifier = Modifier.height(22.dp)
-            )
+            // The TopBar already carries the Verum Omnis banner; no second logo here.
             Spacer(Modifier.weight(1f))
             Text("$count BUNDLES", fontFamily = JetBrainsMono, fontSize = 10.sp, letterSpacing = 1.2.sp, color = VoAccentBlue)
         }
@@ -408,7 +418,11 @@ private fun ScanSetRow(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        set.name,
+                        breakableFileName(set.name),
+                        // Screen readers and tests still see the exact filename, without the wrap hints.
+                        modifier = Modifier.clearAndSetSemantics {
+                            text = androidx.compose.ui.text.AnnotatedString(set.name)
+                        },
                         color = VoHeading,
                         fontFamily = Cormorant,
                         fontSize = 19.sp,
@@ -692,5 +706,16 @@ private fun ArchivedChatVaultRow(
         IconButton(onClick = onShareSealedPdf) {
             Icon(Icons.Filled.Share, contentDescription = "Share sealed chat archive", tint = VoGold)
         }
+    }
+}
+
+/**
+ * Lets long bundle filenames wrap after "_", "-", "." or a space instead of
+ * mid-word, by adding a zero-width space after each separator.
+ */
+internal fun breakableFileName(name: String): String = buildString {
+    name.forEachIndexed { i, c ->
+        append(c)
+        if ((c == '_' || c == '-' || c == '.' || c == ' ') && i < name.length - 1) append('\u200B')
     }
 }

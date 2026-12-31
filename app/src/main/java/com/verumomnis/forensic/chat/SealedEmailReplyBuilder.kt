@@ -158,7 +158,10 @@ object SealedEmailReplyBuilder {
             userInstruction = userInstruction,
             previousParagraphs = previousProposal?.bodyParagraphs.orEmpty(),
             completer = completer
-        )
+        ).let { paras ->
+            // A revision request is an instruction to the app, never letter text.
+            if (userInstruction.isBlank()) paras else paras.mapNotNull { removeInstructionText(it, userInstruction) }
+        }
         val note = if (userInstruction.isBlank()) {
             "Initial proposal"
         } else {
@@ -289,20 +292,27 @@ object SealedEmailReplyBuilder {
             add(PdfBlock.Body("From: " + proposal.senderName))
             add(PdfBlock.Body("Subject: " + proposal.subject))
             if (incoming.kind == IncomingItemKind.EMAIL) {
-                add(PdfBlock.Body(
-                    "In reply to email — From: " + incoming.sender.ifBlank { "Unknown" } +
-                        " | To: " + incoming.recipient.ifBlank { "Unknown" } +
-                        " | Date: " + incoming.date.ifBlank { "Undated" } +
-                        " | Subject: " + incoming.subject.ifBlank { incoming.fileName },
-                    muted = true
-                ))
+                // Only print the header fields the email actually has; never "Unknown" or "Undated".
+                val headerParts = buildList {
+                    if (incoming.sender.isNotBlank()) add("From: " + incoming.sender.trim())
+                    if (incoming.recipient.isNotBlank()) add("To: " + incoming.recipient.trim())
+                    if (incoming.date.isNotBlank()) add("Date: " + incoming.date.trim())
+                    val subject = incoming.subject.ifBlank { incoming.fileName }
+                    if (subject.isNotBlank()) add("Subject: " + subject.trim())
+                }
+                if (headerParts.isNotEmpty()) {
+                    add(PdfBlock.Body("In reply to email — " + headerParts.joinToString(" | "), muted = true))
+                }
             } else {
                 add(PdfBlock.Body("In reply to document: " + incoming.fileName + " (SHA-512 prefix: " + incoming.sha512.take(24) + "...)", muted = true))
             }
 
             add(PdfBlock.Heading("2. RESPONSE"))
             for (para in proposal.bodyParagraphs) {
-                add(PdfBlock.Body(para))
+                // Last guard before sealing: drop any paragraph that is only the revision request.
+                val safe = if (proposal.revisionNote.startsWith(REVISION_NOTE_PREFIX))
+                    removeInstructionText(para, proposal.revisionNote.removePrefix(REVISION_NOTE_PREFIX)) else para
+                if (safe != null) add(PdfBlock.Body(safe))
             }
 
             add(PdfBlock.Heading("3. ANCHORED VAULT RECORD REFERENCES"))
@@ -347,7 +357,9 @@ object SealedEmailReplyBuilder {
         previousParagraphs: List<String>,
         completer: OnDeviceTextCompleter?
     ): List<String> {
-        val deterministic = buildDeterministicReplyParagraphs(review, senderDisplayName, userInstruction)
+        val base = if (previousParagraphs.isNotEmpty()) previousParagraphs
+            else buildDeterministicReplyParagraphs(review, senderDisplayName)
+        val deterministic = if (userInstruction.isBlank()) base else applyRevisionInstruction(base, userInstruction)
         if (completer == null) return deterministic
 
         val prompt = buildString {
@@ -371,17 +383,129 @@ object SealedEmailReplyBuilder {
         }
         val llm = runCatching { completer.complete(prompt, 320).trim() }.getOrDefault("")
         val paras = llm.split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.length >= 25 }
-        return if (paras.size >= 2 && paras.none { IncomingEvidenceAdvisor.containsBannedLanguage(it) || it.contains("draft", ignoreCase = true) }) {
+        val echoesInstruction = userInstruction.isNotBlank() &&
+            paras.any { p -> removeInstructionText(p, userInstruction) != p }
+        return if (paras.size >= 2 && !echoesInstruction &&
+            paras.none { IncomingEvidenceAdvisor.containsBannedLanguage(it) || it.contains("draft", ignoreCase = true) }) {
             paras
         } else {
             deterministic
         }
     }
 
+    const val REVISION_NOTE_PREFIX = "Revised per request: "
+
+    private fun normalizeForMatch(text: String): String =
+        text.lowercase(Locale.ENGLISH).replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /**
+     * Returns [paragraph] without the user's revision request, or null if nothing else is left.
+     * Used so an instruction such as "Please make it shorter" can never be printed in the letter.
+     */
+    internal fun removeInstructionText(paragraph: String, instruction: String): String? {
+        val needle = normalizeForMatch(instruction)
+        if (needle.length < 6) return paragraph
+        if (!normalizeForMatch(paragraph).contains(needle)) return paragraph
+        val kept = paragraph.lines().filterNot { normalizeForMatch(it).contains(needle) }
+            .joinToString("\n").trim()
+            .removeSuffix("Additional point noted for the record:").trim()
+        if (kept.isBlank() || normalizeForMatch(kept).contains(needle)) return null
+        return kept
+    }
+
+    private val NUMBER_WORDS = mapOf(
+        "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5, "six" to 6, "seven" to 7,
+        "eight" to 8, "nine" to 9, "ten" to 10, "fourteen" to 14, "thirty" to 30
+    )
+
+    private fun requestedDays(instruction: String): Int? {
+        val m = Regex(
+            "(?:within|in)\\s+(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|thirty)\\s+(?:business\\s+|working\\s+|calendar\\s+)?days",
+            RegexOption.IGNORE_CASE
+        ).find(instruction) ?: return null
+        val raw = m.groupValues[1].lowercase(Locale.ENGLISH)
+        return raw.toIntOrNull() ?: NUMBER_WORDS[raw]
+    }
+
+    private fun addedContent(instruction: String): String? {
+        Regex("[\"\u201C]([^\"\u201D]{3,400})[\"\u201D]").find(instruction)?.let { return it.groupValues[1].trim() }
+        val m = Regex(
+            "^(?:please\\s+)?(?:also\\s+)?(?:add|include|mention|state|say|note)\\s+(?:that\\s+|a\\s+line\\s+(?:that|saying)\\s+)?(.+)$",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).find(instruction.trim()) ?: return null
+        return m.groupValues[1].trim().trimEnd('.').takeIf { it.length >= 3 }
+    }
+
+    private fun isSignOff(p: String): Boolean =
+        p.startsWith("Yours faithfully") || p.startsWith("Yours sincerely") || p.startsWith("Kind regards")
+
+    private fun isReservation(p: String): Boolean = p.startsWith("All rights remain strictly reserved")
+
+    /**
+     * Applies a revision request to the previous letter. The request itself is never written into
+     * the letter: style requests change the wording, content requests ("add that ...") add only the
+     * content the user asked for, and anything else leaves the letter unchanged.
+     */
+    internal fun applyRevisionInstruction(previous: List<String>, instruction: String): List<String> {
+        val lower = instruction.lowercase(Locale.ENGLISH)
+        var paras = previous.filter { it.isNotBlank() }.toMutableList()
+
+        fun insertBeforeClosing(text: String) {
+            val idx = paras.indexOfFirst { isReservation(it) || isSignOff(it) }.let { if (it < 0) paras.size else it }
+            paras.add(idx, text)
+        }
+
+        if (Regex("\\b(shorter|shorten|brief|briefer|concise|trim)\\b").containsMatchIn(lower)) {
+            paras = paras.map { p ->
+                when {
+                    p.startsWith("Receipt is acknowledged") ->
+                        p.replace(" This correspondence has been preserved in a cryptographically sealed record.", "")
+                    p.startsWith("The points raised in your correspondence are noted") ->
+                        "The points raised in your correspondence are noted for the record."
+                    p.startsWith("The matters raised have been cross-referenced") ->
+                        p.replace(" Each point referenced in this reply is anchored to the specific document and page listed in Section 3 below.", "")
+                    isReservation(p) ->
+                        "All rights remain strictly reserved. Any verdict concerning any named person remains reserved for the court."
+                    else -> p
+                }
+            }.toMutableList()
+        }
+
+        requestedDays(lower)?.let { days ->
+            val sentence = "Kindly respond within " + days + " day" + (if (days == 1) "" else "s") + " of the date of this letter."
+            val existing = paras.indexOfFirst { Regex("within \\d+ days? of the date of this letter").containsMatchIn(it) }
+            if (existing >= 0) paras[existing] = sentence else insertBeforeClosing(sentence)
+        }
+
+        if (Regex("\\b(firmer|firm|stronger|stern|stricter)\\b").containsMatchIn(lower)) {
+            val firm = "All rights remain strictly reserved, and a written response is expected. Any factual assessment or verdict concerning any named person remains reserved for the appropriate forum or court."
+            val i = paras.indexOfFirst { isReservation(it) }
+            if (i >= 0) paras[i] = firm else insertBeforeClosing(firm)
+        } else if (Regex("\\b(softer|gentler|friendlier|politer)\\b").containsMatchIn(lower)) {
+            val soft = "All rights remain strictly reserved. Any factual assessment or verdict concerning any named person remains reserved for the appropriate forum or court. Thank you for your attention to this matter."
+            val i = paras.indexOfFirst { isReservation(it) }
+            if (i >= 0) paras[i] = soft else insertBeforeClosing(soft)
+        }
+
+        if (Regex("\\bformal\\b").containsMatchIn(lower)) {
+            paras = paras.map { if (it.startsWith("Dear Sir / Madam")) "Dear Sir or Madam," else it }.toMutableList()
+        }
+
+        val contentRequest = Regex("^(?:please\\s+)?(?:also\\s+)?(?:add|include|mention|state|say|note)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(instruction.trim())
+        if (contentRequest) {
+            addedContent(instruction)?.let { content ->
+                val sentence = content.replaceFirstChar { it.uppercase() } + "."
+                if (paras.none { it.contains(sentence) }) insertBeforeClosing(sentence)
+            }
+        }
+        return paras
+    }
+
+
     private fun buildDeterministicReplyParagraphs(
         review: IncomingEvidenceReview,
-        senderDisplayName: String,
-        userInstruction: String
+        senderDisplayName: String
     ): List<String> {
         val item = review.item
         val out = mutableListOf<String>()
@@ -410,10 +534,6 @@ object SealedEmailReplyBuilder {
         } else {
             out += "The points raised in your correspondence are noted for the record. " +
                 "Supporting documentary references may be supplemented from the sealed archive as required."
-        }
-
-        if (userInstruction.isNotBlank()) {
-            out += "Additional point noted for the record: " + userInstruction.trim()
         }
 
         out += "All rights remain strictly reserved. Any factual assessment or verdict concerning any named person " +

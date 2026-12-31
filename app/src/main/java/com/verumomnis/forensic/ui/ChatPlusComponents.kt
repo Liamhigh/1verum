@@ -411,6 +411,8 @@ fun IncomingEvidenceReviewCard(
             val badgeText = when (val st = review.sealedStatus) {
                 is SealedItemStatus.Sealed -> "SEALED · " + st.sealId
                 is SealedItemStatus.Sealing -> "SEALING…"
+                is SealedItemStatus.Analysed ->
+                    if (st.sealId.isNotBlank()) "ANALYSED · EVIDENCE SET SEALED · " + st.sealId else "ANALYSED · NOT SEALED ON ITS OWN"
                 is SealedItemStatus.Unsealed -> "NOT YET SEALED"
             }
             val badgeColor = if (sealed != null) VoGreen else VoGold
@@ -747,10 +749,10 @@ fun SealedEmailReplyCard(
 
         Spacer(Modifier.height(10.dp))
         if (otsAccepted) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onOpenSealedPdf,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, VoBlueBorder)
                 ) {
@@ -760,7 +762,7 @@ fun SealedEmailReplyCard(
                 }
                 Button(
                     onClick = onShareSealedPdf,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = VoGold, contentColor = VoBackground)
                 ) {

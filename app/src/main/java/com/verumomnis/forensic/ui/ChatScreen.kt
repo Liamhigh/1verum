@@ -196,7 +196,8 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
             }
         }
 
-        if (state.sealStage != SealStage.IDLE) {
+        // A finished seal is already announced in the chat; don't leave a permanent "Seal complete" bar.
+        if (state.sealStage != SealStage.IDLE && state.sealStage != SealStage.DONE) {
             SealProgressCard(state.sealStage)
         }
         if (state.pendingFiles.isNotEmpty()) {

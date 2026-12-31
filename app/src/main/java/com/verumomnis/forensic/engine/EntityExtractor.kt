@@ -35,29 +35,29 @@ data class ExtractedEntities(
  */
 object EntityExtractor {
 
-    private val PERSON_FROM = Regex("""(?im)^[ \t]*(?:from|respondent|witness|deponent|deponent's name|signed by|prepared by|name)[ \t]*[:\-][ \t]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*(?:<[^>\r\n]+>)?[.,;]?[ \t]*$""")
-    private val PERSON_INLINE = Regex("""(?im)^[ \t]*(?:I,[ \t]*)?((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,2})[ \t]+(?:denies|states|said|testified|signed|admitted|swore|witnessed|wrote|confirmed|alleges|replied|requested)\b""")
-    private val PERSON_SIGNATURE = Regex("""(?im)^[ \t]*(?:kind regards|regards|sincerely|yours sincerely|best regards)[ \t]*,?[ \t]*\r?\n[ \t\r\n]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*$""")
-    private val COMPANY = Regex(
+    private val PERSON_FROM = rx("""(?im)^[ \t]*(?:from|respondent|witness|deponent|deponent's name|signed by|prepared by|name)[ \t]*[:\-][ \t]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*(?:<[^>\r\n]+>)?[.,;]?[ \t]*$""")
+    private val PERSON_INLINE = rx("""(?im)^[ \t]*(?:I,[ \t]*)?((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,2})[ \t]+(?:denies|states|said|testified|signed|admitted|swore|witnessed|wrote|confirmed|alleges|replied|requested)\b""")
+    private val PERSON_SIGNATURE = rx("""(?im)^[ \t]*(?:kind regards|regards|sincerely|yours sincerely|best regards)[ \t]*,?[ \t]*\r?\n[ \t\r\n]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*$""")
+    private val COMPANY = rx(
         """\b([A-Z][A-Za-z&]+(?:\s+[A-Z][A-Za-z&]+)*\s+(?:\(Pty\)\s*Ltd|Ltd|LLC|FZ-LLC|Inc|CC|Holdings|Motors|Export|Petroleum|Fuels|Corporation|Corp|Company|Group|Foundation|University|Association|Trust|Bank|Government|Ministry|Department))\b""",
         RegexOption.IGNORE_CASE
     )
-    private val AMOUNT = Regex("""R\s?([\d][\d.,\s]*)(million|m|k)?\b""", RegexOption.IGNORE_CASE)
+    private val AMOUNT = rx("""R\s?([\d][\d.,\s]*)(million|m|k)?\b""", RegexOption.IGNORE_CASE)
     private val DATE_PATTERNS = listOf(
-        Regex("""\b\d{4}-\d{2}-\d{2}\b"""),
-        Regex("""\b\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}\b"""),
-        Regex("""\b\d{1,2}/\d{1,2}/\d{2,4}\b""")
+        rx("""\b\d{4}-\d{2}-\d{2}\b"""),
+        rx("""\b\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}\b"""),
+        rx("""\b\d{1,2}/\d{1,2}/\d{2,4}\b""")
     )
 
     // Age, ID, address, victim-profile patterns.
-    private val AGE_PATTERN = Regex("""\b([A-Z][a-z]+\s+[A-Z][a-z]+).*?\((\d{1,3})\s*(?:Years|Yrs|Year|Y)\b""", RegexOption.IGNORE_CASE)
-    private val AGE_INLINE = Regex("""\b(\d{1,3})\s*(?:years|yrs|year)\s*old\b""", RegexOption.IGNORE_CASE)
-    private val SA_ID_PATTERN = Regex("""\b(\d{13})\b""")
-    private val ADDRESS_PATTERN = Regex(
+    private val AGE_PATTERN = rx("""\b([A-Z][a-z]+\s+[A-Z][a-z]+).*?\((\d{1,3})\s*(?:Years|Yrs|Year|Y)\b""", RegexOption.IGNORE_CASE)
+    private val AGE_INLINE = rx("""\b(\d{1,3})\s*(?:years|yrs|year)\s*old\b""", RegexOption.IGNORE_CASE)
+    private val SA_ID_PATTERN = rx("""\b(\d{13})\b""")
+    private val ADDRESS_PATTERN = rx(
         """(?m)^[ \t]*(?:Address:[ \t]*)?((?:\d+[ \t]+)[A-Za-z0-9 \t,.'-]{1,100}\b(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Lane|Ln|Way|Close|Crescent|Loop|Boulevard|Blvd|Highway|Hwy)\b[ \t]*(?:\d+)?)""",
         RegexOption.IGNORE_CASE
     )
-    private val VICTIM_PROFILE = Regex(
+    private val VICTIM_PROFILE = rx(
         """\b([A-Z][a-z]+\s+[A-Z][a-z]+)\s*[-–]\s*([^,(\n]{3,60})\s*\((\d{1,3})\s*(?:Years|Yrs|Year|Y)\)""",
         RegexOption.IGNORE_CASE
     )
@@ -71,7 +71,7 @@ object EntityExtractor {
         val companies = COMPANY.findAll(text).map { it.value.trim() }.toCollection(LinkedHashSet())
         val dates = DATE_PATTERNS.flatMap { p -> p.findAll(text).map { it.value } }.toCollection(LinkedHashSet())
         val amounts = AMOUNT.findAll(text).mapNotNull { m ->
-            val base = m.groupValues[1].replace(Regex("[,\\s]"), "").toDoubleOrNull() ?: return@mapNotNull null
+            val base = m.groupValues[1].replace(rx("[,\\s]"), "").toDoubleOrNull() ?: return@mapNotNull null
             val multiplier = when (m.groupValues[2].lowercase()) {
                 "million", "m" -> 1_000_000
                 "k" -> 1_000
@@ -187,15 +187,15 @@ object EntityExtractor {
         val lower = name.lowercase(Locale.ROOT)
         if (lower in setOf("allfuels", "court", "constitutional court", "southbridge legal", "the respondent")) return null
         if (!isLikelyPersonName(name, allowSingle = true)) return null
-        return name.replace(Regex("^(Mr|Ms|Mrs|Dr|Adv)\\.?\\s+", RegexOption.IGNORE_CASE), "").trim()
+        return name.replace(rx("^(Mr|Ms|Mrs|Dr|Adv)\\.?\\s+", RegexOption.IGNORE_CASE), "").trim()
     }
 
     private fun isLikelyPersonName(rawName: String, allowSingle: Boolean = false): Boolean {
-        val name = rawName.replace(Regex("^(Mr|Ms|Mrs|Dr|Adv)\\.?\\s+", RegexOption.IGNORE_CASE), "").trim()
-        if ((!allowSingle && name.split(Regex("\\s+")).size < 2) || COMPANY.containsMatchIn(name)) return false
+        val name = rawName.replace(rx("^(Mr|Ms|Mrs|Dr|Adv)\\.?\\s+", RegexOption.IGNORE_CASE), "").trim()
+        if ((!allowSingle && name.split(rx("\\s+")).size < 2) || COMPANY.containsMatchIn(name)) return false
         // The surrounding patterns are case-insensitive for labels/verbs; their
         // [A-Z] groups therefore also matched ordinary prose ("have your").
-        val parts = name.split(Regex("\\s+"))
+        val parts = name.split(rx("\\s+"))
         val particles = setOf("van", "von", "de", "der", "den", "du", "la", "le")
         if (parts.count { it.firstOrNull()?.isUpperCase() == true } < if (allowSingle && parts.size == 1) 1 else 2) return false
         if (parts.size == 1 && (name.all { !it.isLetter() || it.isUpperCase() } || name.length < 3)) return false
@@ -209,7 +209,7 @@ object EntityExtractor {
             "hello", "dear", "best", "client", "customer", "general", "manager",
             "signature", "email", "nationality", "address", "greensky", "ornamentals"
         )
-        return name.split(Regex("\\s+")).none { it.trim('.', ',').lowercase(Locale.ROOT) in blockedWords }
+        return name.split(rx("\\s+")).none { it.trim('.', ',').lowercase(Locale.ROOT) in blockedWords }
     }
 
     private fun inferRoleFromHeader(header: String): PersonRole = when {
@@ -251,10 +251,10 @@ object EntityExtractor {
         }?.let { it.line - 1 } ?: lines.indices.singleOrNull { quote in lines[it] } ?: return null
         // Bounded local context; never inherit an author across the whole PDF.
         for (localLine in lines.subList(maxOf(0, quoteIndex - 8), quoteIndex + 1).asReversed()) {
-            if (Regex("""(?i)^\s*(?:On\b.*\bwrote:|[- ]*original message[- ]*)""").containsMatchIn(localLine)) return null
+            if (rx("""(?i)^\s*(?:On\b.*\bwrote:|[- ]*original message[- ]*)""").containsMatchIn(localLine)) return null
             // "Name:" and "Respondent:" identify a person, not the speaker of
             // surrounding prose. A nearby From/signed/deponent header is required.
-            if (Regex("""(?i)^\s*(?:from|signed by|prepared by|deponent|deponent's name)\s*[:\-]""").containsMatchIn(localLine)) {
+            if (rx("""(?i)^\s*(?:from|signed by|prepared by|deponent|deponent's name)\s*[:\-]""").containsMatchIn(localLine)) {
                 PERSON_FROM.matchEntire(localLine)?.let(::personName)?.let { return it }
             }
         }
@@ -262,7 +262,7 @@ object EntityExtractor {
         // A nearby closing signature before any new/forwarded message is explicit
         // source context; never carry that author into the quoted message below it.
         val following = lines.subList(quoteIndex, minOf(lines.size, quoteIndex + 26))
-            .takeWhile { !Regex("""(?i)^\s*(?:On\b.*\bwrote:|from\s*:|[- ]*original message[- ]*)""").containsMatchIn(it) }
+            .takeWhile { !rx("""(?i)^\s*(?:On\b.*\bwrote:|from\s*:|[- ]*original message[- ]*)""").containsMatchIn(it) }
             .joinToString("\n")
         PERSON_SIGNATURE.find(following)?.let(::personName)?.let { return it }
         return null
@@ -310,25 +310,25 @@ object EntityExtractor {
     }
 
     private fun splitSentences(line: String): List<String> =
-        line.split(Regex("(?<=[.!?;])\\s+")).filter { it.isNotBlank() }
+        line.split(rx("(?<=[.!?;])\\s+")).filter { it.isNotBlank() }
 
     fun normalise(text: String): String =
         text.lowercase(Locale.ROOT)
-            .replace(Regex("[\"'`]"), "")
-            .replace(Regex("\\b(the|a|an|is|was|were|are|been|be|to|of|for|that|this|with|and)\\b"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(rx("[\"'`]"), "")
+            .replace(rx("\\b(the|a|an|is|was|were|are|been|be|to|of|for|that|this|with|and)\\b"), " ")
+            .replace(rx("\\s+"), " ")
             .trim()
 
     private fun statementType(text: String): StatementType {
         val t = text.lowercase(Locale.ROOT)
         return when {
-            Regex("sworn|affidavit|under oath|para\\s*\\d|cct\\d|deposed").containsMatchIn(t) -> StatementType.SWORN_STATEMENT
-            Regex("i admit|we admit|acknowledg|conced").containsMatchIn(t) -> StatementType.ADMISSION
-            Regex("demand|must pay|pay r|invoice|fee of|owe").containsMatchIn(t) -> StatementType.DEMAND
-            Regex("will |promise|undertake|agree to").containsMatchIn(t) -> StatementType.PROMISE
-            Regex("or else|regret|threat").containsMatchIn(t) -> StatementType.THREAT
-            Regex("never |no |not |denies|denied|deny").containsMatchIn(t) -> StatementType.DENIAL
-            extractDate(text) != null || Regex("email|whatsapp|message|dated").containsMatchIn(t) -> StatementType.CONTEMPORANEOUS
+            rx("sworn|affidavit|under oath|para\\s*\\d|cct\\d|deposed").containsMatchIn(t) -> StatementType.SWORN_STATEMENT
+            rx("i admit|we admit|acknowledg|conced").containsMatchIn(t) -> StatementType.ADMISSION
+            rx("demand|must pay|pay r|invoice|fee of|owe").containsMatchIn(t) -> StatementType.DEMAND
+            rx("will |promise|undertake|agree to").containsMatchIn(t) -> StatementType.PROMISE
+            rx("or else|regret|threat").containsMatchIn(t) -> StatementType.THREAT
+            rx("never |no |not |denies|denied|deny").containsMatchIn(t) -> StatementType.DENIAL
+            extractDate(text) != null || rx("email|whatsapp|message|dated").containsMatchIn(t) -> StatementType.CONTEMPORANEOUS
             else -> StatementType.CLAIM
         }
     }
@@ -336,10 +336,10 @@ object EntityExtractor {
     private val DAY_MONTH = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
     fun extractDate(text: String): LocalDate? {
-        Regex("""\b(\d{4}-\d{2}-\d{2})\b""").find(text)?.let {
+        rx("""\b(\d{4}-\d{2}-\d{2})\b""").find(text)?.let {
             return runCatching { LocalDate.parse(it.groupValues[1]) }.getOrNull()
         }
-        Regex("""\b(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b""")
+        rx("""\b(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b""")
             .find(text)?.let {
                 return runCatching { LocalDate.parse(it.groupValues[1], DAY_MONTH) }.getOrNull()
             }

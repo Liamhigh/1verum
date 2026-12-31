@@ -141,7 +141,9 @@ object ForensicService {
         track: String? = null,
         maxAiSingleWindows: Int = 64,
         maxAiPairedWindows: Int = 48,
-        aiRun: com.verumomnis.forensic.engine.ai.AiRunControl = com.verumomnis.forensic.engine.ai.UnlimitedAiRun
+        aiRun: com.verumomnis.forensic.engine.ai.AiRunControl = com.verumomnis.forensic.engine.ai.UnlimitedAiRun,
+        /** Told which part of the work begins, so a long analysis never looks stopped. */
+        onStep: (String) -> Unit = {}
     ): ScanResult {
         val chosenTrack = com.verumomnis.forensic.engine.ai.LegalTrackChooser.choose(
             documents.flatMap { doc ->
@@ -156,7 +158,7 @@ object ForensicService {
         require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         require(documents.all { it.track == null || it.track == track }) { "Evidence documents do not all belong to the selected $track track." }
         val trackedDocuments = documents.map { if (it.track == null) it.copy(track = track) else it }
-        val findings = NineBrainEngine.analyze(documents, audio, media, now, selectedVenueCode).copy(
+        val findings = NineBrainEngine.analyze(documents, audio, media, now, selectedVenueCode, onStep).copy(
             extractionCoverage = documents.mapNotNull { doc ->
                 val coverage = doc.extractionCoverage ?: if (
                     doc.type.equals("pdf", ignoreCase = true) ||
@@ -186,6 +188,7 @@ object ForensicService {
         )
         // Preserve and authenticate original bytes under their content hash before AI.
         // Positional IDs and filenames are legacy locations, never content identities.
+        onStep("Checking the original in the vault against its fingerprint")
         val preservationFailures = mutableListOf<String>()
         vault?.let { v ->
             documents.forEach { doc ->
@@ -325,6 +328,7 @@ object ForensicService {
                 )
             }
         }
+        onStep("Writing the forensic report and the Ledger")
         val aiFailureStatus = g3Review.status
         val snap = constitution
         if (verifiedAiResult == null && snap != null && preservationFailures.isEmpty() &&

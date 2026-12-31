@@ -31,16 +31,17 @@ import java.time.Instant
 object NineBrainEngine {
 
     private val DATE_REGEX =
-        Regex("""\b(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b""")
+        rx("""\b(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b""")
     private val MONEY_REGEX =
-        Regex("""\bR\s?([\d][\d,\s]{2,})(?:\.\d+)?\b""")
+        rx("""\bR\s?([\d][\d,\s]{2,})(?:\.\d+)?\b""")
 
     fun analyze(
         documents: List<EvidenceDocument>,
         audio: List<AudioEvidence> = emptyList(),
         media: List<MediaEvidence> = emptyList(),
         now: Instant,
-        selectedVenueCode: String? = null
+        selectedVenueCode: String? = null,
+        onStep: (String) -> Unit = {}
     ): ForensicFindings {
         val timestamp = now.toString()
 
@@ -59,18 +60,24 @@ object NineBrainEngine {
         val gps = documents.firstNotNullOfOrNull { it.gps }
         val jurisdictionSource = JurisdictionService.resolve(gps, selectedVenueCode)
         val jurisdiction = jurisdictionSource.jurisdiction
+        onStep("Finding the people and dates named in the document")
         val extractedPersons = EntityExtractor.extractPersons(allDocs)
 
         val atoms = buildEvidenceAtoms(allDocs, jurisdiction, timestamp)
+        onStep("Looking for statements that do not agree")
         val hybridContradictions = runHybridEngine(allDocs, now)                      // B1 primary (hybrid v5.3.1c)
+        onStep("Comparing statements across all pages")
         val legacyContradictions = ContradictionExtractor.extract(allDocs, now)       // B1 legacy rule booster
         val rawContradictions = mergeAndRankContradictions(hybridContradictions, legacyContradictions)
         val contradictions = attachPersonsAndStatutes(rawContradictions, extractedPersons, jurisdictionSource, allDocs)
+        onStep("Checking the document's own records")
         val b2Forensics = DocumentForensicsBrain.analyze(allDocs, media) // B2
         val documentForensics = b2Forensics.signals
+        onStep("Putting the dates in order")
         val timeline = reconstructTimeline(allDocs)                                   // B5
         val communications = communicationsBrain(timeline)                            // B3
         val behavioral = BehavioralBrain.analyze(allDocs)                             // B4
+        onStep("Checking amounts and the legal sources named")
         val financial = analyzeFinancials(allDocs)                                    // B6
         val legalMappings = mapLegalFramework(allDocs, jurisdiction) // B7
         val guardianAssessment = GuardianBrain.analyze(                               // B9
@@ -219,10 +226,10 @@ object NineBrainEngine {
         val supported = documents.flatMap { doc ->
             val text = doc.text.lowercase()
             buildList {
-                if (jurisdiction.startsWith("ZA") && Regex("""section\s*12b|s\.?\s*12b""").containsMatchIn(text)) {
+                if (jurisdiction.startsWith("ZA") && rx("""section\s*12b|s\.?\s*12b""").containsMatchIn(text)) {
                     addAll(JurisdictionService.legalReferencesFor(jurisdiction, ContradictionCategory.SECTION_12B, text))
                 }
-                if (jurisdiction.startsWith("ZA") && Regex("""electronic|e-sign|signature|signed|unsigned""").containsMatchIn(text)) {
+                if (jurisdiction.startsWith("ZA") && rx("""electronic|e-sign|signature|signed|unsigned""").containsMatchIn(text)) {
                     addAll(JurisdictionService.legalReferencesFor(jurisdiction, ContradictionCategory.SIGNATURE_STATUS, text))
                 }
             }
@@ -239,7 +246,7 @@ object NineBrainEngine {
         val arithmetic = FinancialPatternDetector.analyze(documents)
         val observations = arithmetic.observations.toMutableList()
         val amounts = documents.flatMap { doc ->
-            MONEY_REGEX.findAll(doc.text).map { it.groupValues[1].replace(Regex("[,\\s]"), "").toDoubleOrNull() ?: 0.0 }
+            MONEY_REGEX.findAll(doc.text).map { it.groupValues[1].replace(rx("[,\\s]"), "").toDoubleOrNull() ?: 0.0 }
         }.filter { it > 0 }
         amounts.groupBy { it }.filter { it.value.size > 1 }.forEach { (amount, occ) ->
             observations += "Repeated amount R%,.2f appears %d times in extracted text. Requoted correspondence may repeat the same demand; this does not establish duplicate transactions or wrongdoing.".format(amount, occ.size)
@@ -255,9 +262,23 @@ object NineBrainEngine {
         persons: List<com.verumomnis.forensic.model.ExtractedPerson>,
         jurisdictionSource: com.verumomnis.forensic.model.JurisdictionSource,
         documents: List<EvidenceDocument>
-    ): List<Contradiction> = contradictions.map { c ->
-        val claimA = anchorClaim(c.claimA, documents)
-        val claimB = anchorClaim(c.claimB, documents)
+    ): List<Contradiction> {
+        // Each document is split into lines once for all its claims.
+        val lines = java.util.IdentityHashMap<EvidenceDocument, List<SourceLine>>()
+        return contradictions.map { c -> withPersonsAndStatutes(c, persons, jurisdictionSource, documents, lines) }
+    }
+
+    private class SourceLine(val page: Int, val line: Int, val text: String)
+
+    private fun withPersonsAndStatutes(
+        c: Contradiction,
+        persons: List<com.verumomnis.forensic.model.ExtractedPerson>,
+        jurisdictionSource: com.verumomnis.forensic.model.JurisdictionSource,
+        documents: List<EvidenceDocument>,
+        lines: MutableMap<EvidenceDocument, List<SourceLine>>
+    ): Contradiction {
+        val claimA = anchorClaim(c.claimA, documents, lines)
+        val claimB = anchorClaim(c.claimB, documents, lines)
         val explicitAuthors = listOf(claimA, claimB).mapNotNull { claim ->
             documentsForSource(claim.source, claim.evidenceId, documents)?.let { doc ->
                 EntityExtractor.authorOfClaim(doc, claim.text, claim.page, claim.line)
@@ -285,7 +306,7 @@ object NineBrainEngine {
             c.category,
             "${claimA.text}\n${claimB.text}"
         )
-        c.copy(
+        return c.copy(
             anchoredPerson = person,
             respondent = person?.name ?: if (mentioned != null) "Unidentified person (possible reference: ${mentioned.name})" else "Unidentified person",
             claimA = claimA,
@@ -311,34 +332,35 @@ object NineBrainEngine {
 
     private fun anchorClaim(
         claim: com.verumomnis.forensic.model.ContradictionClaim,
-        documents: List<EvidenceDocument>
+        documents: List<EvidenceDocument>,
+        lines: MutableMap<EvidenceDocument, List<SourceLine>>
     ): com.verumomnis.forensic.model.ContradictionClaim {
         val preferred = documentsForSource(claim.source, claim.evidenceId, documents)
         val candidates = if (preferred != null) listOf(preferred) else documents
-        val match = candidates.firstNotNullOfOrNull { doc ->
-            val pageTexts = doc.extractionCoverage?.pages.orEmpty().mapNotNull { page ->
-                page.extractedText?.let { Triple(page.page, it, page.status) }
-            }
-            val spans = if (pageTexts.isNotEmpty()) {
-                pageTexts.flatMap { (page, text, _) -> SourceStatements.spans(text).map { Triple(page, it.line, it.text) } }
-            } else {
-                SourceStatements.spans(doc.text).map { Triple(0, it.line, it.text) }
-            }
-            val normalizedQuote = claim.text.replace(Regex("\\s+"), " ").trim()
-            spans.firstOrNull { (_, _, line) ->
-                normalizedQuote.isNotBlank() &&
-                    line.replace(Regex("\\s+"), " ").trim().contains(normalizedQuote, ignoreCase = true)
-            }?.let { span -> doc to span }
+        val normalizedQuote = claim.text.replace(rx("\\s+"), " ").trim()
+        val match = if (normalizedQuote.isBlank()) null else candidates.firstNotNullOfOrNull { doc ->
+            lines.getOrPut(doc) { anchorLines(doc) }
+                .firstOrNull { it.text.contains(normalizedQuote, ignoreCase = true) }
+                ?.let { span -> doc to span }
         }
         if (match == null) return claim.copy(page = 0, line = 0)
         val (doc, span) = match
         return claim.copy(
             source = doc.fileName,
             evidenceId = doc.evidenceId,
-            page = span.first,
-            line = span.second,
+            page = span.page,
+            line = span.line,
             sha512 = doc.sha512
         )
+    }
+
+    private fun anchorLines(doc: EvidenceDocument): List<SourceLine> {
+        val pages = doc.extractionCoverage?.pages.orEmpty().mapNotNull { page ->
+            page.extractedText?.let { page.page to it }
+        }.ifEmpty { listOf(0 to doc.text) }
+        return pages.flatMap { (page, text) ->
+            SourceStatements.spans(text).map { SourceLine(page, it.line, it.text.replace(rx("\\s+"), " ").trim()) }
+        }
     }
 
     private fun sourcePageLines(doc: EvidenceDocument): List<Pair<Int, String>> {

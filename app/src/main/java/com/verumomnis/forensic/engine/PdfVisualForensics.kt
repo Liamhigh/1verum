@@ -157,8 +157,8 @@ object PdfStructuralForensics {
                 val pageText = runCatching { com.tom_roush.pdfbox.text.PDFTextStripper().apply { startPage = p; endPage = p }.getText(d) }.getOrDefault("")
                 val hasInvisibleTextOp = runCatching {
                     val raw = page.getContents()?.use { it.readBytes() } ?: ByteArray(0)
-                    val content = String(raw, Charsets.ISO_8859_1).replace(Regex("""\((?:\\.|[^\\)])*\)"""), " ")
-                    Regex("""(?<![\d.])3\s+Tr\b""").containsMatchIn(content)
+                    val content = String(raw, Charsets.ISO_8859_1).replace(rx("""\((?:\\.|[^\\)])*\)"""), " ")
+                    rx("""(?<![\d.])3\s+Tr\b""").containsMatchIn(content)
                 }.getOrDefault(false)
                 pageSignalList += V527IntegrityAudit.PageSignals(p, pageText, fonts.toList(), hasInvisibleTextOp, largeImgs, imgs)
                 if (imgs > 0) {

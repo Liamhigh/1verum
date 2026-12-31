@@ -18,13 +18,13 @@ object SourceStatements {
                 flush()
                 return@forEachIndexed
             }
-            val boundary = Regex("""^(?:\d+(?:\.\d+)*[.)]?|From:.*|To:.*|Subject:.*)$""", RegexOption.IGNORE_CASE).matches(value) ||
-                Regex("""^\d+(?:\.\d+)+\s""").containsMatchIn(value) ||
+            val boundary = rx("""^(?:\d+(?:\.\d+)*[.)]?|From:.*|To:.*|Subject:.*)$""", RegexOption.IGNORE_CASE).matches(value) ||
+                rx("""^\d+(?:\.\d+)+\s""").containsMatchIn(value) ||
                 value.filter(Char::isLetter).let { it.isNotBlank() && it.all(Char::isUpperCase) }
             val continuation = pending.isNotEmpty() && !boundary &&
-                !Regex("""[.!?;:]["'”’]?$""").containsMatchIn(pending.toString()) &&
+                !rx("""[.!?;:]["'”’]?$""").containsMatchIn(pending.toString()) &&
                 (value.firstOrNull()?.isLowerCase() == true ||
-                    Regex("""\b(?:the|of|to|by|and|contract|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|million|billion)\s*$""", RegexOption.IGNORE_CASE).containsMatchIn(pending)) &&
+                    rx("""\b(?:the|of|to|by|and|contract|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|million|billion)\s*$""", RegexOption.IGNORE_CASE).containsMatchIn(pending)) &&
                 pending.length + value.length <= 1200
             if (!continuation) flush()
             if (pending.isEmpty()) start = index + 1 else pending.append('\n')

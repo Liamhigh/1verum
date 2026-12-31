@@ -11,12 +11,12 @@ object EvidenceTextQuality {
     /** Recognise our own stamp, not the underlying evidence. Never alter stored bytes. */
     fun isSealArtifact(text: String): Boolean {
         val value = comparisonKey(text.replace("\u0000", ""))
-        if (Regex("""^(?:verum omnis sealed evidence|verify seal|private seal\s*--\s*free tier|sha-?512\s*(?:\(partial\))?\s*:.*|source:\s*.+\.pdf|page\s+\d+\s+of\s+\d+|\d+/\d+|seal:\s*vo-[a-z0-9]+.*|verumglobal\.foundation\s*\|.*)$""")
+        if (rx("""^(?:verum omnis sealed evidence|verify seal|private seal\s*--\s*free tier|sha-?512\s*(?:\(partial\))?\s*:.*|source:\s*.+\.pdf|page\s+\d+\s+of\s+\d+|\d+/\d+|seal:\s*vo-[a-z0-9]+.*|verumglobal\.foundation\s*\|.*)$""")
                 .matches(value)) return true
         if (value.startsWith("verum omnis seal |") &&
-            Regex("""\b(?:case-|seal-|sha-?512|[a-f0-9]{12,})""").containsMatchIn(value)) return true
-        if (value.length > 220 || !Regex("""\bverum\s+omnis\b""").containsMatchIn(value)) return false
-        val residue = value.replace(Regex("""verum\s+omnis|patent\s+pending|constitution|(?:ai\s+)?forensics\s+for\s+truth|\bseal\b|sha[- ]?512"""), "")
+            rx("""\b(?:case-|seal-|sha-?512|[a-f0-9]{12,})""").containsMatchIn(value)) return true
+        if (value.length > 220 || !rx("""\bverum\s+omnis\b""").containsMatchIn(value)) return false
+        val residue = value.replace(rx("""verum\s+omnis|patent\s+pending|constitution|(?:ai\s+)?forensics\s+for\s+truth|\bseal\b|sha[- ]?512"""), "")
         // Metadata contains hashes, a version and ISO timestamps. Other prose
         // on a line mentioning the brand is not a stamp and must remain evidence.
         return residue.none { it.isLetter() && it !in "abcdefvtz" }
@@ -30,19 +30,19 @@ object EvidenceTextQuality {
     }
 
     fun comparisonKey(text: String): String =
-        Normalizer.normalize(text, Normalizer.Form.NFKC)
-            .lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ").trim()
+        (if (text.all { it.code < 128 }) text else Normalizer.normalize(text, Normalizer.Form.NFKC))
+            .lowercase(Locale.ROOT).replace(rx("""\s+"""), " ").trim()
 
     fun isUsableClaim(text: String): Boolean {
         val value = text.trim()
         if (value.isBlank() || value.any { it == '\u0000' || it == '\uFFFD' }) return false
         if (value.any { it.isISOControl() && !it.isWhitespace() }) return false
         val lower = comparisonKey(value)
-        if (Regex("""^(?:file|filename|attachment|source file)\s*:""").containsMatchIn(lower)) return false
-        if (Regex("""^[\w .()'’–—&/-]+\.(?:pdf|docx?|png|jpe?g)\s*$""").matches(lower)) return false
+        if (rx("""^(?:file|filename|attachment|source file)\s*:""").containsMatchIn(lower)) return false
+        if (rx("""^[\w .()'’–—&/-]+\.(?:pdf|docx?|png|jpe?g)\s*$""").matches(lower)) return false
         if (isSealArtifact(value)) return false
         if ("government departments" in lower && "courts" in lower && "banks" in lower) return false
-        if (Regex("""^(?:https?://|for verification purpose|for verification purposes)""").containsMatchIn(lower)) return false
+        if (rx("""^(?:https?://|for verification purpose|for verification purposes)""").containsMatchIn(lower)) return false
         return true
     }
 
@@ -54,11 +54,11 @@ object EvidenceTextQuality {
         if (!isUsableClaim(text)) return false
         val value = comparisonKey(text)
         if (value.endsWith("?")) return false
-        if (Regex("""^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:if|whether|should|suppose|assuming|why|how|what|when|where)\b""")
+        if (rx("""^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:if|whether|should|suppose|assuming|why|how|what|when|where)\b""")
                 .containsMatchIn(value)) return false
-        if (Regex("""^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:table of contents|contents|claim [ab]:|thesis:|antithesis:|synthesis:)""")
+        if (rx("""^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:table of contents|contents|claim [ab]:|thesis:|antithesis:|synthesis:)""")
                 .containsMatchIn(value)) return false
-        return Regex("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|stated|states|told|paid|received|signed|proceeded|fell|collapsed|completed|binding|available|owns|owned|purchased|acquired)\b""")
+        return rx("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|stated|states|told|paid|received|signed|proceeded|fell|collapsed|completed|binding|available|owns|owned|purchased|acquired)\b""")
             .containsMatchIn(value)
     }
 
@@ -70,14 +70,14 @@ object EvidenceTextQuality {
         if (!isDistinctUsablePair(a, b)) return false
         if (!isAssertedProposition(a) || !isAssertedProposition(b)) return false
         fun agreementQualifier(text: String): String? =
-            Regex("""\b([\p{L}]+)\s+(?:agreement|contract)\b""")
+            rx("""\b([\p{L}]+)\s+(?:agreement|contract)\b""")
                 .findAll(comparisonKey(text)).map { it.groupValues[1] }
                 .firstOrNull { it !in setOf("the", "this", "that", "a", "an", "any", "binding", "valid", "written", "signed", "unsigned", "said", "such", "new", "original", "underlying") }
         val qualifierA = agreementQualifier(a)
         val qualifierB = agreementQualifier(b)
         if (qualifierA != null && qualifierB != null && qualifierA != qualifierB) return false
         fun transactionRefs(text: String): Set<String> =
-            Regex("""\b(?:invoice|transaction|account)\s*(?:number|no\.?|#)?\s*([a-z0-9-]*\d[a-z0-9-]*)\b""")
+            rx("""\b(?:invoice|transaction|account)\s*(?:number|no\.?|#)?\s*([a-z0-9-]*\d[a-z0-9-]*)\b""")
                 .findAll(comparisonKey(text)).map { it.groupValues[1] }.toSet()
         val refsA = transactionRefs(a)
         val refsB = transactionRefs(b)
@@ -86,14 +86,14 @@ object EvidenceTextQuality {
         // compensable goodwill interest, criminal intent, or inconsistent facts.
         // Require opposing assertions, not that legal inference.
         // Names/headings cannot be one side of a factual contradiction.
-        val predicate = Regex("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|told|paid|received|signed|proceeded|fell|collapsed|completed|binding|available)\b""", RegexOption.IGNORE_CASE)
+        val predicate = rx("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|told|paid|received|signed|proceeded|fell|collapsed|completed|binding|available)\b""", RegexOption.IGNORE_CASE)
         if (!predicate.containsMatchIn(a) || !predicate.containsMatchIn(b)) return false
-        val failedTransaction = Regex("""\b(?:deal|transaction)\s+(?:fell through|collapsed|did not proceed)\b""", RegexOption.IGNORE_CASE)
-        val completedTransaction = Regex("""\b(?:completed|finalised|finalized|proceeded with)\s+(?:(?:the|that)\s+)?(?:deal|transaction)\b""", RegexOption.IGNORE_CASE)
+        val failedTransaction = rx("""\b(?:deal|transaction)\s+(?:fell through|collapsed|did not proceed)\b""", RegexOption.IGNORE_CASE)
+        val completedTransaction = rx("""\b(?:completed|finalised|finalized|proceeded with)\s+(?:(?:the|that)\s+)?(?:deal|transaction)\b""", RegexOption.IGNORE_CASE)
         fun failedOnly(value: String) = failedTransaction.containsMatchIn(value) && !completedTransaction.containsMatchIn(value)
         fun completedOnly(value: String) = completedTransaction.containsMatchIn(value) && !failedTransaction.containsMatchIn(value)
         if ((failedOnly(a) && completedOnly(b)) || (failedOnly(b) && completedOnly(a))) return true
-        fun words(value: String) = Regex("""[\p{L}\p{N}']+""").findAll(comparisonKey(value))
+        fun words(value: String) = rx("""[\p{L}\p{N}']+""").findAll(comparisonKey(value))
             .map { it.value }.toSet()
         val aw = words(a)
         val bw = words(b)
@@ -102,7 +102,7 @@ object EvidenceTextQuality {
         val nonSpecific = setOf("this", "that", "with", "from", "have", "been", "were", "they", "their", "said", "states", "stated", "claims", "claimed", "would", "could", "should", "there", "which", "about", "either", "party", "under", "before", "after", "company", "memorandum", "association", "general", "shareholder", "shareholders", "franchisee", "franchisor", "agreement", "clause", "terms", "contract")
         val shared = aw.intersect(bw).filter { it.length >= 4 && it !in nonSpecific && it !in negations }
         // A shared document/party label cannot bridge unrelated predicates.
-        val binding = Regex("""\bbinding\b|\benforceable\b""")
+        val binding = rx("""\bbinding\b|\benforceable\b""")
         if (binding.containsMatchIn(comparisonKey(a)) && binding.containsMatchIn(comparisonKey(b))) return true
         val substantiveA = aw.filter { it.length >= 4 && it !in nonSpecific && it !in negations }.toSet()
         val substantiveB = bw.filter { it.length >= 4 && it !in nonSpecific && it !in negations }.toSet()

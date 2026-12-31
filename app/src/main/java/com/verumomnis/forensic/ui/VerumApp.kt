@@ -339,22 +339,26 @@ fun VerumApp(
                             )
                             Screen.EMAIL -> EmailScreen(state, viewModel, onExportEmail)
                             Screen.TAX -> TaxScreen(viewModel)
-                            Screen.VAULT -> VaultRedesignScreen(
-                                allSets = state.scanSets,
-                                onOpenArtifact = { openVaultArtifact(context, it.file) },
-                                onDeleteSet = { viewModel.deleteScanSet(it) },
-                                onEmptyVault = { viewModel.emptyVault() },
-                                onNewDocument = { openSealing() },
-                                onRetryReportPdf = viewModel::retryReportPdf,
-                                reportPdfError = state.reportPdfError,
-                                reportPdfGenerating = state.reportPdfGenerating,
-                                onShareArtifact = { artifact ->
-                                    com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(artifact.file)
-                                },
-                                archivedChats = state.archivedChats,
-                                onOpenArchivedChatPdf = { session -> viewModel.openArchivedChatPdf(context, session) },
-                                onShareArchivedChatPdf = { session -> viewModel.shareArchivedChatPdf(context, session) }
-                            )
+                            Screen.VAULT -> {
+                                // Read the vault as it is now, not as it was when the last job finished.
+                                LaunchedEffect(Unit) { viewModel.refreshVaultStats() }
+                                VaultRedesignScreen(
+                                    allSets = state.scanSets,
+                                    onOpenArtifact = { openVaultArtifact(context, it.file) },
+                                    onDeleteSet = { viewModel.deleteScanSet(it) },
+                                    onEmptyVault = { viewModel.emptyVault() },
+                                    onNewDocument = { openSealing() },
+                                    onRetryReportPdf = viewModel::retryReportPdf,
+                                    reportPdfError = state.reportPdfError,
+                                    reportPdfGenerating = state.reportPdfGenerating,
+                                    onShareArtifact = { artifact ->
+                                        com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(artifact.file)
+                                    },
+                                    archivedChats = state.archivedChats,
+                                    onOpenArchivedChatPdf = { session -> viewModel.openArchivedChatPdf(context, session) },
+                                    onShareArchivedChatPdf = { session -> viewModel.shareArchivedChatPdf(context, session) }
+                                )
+                            }
                             Screen.STORY -> {}
                             Screen.LANDING -> {}
                             Screen.VERIFY_DOCUMENT -> VerifyDocumentScreen(

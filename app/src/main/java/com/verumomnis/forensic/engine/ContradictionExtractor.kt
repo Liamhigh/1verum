@@ -49,9 +49,11 @@ object ContradictionExtractor {
     )
 
     fun extract(documents: List<EvidenceDocument>, now: Instant): List<Contradiction> {
+        // Read once: splitting a long bundle into statements is the slowest part on a phone.
+        val statements = EntityExtractor.statements(documents)
         val raw = mutableListOf<Contradiction>()
-        raw += explicitContradictions(documents, now)
-        raw += subjectContradictions(documents, now)
+        raw += explicitContradictions(documents, statements, now)
+        raw += subjectContradictions(statements, now)
 
         // Deterministic de-duplication by claim text pair, then stable ordering by
         // severity (CRITICAL first) and re-number the IDs.
@@ -68,11 +70,14 @@ object ContradictionExtractor {
 
     // ---- Explicit rules ----
 
-    private fun explicitContradictions(documents: List<EvidenceDocument>, now: Instant): List<Contradiction> {
+    private fun explicitContradictions(
+        documents: List<EvidenceDocument>, statements: List<Statement>, now: Instant
+    ): List<Contradiction> {
         val results = mutableListOf<Contradiction>()
+        val asserted = statements.filter { EvidenceTextQuality.isAssertedProposition(it.text) }
         for (rule in EXPLICIT_RULES) {
-            val matchesA = matchingStatements(documents, rule.patternA)
-            val matchesB = matchingStatements(documents, rule.patternB)
+            val matchesA = matchingStatements(documents, asserted, rule.patternA)
+            val matchesB = matchingStatements(documents, asserted, rule.patternB)
             val pair = matchesA.asSequence().flatMap { a ->
                 matchesB.asSequence().map { b -> a to b }
             }.firstOrNull { (a, b) ->
@@ -109,10 +114,10 @@ object ContradictionExtractor {
         )
     }
 
-    private fun matchingStatements(documents: List<EvidenceDocument>, pattern: Regex): List<LineHit> =
-        EntityExtractor.statements(documents).filter {
-            pattern.containsMatchIn(it.text) && EvidenceTextQuality.isAssertedProposition(it.text)
-        }.map { statement ->
+    private fun matchingStatements(
+        documents: List<EvidenceDocument>, asserted: List<Statement>, pattern: Regex
+    ): List<LineHit> =
+        asserted.filter { pattern.containsMatchIn(it.text) }.map { statement ->
                 LineHit(
                     documents.indexOfFirst { it.evidenceId == statement.doc.evidenceId },
                     statement.doc, statement.page, statement.line, statement.text
@@ -121,8 +126,8 @@ object ContradictionExtractor {
 
     // ---- Subject-based statement pairing ----
 
-    private fun subjectContradictions(documents: List<EvidenceDocument>, now: Instant): List<Contradiction> {
-        val statements = EntityExtractor.statements(documents)
+    private fun subjectContradictions(allStatements: List<Statement>, now: Instant): List<Contradiction> {
+        val statements = allStatements
             .filter { it.subject != ContradictionCategory.OTHER && it.polarity != 0 }
         val bySubject = statements.groupBy { it.subject }
         val results = mutableListOf<Contradiction>()

@@ -75,20 +75,20 @@ object SubjectClassifier {
         if (subject == ContradictionCategory.GOODWILL_VALUE) {
             // Explicit value assertions take precedence over contextual fee or
             // forfeiture words. A fee mention is not an assertion of asset value.
-            val denial = Regex("""\b(?:have no compensable goodwill|has no compensable goodwill|goodwill has no value|goodwill is not compensable)\b""")
+            val denial = rx("""\b(?:have no compensable goodwill|has no compensable goodwill|goodwill has no value|goodwill is not compensable)\b""")
                 .containsMatchIn(t)
-            val recognition = Regex("""\b(?:have compensable goodwill|has compensable goodwill|goodwill has value|goodwill is compensable)\b""")
+            val recognition = rx("""\b(?:have compensable goodwill|has compensable goodwill|goodwill has value|goodwill is compensable)\b""")
                 .containsMatchIn(t)
             if (denial && !recognition) return -1
         }
         fun hits(markers: List<String>): List<Boolean> = markers.flatMap { marker ->
-            Regex("""(?<![\p{L}\p{N}])${Regex.escape(marker)}(?![\p{L}\p{N}])""")
+            rx("""(?<![\p{L}\p{N}])${Regex.escape(marker)}(?![\p{L}\p{N}])""")
                 .findAll(t).map { hit ->
                     // A negated marker reverses polarity: "not grateful" must
                     // not be read as voluntary consent merely because it contains
                     // the word "grateful". Keep the scope short and local.
                     val before = t.substring(maxOf(0, hit.range.first - 40), hit.range.first)
-                    Regex("""\b(?:not|never|no longer)\s+(?:(?:really|actually|ever|very|agree|agreed|want|wanted|to)\s+){0,3}$""").containsMatchIn(before)
+                    rx("""\b(?:not|never|no longer)\s+(?:(?:really|actually|ever|very|agree|agreed|want|wanted|to)\s+){0,3}$""").containsMatchIn(before)
                 }.toList()
         }
         val negativeHits = hits(rule.negative)

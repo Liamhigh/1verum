@@ -2,6 +2,7 @@ package com.verumomnis.forensic.engine.contradiction
 
 import com.verumomnis.forensic.update.DownloadedRules
 import com.verumomnis.forensic.engine.EvidenceTextQuality
+import com.verumomnis.forensic.engine.rx
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -491,8 +492,8 @@ object ContradictionDetectors {
     fun detectPostExpiryEnforcement(claims: List<EngineClaim>): List<EngineContradiction> {
         val expiry = listOf("expired", "terminated", "ended", "lapsed", "no longer valid")
         val enforce = listOf("enforce", "demand", "require", "compel", "pursuant to")
-        val expClaims = claims.filter { c -> expiry.any { Regex("""\b${Regex.escape(it)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value) } }
-        val enfClaims = claims.filter { c -> enforce.any { Regex("""\b${Regex.escape(it)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value) } }
+        val expClaims = claims.filter { c -> expiry.any { rx("""\b${Regex.escape(it)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value) } }
+        val enfClaims = claims.filter { c -> enforce.any { rx("""\b${Regex.escape(it)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value) } }
         val results = mutableListOf<EngineContradiction>()
         for (e in expClaims) {
             for (enf in enfClaims) {
@@ -531,12 +532,12 @@ object ContradictionDetectors {
         val clauseClaims = claims.filter { c ->
             EvidenceTextQuality.isAssertedProposition(c.value) &&
                 clauseCondition.any { c.value.contains(it, ignoreCase = true) } &&
-                Regex("""\b(?:terminat\w*|expir\w*|lapsed)\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value)
+                rx("""\b(?:terminat\w*|expir\w*|lapsed)\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value)
         }
         val ownershipFacts = claims.filter { c ->
             EvidenceTextQuality.isAssertedProposition(c.value) &&
                 ownership.any { c.value.contains(it, ignoreCase = true) } &&
-                !Regex("""\b(?:not|never)\s+(?:the\s+)?owner\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value)
+                !rx("""\b(?:not|never)\s+(?:the\s+)?owner\b""", RegexOption.IGNORE_CASE).containsMatchIn(c.value)
         }
         val results = mutableListOf<EngineContradiction>()
         for (clause in clauseClaims) {
@@ -547,7 +548,7 @@ object ContradictionDetectors {
                     !EvidenceTextQuality.isDistinctUsablePair(clause.value, own.value)) continue
                 // A speaker can describe several parties. Only an explicit
                 // matching grammatical property subject links these propositions.
-                val party = Regex("""\b([A-Z][\p{L}]+(?:[ \t]+[A-Z][\p{L}]+){0,3}|[Tt]he [Ff]ranchis(?:ee|or))\s+(?:is|became|owns|purchased|acquired)\b""")
+                val party = rx("""\b([A-Z][\p{L}]+(?:[ \t]+[A-Z][\p{L}]+){0,3}|[Tt]he [Ff]ranchis(?:ee|or))\s+(?:is|became|owns|purchased|acquired)\b""")
                 val clauseParty = party.find(clause.value)?.groupValues?.get(1)
                 val ownerParty = party.find(own.value)?.groupValues?.get(1)
                 if (clauseParty == null || !clauseParty.equals(ownerParty, ignoreCase = true)) continue

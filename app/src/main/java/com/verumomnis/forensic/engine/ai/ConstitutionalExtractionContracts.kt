@@ -10,15 +10,6 @@ object LegalTrack {
     fun isValid(value: String): Boolean = value == CIVIL || value == CRIMINAL
 }
 
-/** Selected legal track shared by sealing UI, worker scheduler and scan defaults. */
-object LegalTrackSelection {
-    @Volatile var current: String = LegalTrack.CIVIL
-    fun set(track: String) {
-        require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
-        current = track
-    }
-}
-
 /** The exact governing text supplied to the model before any sealed source text. */
 @Serializable
 data class ConstitutionSnapshot(
@@ -160,7 +151,9 @@ data class ModelExtractionBatch(
     val failure: String? = null,
     val missingDocuments: List<String> = emptyList(),
     /** The AI's paralegal reading of the bundle; the engine adds nothing to it (§09). */
-    val executiveSynthesis: String = ""
+    val executiveSynthesis: String = "",
+    /** The answer reached its length limit. [candidates] holds the entries that were complete. */
+    val cutShort: Boolean = false
 )
 
 @Serializable

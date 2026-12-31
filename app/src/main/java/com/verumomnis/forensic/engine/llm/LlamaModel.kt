@@ -7,6 +7,17 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
+ * What a running completion has done. [promptRead], [promptTotal] and [written] count tokens of
+ * this call; the first [governingTotal] of them are the instructions. The rest counts since the
+ * model was loaded: [governingMillis] is the time spent reading the instructions.
+ */
+data class GenerationProgress(
+    val promptRead: Int = 0, val promptTotal: Int = 0, val written: Int = 0, val governingTotal: Int = 0,
+    val governingMillis: Int = 0,
+    val allRead: Int = 0, val allReadMillis: Int = 0, val allWritten: Int = 0, val allWrittenMillis: Int = 0
+)
+
+/**
  * A loaded on-device GGUF model (llama.cpp), lifecycle-managed on the Kotlin side.
  * Loading and generation are both blocking/synchronous — callers running this off the
  * main thread is their responsibility (see [Gemma3NativeReportWriter], [VerumViewModel]).
@@ -26,17 +37,42 @@ class LlamaModel private constructor(private var handle: Long, val name: String)
      */
     private val generationLock = Any()
 
-    /** Blocking, deterministic (greedy) text completion. Empty string if generation fails. */
-    fun complete(prompt: String, maxTokens: Int = 768): String {
+    /** Held by whoever reads [progress] or stops the model, so neither can meet a freed handle. */
+    private val handleLock = Any()
+
+    /**
+     * Blocking, deterministic (greedy) text completion. Empty string if generation fails or is
+     * stopped. [cuts] are character offsets in [prompt] where governing text that later calls
+     * repeat word for word ends: the model keeps its memory of it and does not read it again.
+     */
+    fun complete(prompt: String, maxTokens: Int = 768, cuts: List<Int> = emptyList()): String {
         if (closed.get()) return ""
         return synchronized(generationLock) {
             if (closed.get()) return@synchronized ""
             try {
-                LlamaBridge.nativeGenerate(handle, prompt, maxTokens)
+                val byteCuts = cuts.filter { it in 1 until prompt.length }
+                    .map { prompt.substring(0, it).toByteArray(Charsets.UTF_8).size }
+                LlamaBridge.nativeGenerate(
+                    handle, prompt.toByteArray(Charsets.UTF_8), byteCuts.toIntArray(), maxTokens
+                )?.toString(Charsets.UTF_8).orEmpty()
             } catch (_: Exception) {
                 ""
             }
         }
+    }
+
+    /** How far the running completion is; safe to call from any thread. */
+    fun progress(): GenerationProgress = synchronized(handleLock) {
+        if (handle == 0L) return@synchronized GenerationProgress()
+        val values = LlamaBridge.nativeProgress(handle)
+        GenerationProgress(
+            values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8]
+        )
+    }
+
+    /** Ends the running completion at once, and refuses later ones until set back to false. */
+    fun setStopped(stopped: Boolean) = synchronized(handleLock) {
+        if (handle != 0L) LlamaBridge.nativeStop(handle, stopped)
     }
 
     override fun close() {
@@ -44,8 +80,10 @@ class LlamaModel private constructor(private var handle: Long, val name: String)
             // Freeing while a generation is in flight would pull the context out
             // from under the native call, so wait for it to finish first.
             synchronized(generationLock) {
-                LlamaBridge.nativeFree(handle)
-                handle = 0
+                synchronized(handleLock) {
+                    LlamaBridge.nativeFree(handle)
+                    handle = 0
+                }
             }
         }
     }
@@ -63,12 +101,25 @@ class LlamaModel private constructor(private var handle: Long, val name: String)
         fun load(modelFile: File, name: String, nCtx: Int = 16384, nGpuLayers: Int = 0): LlamaModel? {
             if (!LlamaBridge.isAvailable || !modelFile.exists()) return null
             val handle = try {
-                LlamaBridge.nativeLoadModel(modelFile.absolutePath, nCtx, nGpuLayers)
+                LlamaBridge.nativeLoadModel(
+                    modelFile.absolutePath.toByteArray(Charsets.UTF_8), nCtx, nGpuLayers,
+                    LlamaBridge.libraryDir.toByteArray(Charsets.UTF_8),
+                    memoryFile(modelFile).toByteArray(Charsets.UTF_8)
+                )
             } catch (_: Exception) {
                 0L
             }
             if (handle == 0L) return null
             return LlamaModel(handle, name)
+        }
+
+        /** One file for each model. Those of models no longer used are removed. */
+        private fun memoryFile(modelFile: File): String {
+            val dir = LlamaBridge.memoryDir.takeIf { it.isNotBlank() }?.let(::File) ?: return ""
+            if (!dir.isDirectory && !dir.mkdirs()) return ""
+            val name = "${modelFile.name}-${modelFile.length()}.memory"
+            dir.listFiles()?.filterNot { it.name.startsWith(name) }?.forEach { it.delete() }
+            return File(dir, name).absolutePath
         }
     }
 }

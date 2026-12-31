@@ -32,6 +32,14 @@ class PresealedDocumentCheckTest {
         val outcome = PresealedDocumentCheck.classify(legacy, emptySet())
         assertEquals(PresealedDocumentCheck.Status.CONTAINS_EARLIER_SEAL, outcome.status)
         assertEquals(listOf("VO-ABCDEF123456"), outcome.earlierSealIds)
+        assertTrue(outcome.namesSealItDoesNotMatch)
+    }
+
+    @Test fun aPrintedSealFooterAloneIsANewDocumentThatNeedsNoConfirmation() {
+        val printed = EvidencePages.pdf(null) { line("Seal: VO-111111111111  |  SHA-512: " + "ab".repeat(8)) }
+        val outcome = PresealedDocumentCheck.classify(printed, emptySet())
+        assertEquals(PresealedDocumentCheck.Status.CONTAINS_EARLIER_SEAL, outcome.status)
+        assertFalse(outcome.namesSealItDoesNotMatch)
     }
 
     @Test fun printedSealFootersAreReferencedByPageExcludingTheOwnSeal() {

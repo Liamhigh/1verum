@@ -120,6 +120,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.core.Constitution
 import com.verumomnis.forensic.engine.JurisdictionService
+import com.verumomnis.forensic.engine.llm.ModelProvisionStatus
+import com.verumomnis.forensic.work.ForensicReportWorker
 import com.verumomnis.forensic.R
 import com.verumomnis.forensic.pdf.QrCodeGenerator
 import com.verumomnis.forensic.seal.SealMetadataCodec
@@ -237,24 +239,6 @@ fun SealDocumentScreen(
                 !state.sealPdfLoading && state.sealResult == null) {
             SealingModeSelector(selected = state.sealMode, onSelect = viewModel::setSealMode)
             if (state.sealMode == "forensic") {
-                var selectedTrack by remember { mutableStateOf(com.verumomnis.forensic.engine.ai.LegalTrackSelection.current) }
-                Spacer(Modifier.height(14.dp))
-                Label("Legal track — kept separate in every document")
-                ModeCard(
-                    icon = Icons.Filled.Shield,
-                    title = "Civil track",
-                    body = "Civil extraction and civil contradictions only. Criminal-track content is never borrowed into this document.",
-                    active = selectedTrack == "CIVIL",
-                    onClick = { selectedTrack = "CIVIL"; com.verumomnis.forensic.engine.ai.LegalTrackSelection.set("CIVIL") }
-                )
-                Spacer(Modifier.height(8.dp))
-                ModeCard(
-                    icon = Icons.Filled.Shield,
-                    title = "Criminal track",
-                    body = "Criminal extraction and criminal contradictions only. Findings are stated as fact once verified; verdicts belong to the court.",
-                    active = selectedTrack == "CRIMINAL",
-                    onClick = { selectedTrack = "CRIMINAL"; com.verumomnis.forensic.engine.ai.LegalTrackSelection.set("CRIMINAL") }
-                )
                 Spacer(Modifier.height(14.dp))
                 CaseVenueSelector(
                     selectedVenueCode = state.selectedVenueCode,
@@ -409,6 +393,19 @@ fun SealDocumentScreen(
                     )
                 }
             }
+            if (state.sealCopyNeedsConfirm && !state.sealBusy) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "If you have the original sealed file, choose that one instead. If this copy is all you have, you can " +
+                        "seal it as a new document with today's date. It will not carry the date of the seal it names.",
+                    color = VoTextMuted, fontSize = 13.sp, lineHeight = 19.sp,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { viewModel.sealCopyAsNewDocument() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Seal this copy as a new document")
+                }
+            }
             if (state.sealPipeline.any { it.status != SealPipelineStepStatus.PENDING } || state.sealBusy) {
                 Spacer(Modifier.height(24.dp))
                 PipelineSection(state.sealPipeline, showForensicStep = !state.sealForensicRequested)
@@ -416,7 +413,15 @@ fun SealDocumentScreen(
             if (state.sealForensicRequested) {
                 ForensicScanStatus(state = state, onOpenReport = onNavigateReport,
                     onShareReport = { state.reportPdfFile?.let { com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(it) } },
-                    onRetryReport = viewModel::retryReportPdf)
+                    onRetryReport = viewModel::retryReportPdf,
+                    onUseMobileData = viewModel::useMobileDataForModel,
+                    onContinueWithoutAi = viewModel::continueReportWithoutAi,
+                    onFinishNow = viewModel::finishReportNow,
+                    onStopReport = viewModel::stopReport)
+            }
+            state.websiteSealedFile?.takeIf { !state.sealBusy && !state.sealForensicRunning && it.isFile }?.let { sealed ->
+                Spacer(Modifier.height(12.dp))
+                OtherAiCard(sealed, state.sealPdfName, state.sealResult?.sealId)
             }
             PdfPageReviewCard(state, viewModel)
             state.sealResult?.let { result ->
@@ -619,7 +624,7 @@ private fun SealingModeSelector(selected: String, onSelect: (String) -> Unit) {
         ModeCard(
             icon = Icons.Filled.Search,
             title = "Seal document with forensic report",
-            body = "Everything above, plus Hybrid Protocol analysis: AI as paralegal under Constitution v8.0 reads the sealed input, the deterministic engine verifies quotations and file structure, and human review completes findings. Content stays on your device.",
+            body = "Everything above, plus a forensic report. The engine checks the wording of every page it can read and the structure of the file, on this phone, and human review completes the findings. After that you can give the sealed document to another AI for a full written report, if you choose to.",
             active = selected == "forensic",
             onClick = { onSelect("forensic") }
         )
@@ -657,8 +662,10 @@ private fun ModeCard(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
  * "Seal + Forensic Analysis" mode, with a link to the sealed report.
  */
 @Composable
-private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
-                              onShareReport: () -> Unit, onRetryReport: () -> Unit) {
+internal fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
+                              onShareReport: () -> Unit, onRetryReport: () -> Unit,
+                              onUseMobileData: () -> Unit = {}, onContinueWithoutAi: () -> Unit = {},
+                              onFinishNow: () -> Unit = {}, onStopReport: () -> Unit = {}) {
     val linkedReport = state.sealReportReference.isNotBlank() && state.report?.reference == state.sealReportReference
     val scanning = state.sealForensicRunning || (linkedReport && state.reportPdfGenerating)
     val done = linkedReport && !scanning && state.reportPdfFile?.isFile == true && state.reportPdfError.isBlank()
@@ -712,9 +719,14 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
             }
         }
         Spacer(Modifier.height(14.dp))
+        val model = state.modelProvision
+        val onAiModel = scanning && state.forensicWorkStage == ForensicReportWorker.STAGE_AI_MODEL
+        val waitingForWifi = onAiModel && model.state == ModelProvisionStatus.State.WAITING_FOR_WIFI
+        val downloadingModel = onAiModel && model.state == ModelProvisionStatus.State.RUNNING
         if (scanning) {
             Text(
-                state.forensicWorkDetail.ifBlank {
+                if (waitingForWifi || downloadingModel) model.detail
+                else state.forensicWorkDetail.ifBlank {
                     if (state.reportPdfGenerating) "Preparing extraction and report…" else "Sealing the document before background analysis starts…"
                 },
                 color = VoTextPrimary, fontSize = 13.sp)
@@ -727,8 +739,42 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
                 )
             }
             Spacer(Modifier.height(10.dp))
-            SealingProgressBar(progress = forensicProgress, active = true)
-            Spacer(Modifier.height(8.dp))
+            // While the model downloads the bar is the download's own, so it moves.
+            if (!waitingForWifi) {
+                SealingProgressBar(progress = if (downloadingModel) model.progress else forensicProgress, active = true)
+                Spacer(Modifier.height(8.dp))
+            }
+            if (waitingForWifi) {
+                Text(
+                    "Turn on Wi-Fi and it carries on by itself, or choose:",
+                    color = VoTextPrimary, fontSize = 13.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                VerumPrimaryButton(
+                    label = "Use mobile data",
+                    onClick = onUseMobileData,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onContinueWithoutAi, modifier = Modifier.fillMaxWidth()) {
+                    Text("Make the report without the AI", color = VoAccentBlue)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            if (state.forensicAiWorking) {
+                VerumPrimaryButton(
+                    label = "Finish now with what the AI has read",
+                    onClick = onFinishNow,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            if (state.sealForensicRunning) {
+                OutlinedButton(onClick = onStopReport, modifier = Modifier.fillMaxWidth()) {
+                    Text("Stop the report", color = VoAccentBlue)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Text(
                 "Once the sealed PDF is ready, extraction and report generation continue if you leave this screen or rotate your phone. Force-stopping the app can stop background work.",
                 color = VoTextMuted,
@@ -741,6 +787,14 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
             if (linkedReport) TextButton(onClick = onRetryReport) { Text("Retry report PDF", color = VoAccentBlue) }
         }
         if (done) {
+            if (state.sealAiNote.isNotBlank()) {
+                Text(
+                    state.sealAiNote,
+                    color = if (state.sealAiNote == ForensicReportWorker.NOTE_AI_OFF) VoTextPrimary else VoRedText,
+                    fontSize = 13.sp, lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             Text(
                 "Scan complete. Findings are forensic indicators for human review — not determinations of fraud.",
                 color = VoTextMuted,

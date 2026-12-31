@@ -86,4 +86,67 @@ class SimpleSealingScreenshotTest {
         compose.onNodeWithText("Force-stopping the app", substring = true).assertExists()
         compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/forensic-page-progress.png")
     }
+
+    private fun reportCard(state: UiState, name: String, onMobileData: () -> Unit = {}, onWithoutAi: () -> Unit = {},
+                           onFinishNow: () -> Unit = {}, onStop: () -> Unit = {}) {
+        compose.setContent {
+            VerumOmnisTheme {
+                androidx.compose.foundation.layout.Column {
+                    com.verumomnis.forensic.ui.ForensicScanStatus(state, {}, {}, {}, onMobileData, onWithoutAi, onFinishNow, onStop)
+                }
+            }
+        }
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/$name.png")
+    }
+
+    private fun onTheModelStep(model: com.verumomnis.forensic.engine.llm.ModelProvisionStatus) = UiState(
+        sealForensicRunning = true,
+        forensicWorkStage = com.verumomnis.forensic.work.ForensicReportWorker.STAGE_AI_MODEL,
+        forensicWorkDetail = "Checking that the AI model is on this phone",
+        forensicWorkPercent = 72,
+        modelProvision = model
+    )
+
+    @Test fun reportCardShowsHowMuchOfTheAiModelHasArrived() {
+        val text = "Downloading the AI model: 43% (451 MB of 1,050 MB)"
+        reportCard(onTheModelStep(com.verumomnis.forensic.engine.llm.ModelProvisionStatus(
+            com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.RUNNING, 0.43f, text)), "model-downloading")
+        compose.onNodeWithText(text).assertExists()
+        compose.onNodeWithText("Use mobile data", ignoreCase = true).assertDoesNotExist()
+    }
+
+    @Test fun reportCardAsksBeforeUsingMobileData() {
+        var mobileData = 0
+        var withoutAi = 0
+        reportCard(onTheModelStep(com.verumomnis.forensic.engine.llm.ModelProvisionStatus(
+            com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.WAITING_FOR_WIFI, 0f,
+            "The AI model (1,050 MB) has not finished downloading. Your phone is on mobile data, so the app is waiting for Wi-Fi.")),
+            "model-waiting", { mobileData++ }, { withoutAi++ })
+        compose.onNodeWithText("Use mobile data", ignoreCase = true).performClick()
+        compose.onNodeWithText("Make the report without the AI").performClick()
+        org.junit.Assert.assertEquals(1, mobileData)
+        org.junit.Assert.assertEquals(1, withoutAi)
+    }
+
+    @Test fun reportCardShowsWhereTheAiIsAndCanFinishOrStop() {
+        var finish = 0
+        var stop = 0
+        val state = UiState(
+            sealForensicRunning = true, forensicWorkStage = "Analysing evidence", forensicWorkPercent = 75,
+            forensicWorkDetail = "AI reading page 118 · 4 of 64 · at most 26 min left", forensicAiWorking = true
+        )
+        reportCard(state, "ai-reading", onFinishNow = { finish++ }, onStop = { stop++ })
+        compose.onNodeWithText(state.forensicWorkDetail).assertExists()
+        compose.onNodeWithText("Finish now with what the AI has read", ignoreCase = true).performClick()
+        compose.onNodeWithText("Stop the report").performClick()
+        org.junit.Assert.assertEquals(1, finish)
+        org.junit.Assert.assertEquals(1, stop)
+    }
+
+    @Test fun finishNowIsOfferedOnlyWhileTheAiIsAtWork() {
+        reportCard(UiState(sealForensicRunning = true, forensicWorkStage = "Extracting PDF",
+            forensicWorkDetail = "Page 3 read", forensicWorkPercent = 20), "no-ai-yet")
+        compose.onNodeWithText("Finish now with what the AI has read", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("Stop the report").assertExists()
+    }
 }

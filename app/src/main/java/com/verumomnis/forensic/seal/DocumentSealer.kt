@@ -230,7 +230,8 @@ object DocumentSealer {
                             identity = options.identity,
                             coverQrText = coverText
                         ),
-                        SealFrontCover.CoverFonts.website(sealed, fontContext)
+                        SealFrontCover.CoverFonts.website(sealed, fontContext),
+                        fontContext
                     )
                     pageLinks += cover to boxes
                     drawFooterBand(sealed, cover, footH, options, priorChain, sealId, sha512, ts, 1, totalPages, pageLink, SealFrontCover.CoverFonts.website(sealed, fontContext))

@@ -29,6 +29,7 @@ import com.verumomnis.forensic.vault.EvidenceVault
 import com.verumomnis.forensic.work.ForensicReportWorker
 import com.verumomnis.forensic.work.ReportWorkSnapshot
 import androidx.work.OneTimeWorkRequestBuilder
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
@@ -84,15 +85,15 @@ class ProtocolReportWorkerIntegrationTest {
         return Triple(out.toByteArray(), pages, 2)
     }
 
-    @Test
-    fun workerWithoutPreloadedAiRunsB2VisualStructuralChecksAndSealsV34ReportPdf() = runBlocking {
+    private fun workerWith(
+        runtime: com.verumomnis.forensic.llm.Gemma3Runtime,
+        aiLimitMillis: Long = com.verumomnis.forensic.work.ReportAiRun.LIMIT_MILLIS,
+        phoneAiOn: Boolean = true
+    ): Pair<ForensicReportWorker, EvidenceVault> {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        com.verumomnis.forensic.core.SettingsRepository(app).phoneAiEnabled = phoneAiOn
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
-        Gemma3RuntimeProvider.runtime = object : com.verumomnis.forensic.llm.Gemma3Runtime {
-            override val modelName = "test-none"
-            override fun isAvailable() = false
-            override fun generate(prompt: String, maxTokens: Int) = ""
-        }
+        Gemma3RuntimeProvider.runtime = runtime
 
         val root = File(app.filesDir, "protocol-worker-vault-${System.nanoTime()}")
         val masterKey = { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
@@ -126,7 +127,6 @@ class ProtocolReportWorkerIntegrationTest {
             .putString(ForensicReportWorker.INPUT_SOURCE_SHA512, sha512)
             .putString(ForensicReportWorker.INPUT_SOURCE_NAME, "Case Bundle.PDF")
             .putString(ForensicReportWorker.INPUT_LINK_ID, linkId)
-            .putString(ForensicReportWorker.INPUT_LEGAL_TRACK, "CIVIL")
             .build()
 
         val offlineAnchor = com.verumomnis.forensic.model.OtsAnchorResult(
@@ -154,6 +154,7 @@ class ProtocolReportWorkerIntegrationTest {
                     },
                     anchorReport = { offlineAnchor },
                     ensureAiModel = {
+                        assertTrue("the AI model is not looked for when it is turned off", phoneAiOn)
                         com.verumomnis.forensic.engine.llm.ModelProvisionOutcome(
                             false,
                             com.verumomnis.forensic.engine.llm.ModelProvisionStatus(
@@ -161,12 +162,38 @@ class ProtocolReportWorkerIntegrationTest {
                                 "Test: native bridge unavailable; deterministic and structural checks run."
                             )
                         )
-                    }
+                    },
+                    aiLimitMillis = aiLimitMillis
                 )
             }).build()
+        return worker to vault
+    }
 
+    @Test
+    fun withThePhonesAiTurnedOffTheEngineMakesTheReportAndSaysSo() = runBlocking {
+        val (worker, _) = workerWith(com.verumomnis.forensic.llm.UnavailableGemma3Runtime, phoneAiOn = false)
         val result = worker.doWork()
         assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+        assertEquals(ForensicReportWorker.NOTE_AI_OFF, result.outputData.getString(ForensicReportWorker.OUTPUT_AI_NOTE))
+        val text = com.tom_roush.pdfbox.pdmodel.PDDocument.load(File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!))
+            .use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
+        assertTrue(text, text.contains("none ran for this report (the AI on this phone is turned off)"))
+        assertTrue(text.contains("The verdict on any named person is reserved for the court."))
+    }
+
+    @Test
+    fun workerWithoutPreloadedAiRunsB2VisualStructuralChecksAndSealsV34ReportPdf() = runBlocking {
+        val (worker, vault) = workerWith(object : com.verumomnis.forensic.llm.Gemma3Runtime {
+            override val modelName = "test-none"
+            override fun isAvailable() = false
+            override fun generate(prompt: String, maxTokens: Int) = ""
+        })
+        val result = worker.doWork()
+        assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+
+        val aiNote = result.outputData.getString(ForensicReportWorker.OUTPUT_AI_NOTE).orEmpty()
+        assertTrue(aiNote.startsWith("This report was made without the on-device AI."))
+        assertTrue("the reason is carried to the screen", aiNote.contains("native bridge unavailable"))
 
         val pdfPath = result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!
         val pdfFile = File(pdfPath)
@@ -231,5 +258,55 @@ class ProtocolReportWorkerIntegrationTest {
         val links = vault.listDocumentLinks()
         assertEquals(1, links.size)
         assertEquals(pdfFile.canonicalFile, vault.resolveDocumentPath(links.single().reportPdfPath!!).canonicalFile)
+    }
+
+    /** Reads the first page it is given, then hangs on the next, as a slow phone does. */
+    private class HangingRuntime : com.verumomnis.forensic.llm.Gemma3Runtime {
+        val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
+        val hanging = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        override val modelName = "test-slow"
+        override fun isAvailable() = true
+        override fun setStopped(stopped: Boolean) = this.stopped.set(stopped)
+        override fun generate(prompt: String, maxTokens: Int): String? {
+            if (calls.incrementAndGet() == 1) return """{"candidates":[]}"""
+            hanging.countDown()
+            while (!stopped.get()) Thread.sleep(20)
+            return null
+        }
+    }
+
+    @Test(timeout = 120_000)
+    fun aSlowAiIsCutOffAtTheLimitAndTheReportIsStillMade() = runBlocking {
+        val runtime = HangingRuntime()
+        val (worker, vault) = workerWith(runtime, aiLimitMillis = 9_000)
+        val result = worker.doWork()
+        assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+        assertEquals("nothing is asked after the limit", 2, runtime.calls.get())
+        assertFalse("chat can use the model again", runtime.stopped.get())
+        assertEquals(
+            "The AI read 1 of 2 pages. The report lists which. The other checks covered every page.",
+            result.outputData.getString(ForensicReportWorker.OUTPUT_AI_NOTE)
+        )
+        val pdf = File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!)
+        assertTrue(pdf.name.startsWith("Case Bundle_forensic_report_"))
+        val text = PDDocument.load(pdf).use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
+        assertTrue("the report says how far the AI got", text.contains("AI page coverage: the on-device AI read 1 of the 2 pages"))
+        assertTrue(text.contains("Not read by the AI: "))
+        assertTrue(vault.listDocumentLinks().single().reportPdfPath != null)
+    }
+
+    @Test(timeout = 120_000)
+    fun stoppingTheJobEndsASlowAiAtOnceAndMakesNoReport() = runBlocking {
+        val runtime = HangingRuntime()
+        val (worker, vault) = workerWith(runtime)
+        val job = launch(kotlinx.coroutines.Dispatchers.Default) { worker.doWork() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runtime.hanging.await() }
+        job.cancel()
+        job.join()
+        assertTrue(job.isCancelled)
+        assertFalse("the model is free again", runtime.stopped.get())
+        assertEquals(2, runtime.calls.get())
+        assertTrue(vault.listDocumentLinks().single().reportPdfPath == null)
     }
 }

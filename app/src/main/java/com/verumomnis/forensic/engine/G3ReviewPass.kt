@@ -1,6 +1,7 @@
 package com.verumomnis.forensic.engine
 
 import com.verumomnis.forensic.crypto.Sha512
+import com.verumomnis.forensic.engine.ai.AiRunControl
 import com.verumomnis.forensic.engine.ai.Candidate
 import com.verumomnis.forensic.engine.ai.ConstitutionSnapshot
 import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine
@@ -14,6 +15,7 @@ import com.verumomnis.forensic.engine.ai.NoStructuralInspector
 import com.verumomnis.forensic.engine.ai.SealedDocumentInput
 import com.verumomnis.forensic.engine.ai.SealedPageText
 import com.verumomnis.forensic.engine.ai.StructuralInspector
+import com.verumomnis.forensic.engine.ai.UnlimitedAiRun
 import com.verumomnis.forensic.engine.contradiction.G3CandidateRegistry
 import com.verumomnis.forensic.llm.Gemma3Runtime
 import com.verumomnis.forensic.llm.Gemma3RuntimeProvider
@@ -53,7 +55,8 @@ object G3ReviewPass {
         maxSingleExtractions: Int = Int.MAX_VALUE,
         preparedAt: Instant = now,
         sealedAt: Instant = now,
-        extraGapsByDoc: Map<String, List<String>> = emptyMap()
+        extraGapsByDoc: Map<String, List<String>> = emptyMap(),
+        aiRun: AiRunControl = UnlimitedAiRun
     ): ReviewOutcome {
         require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         val registry = G3CandidateRegistry(runtime.modelName)
@@ -104,7 +107,8 @@ object G3ReviewPass {
             preparedAt = preparedAt,
             sealedAt = sealedAt,
             maxPairedComparisons = maxPairedComparisons,
-            maxSingleExtractions = maxSingleExtractions
+            maxSingleExtractions = maxSingleExtractions,
+            aiRun = aiRun
         )
         return ReviewOutcome(registry, constitutionalResult = result, status = result.status)
     }

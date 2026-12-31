@@ -137,10 +137,22 @@ object ForensicService {
         constitution: ConstitutionSnapshot? = null,
         reviewer: HumanReviewer = MissingHumanReviewer(),
         structuralInspector: StructuralInspector = SourceStructuralInspector(now),
-        track: String = LegalTrack.CIVIL,
+        /** Null: chosen from the contents of the record, see LegalTrackChooser. */
+        track: String? = null,
         maxAiSingleWindows: Int = 64,
-        maxAiPairedWindows: Int = 48
+        maxAiPairedWindows: Int = 48,
+        aiRun: com.verumomnis.forensic.engine.ai.AiRunControl = com.verumomnis.forensic.engine.ai.UnlimitedAiRun
     ): ScanResult {
+        val chosenTrack = com.verumomnis.forensic.engine.ai.LegalTrackChooser.choose(
+            documents.flatMap { doc ->
+                doc.extractionCoverage?.pages?.map { it.page to it.extractedText.orEmpty() } ?: listOf(1 to doc.text)
+            }
+        ).let { choice ->
+            val given = track ?: documents.firstNotNullOfOrNull { it.track }
+            if (given == null) choice else com.verumomnis.forensic.engine.ai.LegalTrackChooser.Choice(given, null)
+        }
+        @Suppress("NAME_SHADOWING")
+        val track = chosenTrack.track
         require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         require(documents.all { it.track == null || it.track == track }) { "Evidence documents do not all belong to the selected $track track." }
         val trackedDocuments = documents.map { if (it.track == null) it.copy(track = track) else it }
@@ -235,7 +247,8 @@ object ForensicService {
             maxSingleExtractions = maxAiSingleWindows,
             preparedAt = now,
             sealedAt = now,
-            extraGapsByDoc = trackedDocuments.associate { it.evidenceId to it.visualForensicSummary }
+            extraGapsByDoc = trackedDocuments.associate { it.evidenceId to it.visualForensicSummary + listOfNotNull(chosenTrack.note.takeIf { _ -> it === trackedDocuments.first() }) },
+            aiRun = aiRun
         )
         var constitutionalAiJsonPath: String? = null
         var verifiedAiResult: com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult? = null

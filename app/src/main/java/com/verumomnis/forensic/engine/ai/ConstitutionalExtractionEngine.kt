@@ -71,7 +71,8 @@ object ConstitutionalExtractionEngine {
         preparedAt: Instant = Instant.now(),
         sealedAt: Instant = Instant.now(),
         maxPairedComparisons: Int = Int.MAX_VALUE,
-        maxSingleExtractions: Int = Int.MAX_VALUE
+        maxSingleExtractions: Int = Int.MAX_VALUE,
+        aiRun: AiRunControl = UnlimitedAiRun
     ): ConstitutionalExtractionResult {
         require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
         require(documents.all { it.track == track }) { "All sealed documents must belong to the $track track." }
@@ -123,18 +124,32 @@ object ConstitutionalExtractionEngine {
                 }
             }
         }
-        val orderedSingles = if (singleWindows.size > maxSingleExtractions.coerceAtLeast(0)) {
-            val ranked = singleWindows.sortedWith(compareByDescending<ExtractionWork> {
-                val text = it.request.window.text
-                val dates = dateTokenPattern.findAll(text).count()
-                val figures = figureTokenPattern.findAll(text).count()
-                dates * 40 + minOf(figures, 20) * 4 + text.count { ch -> ch.isLetterOrDigit() }.coerceAtMost(600) / 10
-            }.thenBy { it.request.document.id }.thenBy { it.request.window.page }.thenBy { it.request.window.startOffset })
-            warnings += "On-device AI window budget: ${maxSingleExtractions.coerceAtLeast(0)} of ${singleWindows.size} " +
+        val singleBudget = maxSingleExtractions.coerceAtLeast(0)
+        // With limited time the pages with the most dates and figures are read first, and a
+        // page without text is not sent: there is nothing on it to read.
+        val selectedSingles = if (aiRun.limited || singleWindows.size > singleBudget) {
+            singleWindows.filter { !aiRun.limited || it.request.window.text.isNotBlank() }
+                .map { item ->
+                    val text = item.request.window.text
+                    val dates = dateTokenPattern.findAll(text).count()
+                    val figures = figureTokenPattern.findAll(text).count()
+                    item to dates * 40 + minOf(figures, 20) * 4 + text.count { ch -> ch.isLetterOrDigit() }.coerceAtMost(600) / 10
+                }
+                .sortedWith(compareByDescending<Pair<ExtractionWork, Int>> { it.second }
+                    .thenBy { it.first.request.document.id }.thenBy { it.first.request.window.page }
+                    .thenBy { it.first.request.window.startOffset })
+                .take(singleBudget).map { it.first }
+        } else singleWindows
+        if (singleWindows.size > singleBudget && !aiRun.limited) {
+            warnings += "On-device AI window budget: $singleBudget of ${singleWindows.size} " +
                 "page windows were analysed by the AI model in this pass (highest-density pages first); all pages were still read " +
                 "by PDF text/OCR extraction and checked by the nine brains, and this budget line discloses the AI window coverage."
-            ranked.take(maxSingleExtractions.coerceAtLeast(0)).sortedWith(compareBy({ it.request.document.id }, { it.request.window.page }, { it.request.window.startOffset }))
-        } else singleWindows
+        }
+        // Whatever order they are read in, the results are used in page order.
+        val inSelection = selectedSingles.toSet()
+        val selectedInPageOrder = singleWindows.filter { it in inSelection }
+        askModel(if (aiRun.limited) selectedSingles else selectedInPageOrder, AiStage.READING, model, aiRun)
+        val orderedSingles = selectedInPageOrder.filter { it.batch != null }
         val allPairs = mutableListOf<Pair<ExtractionWork, ExtractionWork>>()
         for (left in orderedSingles.indices) {
             for (right in left + 1 until orderedSingles.size) {
@@ -151,16 +166,15 @@ object ConstitutionalExtractionEngine {
             { pair -> pair.second.request.window.page }
         ))
         val pairBudget = maxPairedComparisons.coerceAtLeast(0)
-        val selectedPairs = if (orderedPairs.size > pairBudget) {
+        val chosenPairs = if (orderedPairs.size > pairBudget) {
             warnings += "Paired comparison budget reached: $pairBudget of ${orderedPairs.size} eligible same-track " +
                 "window pairs were compared on device in this pass; uncompared pairs are disclosed here rather than dropped silently."
             orderedPairs.take(pairBudget)
         } else orderedPairs
-        val work = orderedSingles.toMutableList()
-        selectedPairs.forEach { (a, b) ->
+        val pairWork = chosenPairs.map { (a, b) ->
             val first = a.request
             val second = b.request
-            work += ExtractionWork(
+            ExtractionWork(
                 ExtractionRequest(
                     constitution = constitution,
                     instruction = EXTRACTION_INSTRUCTION,
@@ -172,15 +186,19 @@ object ConstitutionalExtractionEngine {
                 "MODEL_COMPARISON"
             )
         }
+        askModel(pairWork, AiStage.COMPARING, model, aiRun)
+        aiCoverageNotes(documents, singleWindows, pairWork, singleBudget, aiRun)
+            // First, so no shortened list of limits can leave it out.
+            .forEachIndexed { index, note -> warnings.add(index, note) }
 
-        work.forEach { item ->
+        (orderedSingles + pairWork).forEach { item ->
             val request = item.request
-            val batch = runCatching { model.extract(request) }.getOrElse {
-                ModelExtractionBatch(failure = "Model call failed: ${it.message ?: it.javaClass.simpleName}")
-            }
+            val batch = item.batch ?: return@forEach
             if (batch.rawResponseSha512.isNotBlank()) responseHashes += batch.rawResponseSha512
             batch.missingDocuments.filter { it.isNotBlank() }.forEach { missingDocuments += it.trim() }
             if (batch.executiveSynthesis.isNotBlank()) synthesisParts += batch.executiveSynthesis.trim()
+            if (batch.cutShort) warnings += "${sourceLocation(request)}: the AI's answer reached its length limit. " +
+                "The ${batch.candidates.size} complete entries were kept; it may have had more to list."
             batch.failure?.let { failure ->
                 val location = sourceLocation(request)
                 warnings += "$location: $failure"
@@ -225,8 +243,12 @@ object ConstitutionalExtractionEngine {
             }
         }
 
-        val findings = mutableListOf<Finding>()
-        survivors.forEach { candidate ->
+        // Contradictions are checked first: one the AI has not checked is held in the [I] register.
+        val attacks = arrayOfNulls<AntithesisResult>(survivors.size)
+        survivors.indices.sortedBy { if (survivors[it].sideB != null) 0 else 1 }.forEachIndexed { done, index ->
+            val candidate = survivors[index]
+            if (!aiRun.mayStart(AiStage.CHECKING)) return@forEachIndexed
+            aiRun.starting(AiStage.CHECKING, done, survivors.size, candidate.sideA.page)
             val docA = docs.getValue(candidate.sideA.documentId)
             val pageA = docA.pages.first { it.page == candidate.sideA.page }
             val sideB = candidate.sideB
@@ -249,6 +271,17 @@ object ConstitutionalExtractionEngine {
                     failure = "MODEL_CALL_FAILED"
                 )
             }
+            if (!(antithesis.failure != null && aiRun.ended())) attacks[index] = antithesis
+        }
+
+        val findings = mutableListOf<Finding>()
+        survivors.forEachIndexed { index, candidate ->
+            val sideB = candidate.sideB
+            val antithesis = attacks[index] ?: AntithesisResult(
+                verdict = "INSUFFICIENT",
+                reasons = listOf("The AI did not get to check this entry against its source. ${aiRun.endReason()}"),
+                failure = "ANTITHESIS_NOT_RUN"
+            )
             if (antithesis.rawResponseSha512.isNotBlank()) responseHashes += antithesis.rawResponseSha512
             val safeAntithesis = antithesis.sanitisedAttack()
             val rawReview = runCatching { reviewer.review(candidate) }.getOrNull()
@@ -419,7 +452,71 @@ object ConstitutionalExtractionEngine {
         )
     }
 
-    private data class ExtractionWork(val request: ExtractionRequest, val stage: String)
+    private class ExtractionWork(val request: ExtractionRequest, val stage: String) {
+        /** What the model answered; null while it has not been asked. */
+        var batch: ModelExtractionBatch? = null
+    }
+
+    private fun askModel(items: List<ExtractionWork>, stage: AiStage, model: ConstitutionalAiModel, aiRun: AiRunControl) {
+        items.forEachIndexed { done, item ->
+            if (!aiRun.mayStart(stage)) return
+            aiRun.starting(stage, done, items.size, item.request.window.page)
+            val batch = runCatching { model.extract(item.request) }.getOrElse {
+                ModelExtractionBatch(failure = "Model call failed: ${it.message ?: it.javaClass.simpleName}")
+            }
+            // A call that was cut off says nothing about the page: it counts as not read.
+            if (batch.failure != null && aiRun.ended()) return
+            item.batch = batch
+        }
+    }
+
+    /**
+     * Names the pages the AI read and the pages it did not, whenever some were never put to it.
+     * A page whose answer could not be used has a line of its own already.
+     */
+    private fun aiCoverageNotes(
+        documents: List<SealedDocumentInput>,
+        windows: List<ExtractionWork>,
+        pairs: List<ExtractionWork>,
+        budget: Int,
+        aiRun: AiRunControl
+    ): List<String> {
+        val byPage = windows.filter { it.request.window.text.isNotBlank() }
+            .groupBy { it.request.document.id to it.request.window.page }
+        fun read(item: ExtractionWork) = item.batch?.let { it.failure == null } == true
+        val (full, notFull) = byPage.keys.partition { page -> byPage.getValue(page).all(::read) }
+        aiRun.pagesRead(full.size, byPage.size)
+        fun list(pages: List<Pair<String, Int>>) = pages.groupBy({ it.first }, { it.second }).entries.joinToString("; ") { (id, numbers) ->
+            (if (documents.size > 1) "$id " else "") + pageRanges(numbers)
+        }.ifBlank { "none" }
+        val notes = mutableListOf<String>()
+        val withText = byPage.values.sumOf { it.size }
+        val asked = byPage.values.sumOf { page -> page.count { it.batch != null } }
+        if (asked < withText) {
+            val (partly, notRead) = notFull.partition { page -> byPage.getValue(page).any(::read) }
+            val why = if (asked < minOf(budget, withText)) aiRun.endReason()
+                else "At most $budget page sections are sent to the AI for one report."
+            notes += "AI page coverage: the on-device AI read ${full.size} of the ${byPage.size} pages that hold text, taking those with " +
+                "the most dates and figures first. Read by the AI: ${list(full)}. " +
+                (if (partly.isNotEmpty()) "Read in part: ${list(partly)}. " else "") +
+                "Not read by the AI: ${list(notRead)}. $why " +
+                "All pages were still read by PDF text and OCR extraction and checked by the nine brains."
+        }
+        val compared = pairs.count { it.batch != null }
+        if (compared < pairs.size) {
+            notes += "AI page comparison: $compared of the ${pairs.size} page comparisons chosen were made. ${aiRun.endReason()}"
+        }
+        return notes
+    }
+
+    internal fun pageRanges(numbers: List<Int>): String {
+        val ranges = mutableListOf<IntRange>()
+        numbers.sorted().forEach { n ->
+            if (ranges.isNotEmpty() && ranges.last().last == n - 1) ranges[ranges.size - 1] = ranges.last().first..n
+            else ranges += n..n
+        }
+        return ranges.joinToString(", ") { if (it.first == it.last) "${it.first}" else "${it.first}-${it.last}" }
+    }
 
     private data class GateAResult(
         val candidate: Candidate? = null,

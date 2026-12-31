@@ -40,6 +40,16 @@ object SealedOutputNames {
     fun privateCertificate(sourceName: String?): String =
         "${sourceStem(sourceName)}-seal-certificate-PRIVATE-do-not-share.pdf"
 
+    /** The name a recording had, made safe for a file system. Letters of every script are kept. */
+    fun recording(sourceName: String): String {
+        val extension = sourceName.substringAfterLast('.', "").filter { it.isLetterOrDigit() }.take(8)
+        val stem = sourceStem(if (extension.isEmpty()) sourceName else sourceName.substringBeforeLast('.'))
+        return if (extension.isEmpty()) stem else "$stem.$extension"
+    }
+
+    fun recordingPrivateCertificate(sourceName: String, sealId: String): String =
+        "${recording(sourceName).substringBeforeLast('.')}-${safeToken(sealId)}-seal-certificate-PRIVATE-do-not-share.pdf"
+
     fun anchorCertificate(sourceName: String?, sealId: String): String =
         "${sourceStem(sourceName)}-${safeToken(sealId)}-anchor-certificate.pdf"
 

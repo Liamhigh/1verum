@@ -25,7 +25,22 @@ set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+# The processor-specific part of ggml is built once per arm64 generation and the phone
+# loads the best one it can run (llama.cpp's own Android setup, examples/llama.android).
+# A single portable build has none of the integer matrix instructions that Q4_0 models
+# rely on for speed. Each build is a file of its own, so these must be shared libraries.
+set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
+# ggml's own threads: OpenMP would add a runtime library that Android does not ship.
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+
+# Android 15+ runs 16 KB memory pages on some devices, and Google Play requires every
+# native library to be 16 KB-aligned. NDK r27 still defaults to 4 KB max-page-size, so
+# without these flags the loader reports "LOAD segment not aligned". Set before
+# llama.cpp is added, so its libraries get them too.
+add_link_options("-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
 
 FetchContent_Declare(
     llama_cpp
@@ -35,12 +50,8 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(llama_cpp)
 
-add_library(voinference SHARED voinference_jni.cpp)
-
-# Android 15+ runs 16 KB memory pages on some devices, and Google Play requires every
-# native library to be 16 KB-aligned. NDK r27 still defaults to 4 KB max-page-size, so
-# without these flags the loader reports "LOAD segment not aligned" for libvoinference.so.
-target_link_options(voinference PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+add_library(voinference SHARED voinference_jni.cpp voinference_core.cpp)
 
 target_link_libraries(voinference PRIVATE llama ggml log android)
+target_compile_definitions(voinference PRIVATE VO_LLAMA_CPP_COMMIT="${VO_LLAMA_CPP_COMMIT}")
 target_include_directories(voinference PRIVATE ${llama_cpp_SOURCE_DIR}/include ${llama_cpp_SOURCE_DIR}/ggml/include)

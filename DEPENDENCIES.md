@@ -61,7 +61,7 @@
 | Dependency | Version | Source | Purpose |
 |-----------|---------|--------|---------|
 | llama.cpp | commit `ff067f76dd8e9e05f0528056f1274adf01a54d70` (2026-07-26) | GitHub/ggerganov, fetched via CMake FetchContent at build time (see app/src/main/cpp/CMakeLists.txt) — not vendored into this repo | On-device LLM inference |
-| llama.cpp JNI | app/src/main/cpp/voinference_jni.cpp | Local build | Android JNI bridge |
+| llama.cpp JNI | app/src/main/cpp/voinference_jni.cpp, voinference_core.cpp | Local build | Android JNI bridge and text generation; the ggml processor code is built once per arm64 generation and chosen at run time |
 
 ## On-Device Models
 

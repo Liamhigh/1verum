@@ -17,6 +17,11 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_OJRS_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_OJRS_ENABLED, value).apply()
 
+    /** The AI that runs on this phone (about 1 GB). Off until the person turns it on. */
+    var phoneAiEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PHONE_AI_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_PHONE_AI_ENABLED, value).apply()
+
     var autoDeleteDays: Int
         get() = prefs.getInt(KEY_AUTO_DELETE_DAYS, 30)
         set(value) = prefs.edit().putInt(KEY_AUTO_DELETE_DAYS, value).apply()
@@ -32,6 +37,7 @@ class SettingsRepository(context: Context) {
     private companion object {
         const val PREFS_NAME = "verum_settings"
         const val KEY_OJRS_ENABLED = "ojrs_enabled"
+        const val KEY_PHONE_AI_ENABLED = "phone_ai_enabled"
         const val KEY_AUTO_DELETE_DAYS = "auto_delete_days"
         const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
         const val KEY_CAMERA_ENABLED = "camera_enabled"

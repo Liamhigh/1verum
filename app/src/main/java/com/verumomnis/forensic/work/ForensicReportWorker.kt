@@ -27,7 +27,14 @@ import com.verumomnis.forensic.vault.EvidenceVault
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 
@@ -48,14 +55,14 @@ class ForensicReportWorker @JvmOverloads constructor(
     private val anchorReport: (String) -> com.verumomnis.forensic.model.OtsAnchorResult =
         { hash -> com.verumomnis.forensic.blockchain.OpenTimestampsService.anchor(hash) },
     private val ensureAiModel: suspend (Context) -> com.verumomnis.forensic.engine.llm.ModelProvisionOutcome =
-        { ctx -> com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.ensureForReport(ctx) }
+        { ctx -> com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.ensureForReport(ctx) },
+    private val aiLimitMillis: Long = ReportAiRun.LIMIT_MILLIS
 ) : CoroutineWorker(context, params) {
     companion object {
         const val INPUT_SOURCE_SHA512 = "source_sha512"
         const val INPUT_SOURCE_NAME = "source_name"
         const val INPUT_LINK_ID = "link_id"
         const val INPUT_VENUE_CODE = "venue_code"
-        const val INPUT_LEGAL_TRACK = "legal_track"
         const val INPUT_GPS_LATITUDE = "gps_latitude"
         const val INPUT_GPS_LONGITUDE = "gps_longitude"
         const val INPUT_GPS_ACCURACY = "gps_accuracy"
@@ -67,6 +74,8 @@ class ForensicReportWorker @JvmOverloads constructor(
         const val PROGRESS_PERCENT = "percent"
         const val PROGRESS_PAGE = "page"
         const val PROGRESS_TOTAL_PAGES = "total_pages"
+        /** True while the AI is at work, so the report can be finished early. */
+        const val PROGRESS_AI_WORKING = "ai_working"
 
         const val OUTPUT_REFERENCE = "report_reference"
         const val OUTPUT_REPORT_PATH = "report_path"
@@ -76,6 +85,12 @@ class ForensicReportWorker @JvmOverloads constructor(
         const val OUTPUT_SOURCE_NAME = "source_name"
         const val OUTPUT_LINK_ID = "link_id"
         const val OUTPUT_ERROR = "error"
+        const val OUTPUT_AI_NOTE = "ai_note"
+        const val STAGE_AI_MODEL = "On-device AI"
+
+        /** Not a fault: the person has not turned the phone's AI on. */
+        const val NOTE_AI_OFF = "The forensic engine made this report, from every page it could read. " +
+            "The AI on this phone is turned off, so no AI took part."
 
         private const val CHANNEL_ID = "forensic_report_progress"
         private const val CHANNEL_NAME = "Forensic report progress"
@@ -100,7 +115,6 @@ class ForensicReportWorker @JvmOverloads constructor(
         val sourceName = inputData.getString(INPUT_SOURCE_NAME).orEmpty()
         val linkId = inputData.getString(INPUT_LINK_ID).orEmpty()
         val venueCode = inputData.getString(INPUT_VENUE_CODE)
-        val legalTrack = inputData.getString(INPUT_LEGAL_TRACK).takeIf { it == "CIVIL" || it == "CRIMINAL" } ?: "CIVIL"
         val gpsLatitude = inputData.getDouble(INPUT_GPS_LATITUDE, Double.NaN)
         val gpsLongitude = inputData.getDouble(INPUT_GPS_LONGITUDE, Double.NaN)
         val gps = if (gpsLatitude.isFinite() && gpsLongitude.isFinite()) {
@@ -203,14 +217,44 @@ class ForensicReportWorker @JvmOverloads constructor(
                 "No readable text was extracted. No report was created. ${extraction.coverage.summary()}"
             }
 
-            var aiProvisionDetail: String? = null
-            if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
-                publish("On-device AI", "Checking and automatically downloading the verified forensic AI model if needed", 72)
-                val outcome = runCatching { ensureAiModel(applicationContext) }.getOrNull()
-                aiProvisionDetail = outcome?.status?.detail
-                if (aiProvisionDetail != null) publish("On-device AI", aiProvisionDetail, 72)
+            var aiNote: String? = null
+            val phoneAiOn = com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.isTurnedOn(applicationContext)
+            if (!phoneAiOn && !com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
+                aiNote = NOTE_AI_OFF
+            } else if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
+                publish(STAGE_AI_MODEL, "Checking that the AI model is on this phone", 72)
+                val outcome = coroutineScope {
+                    val watcher = launch {
+                        com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.status
+                            .filter {
+                                it.state == com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.RUNNING ||
+                                    it.state == com.verumomnis.forensic.engine.llm.ModelProvisionStatus.State.WAITING_FOR_WIFI
+                            }
+                            .distinctUntilChangedBy { it.state to (it.progress * 100).toInt() }
+                            .collect { publish(STAGE_AI_MODEL, it.detail, 72) }
+                    }
+                    try {
+                        ensureAiModel(applicationContext)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        android.util.Log.w("ForensicReportWorker", "The AI model could not be prepared", error)
+                        null
+                    } finally {
+                        watcher.cancel()
+                    }
+                }
+                if (outcome?.ready != true) {
+                    aiNote = "This report was made without the on-device AI. " +
+                        (outcome?.status?.detail ?: "The AI model could not be prepared.") +
+                        " When Settings says the model is loaded, scan the document again."
+                }
             }
-            publish("Analysing evidence", "Running the on-device forensic checks${aiProvisionDetail?.let { " · $it" } ?: ""}".take(180), 73)
+            publish(
+                "Analysing evidence",
+                if (aiNote == null || aiNote == NOTE_AI_OFF) "Running the forensic checks on every page" else "Running the forensic checks without the on-device AI",
+                73
+            )
             // Workers may restart before an Activity exists. Use the same verified
             // local rules and already-installed runtime as an interactive scan.
             val ruleRegistry = com.verumomnis.forensic.update.RuleRegistry.getInstance(applicationContext)
@@ -220,11 +264,13 @@ class ForensicReportWorker @JvmOverloads constructor(
                     ruleRegistry.currentRules(), localRules.promotedRules()
                 )
             }
-            if (!com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
+            if (phoneAiOn && !com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()) {
                 com.verumomnis.forensic.llm.LlamaCppGemma3Runtime.discover(applicationContext.filesDir)?.let {
                     com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime = it
                 }
             }
+            val runtime = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime
+            val aiRun = ReportAiRun(aiLimitMillis, setModelStopped = runtime::setStopped, progress = runtime::progress)
             // Report time is the time of THIS analysis, never the earlier seal time.
             val now = Instant.now()
             val pageSealReferences = com.verumomnis.forensic.seal.PresealedDocumentCheck.findPageSealReferences(
@@ -262,18 +308,20 @@ class ForensicReportWorker @JvmOverloads constructor(
                 originalBytes = linkForReport.sourcePath?.let { path ->
                     runCatching { vault.readDocumentBytes(path) }.getOrNull()
                 },
-                sealId = linkForReport.sealId,
-                track = legalTrack
+                sealId = linkForReport.sealId
             )
-            val scan = ForensicService.scan(
-                documents = listOf(document),
-                now = now,
-                vault = vault,
-                caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
-                selectedVenueCode = venueCode,
-                constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext),
-                track = legalTrack
-            )
+            val scan = withAi(aiRun) {
+                ForensicService.scan(
+                    documents = listOf(document),
+                    now = now,
+                    vault = vault,
+                    caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
+                    selectedVenueCode = venueCode,
+                    constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext),
+                    aiRun = aiRun
+                )
+            }
+            if (aiNote == null) aiNote = aiRun.note()
             val signedScanSeal = identity.signSeal(scan.seal)?.let { scan.seal.copy(identityProof = it) }
                 ?: scan.seal
             val snapshotFile = File(vault.findings, "report_work_$id.json")
@@ -290,7 +338,9 @@ class ForensicReportWorker @JvmOverloads constructor(
             val caseStem = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName)
             val findingsName = FindingsJsonEmitter.findingsFileName(caseStem, now)
             val findingsPath = File(vault.findings, findingsName).absolutePath
-            val unsigned = ReportGenerator.generate(
+            val writeWithAi = runtime.isAvailable() && aiRun.mayStart(com.verumomnis.forensic.engine.ai.AiStage.WRITING)
+            if (writeWithAi) aiRun.starting(com.verumomnis.forensic.engine.ai.AiStage.WRITING, 0, 1)
+            val unsigned = withAi(aiRun) { ReportGenerator.generate(
                 findings = scan.findings,
                 caseName = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName),
                 now = now,
@@ -300,12 +350,12 @@ class ForensicReportWorker @JvmOverloads constructor(
                 narrativeWriter = com.verumomnis.forensic.engine.NarrativeWriterSelector.select(
                     reportWriterModel = null,
                     hasResearch = false,
-                    gemma3RuntimeAvailable = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()
+                    gemma3RuntimeAvailable = writeWithAi
                 ),
                 sourceProvenance = provenance,
                 constitutionalAi = scan.constitutionalAiResult ?: scan.protocolExtractionResult,
                 constitutionalAiStatus = scan.constitutionalAiStatus
-            )
+            ) }
             val signedReport = identity.signSeal(unsigned.seal)?.let { proof ->
                 unsigned.copy(seal = unsigned.seal.copy(identityProof = proof))
             } ?: unsigned
@@ -376,7 +426,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                         val m = (scan.constitutionalAiResult ?: scan.protocolExtractionResult)?.manifest?.modelId
                         when {
                             m.isNullOrBlank() || m == "UNAVAILABLE_ON_DEVICE_MODEL" ->
-                                "AI model: none ran for this report (no on-device model was available). The findings were produced by the deterministic forensic engine on this device. Evidence was processed on this device."
+                                "AI model: none ran for this report (" + (if (aiNote == NOTE_AI_OFF) "the AI on this phone is turned off" else "no on-device model was available") + "). The findings were produced by the deterministic forensic engine on this device. Evidence was processed on this device."
                             else ->
                                 "AI model: $m, run on this device. Evidence was processed on this device and was not sent off the device for analysis."
                         }
@@ -459,6 +509,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     .putString(OUTPUT_PDF_PATH, reportPdfToLink.absolutePath)
                     .putString(OUTPUT_SOURCE_NAME, sourceName)
                     .putString(OUTPUT_LINK_ID, linkId)
+                    .putString(OUTPUT_AI_NOTE, aiNote)
                     .build()
             )
         } catch (cancelled: CancellationException) {
@@ -474,12 +525,49 @@ class ForensicReportWorker @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Runs [work], a long call into the AI, while showing what it is doing. The call itself
+     * cannot be interrupted, so a stopped job tells the model to give up its answer.
+     */
+    private suspend fun <T> withAi(run: ReportAiRun, work: () -> T): T = coroutineScope {
+        val runtime = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime
+        if (!runtime.isAvailable()) return@coroutineScope work()
+        ReportAiRun.register(id, run)
+        var finished = false
+        val watcher = launch(Dispatchers.IO) {
+            var shown = ""
+            try {
+                while (true) {
+                    delay(2_000)
+                    run.checkTime()
+                    val text = run.describe(runtime.progress())
+                    if (text != shown) {
+                        shown = text
+                        publish("Analysing evidence", text, 73 + 12 * run.percent() / 100, aiWorking = !run.ended())
+                    }
+                }
+            } finally {
+                if (!finished) run.abandon()
+            }
+        }
+        try {
+            work()
+        } finally {
+            finished = true
+            watcher.cancel()
+            withContext(NonCancellable) { watcher.join() }
+            run.release()
+            ReportAiRun.unregister(id)
+        }
+    }
+
     private fun publish(
         stage: String,
         detail: String,
         percent: Int,
         page: Int = 0,
-        totalPages: Int = 0
+        totalPages: Int = 0,
+        aiWorking: Boolean = false
     ) {
         val progress = Data.Builder()
             .putString(PROGRESS_STAGE, stage)
@@ -487,6 +575,7 @@ class ForensicReportWorker @JvmOverloads constructor(
             .putInt(PROGRESS_PERCENT, percent)
             .putInt(PROGRESS_PAGE, page)
             .putInt(PROGRESS_TOTAL_PAGES, totalPages)
+            .putBoolean(PROGRESS_AI_WORKING, aiWorking)
             .build()
         setProgressAsync(progress)
         runCatching {

@@ -48,13 +48,15 @@ object ReportGenerator {
         val executiveSummary = buildExecutiveSummary(findings)
         // The declaration must reflect what actually ran. A deterministic writer
         // means no language model touched this report, whatever is installed.
-        val aiNarrativeUsed = narrativeWriter !is DeterministicReportWriter
+        // It is written first: a model that gave nothing leaves the deterministic text.
+        val gemmaNarrative = narrativeWriter.writeNarrative(findings, caseName, findingsJsonPath)
+        val aiNarrativeUsed = narrativeWriter !is DeterministicReportWriter &&
+            gemmaNarrative != DeterministicReportWriter.writeNarrative(findings, caseName, findingsJsonPath)
         val body = renderBody(
             reference, title, classification, findings, acceptedContradictions, offenceMatrix, now,
             deviceId, publicKeyFingerprint, aiNarrativeUsed, sourceProvenance,
             constitutionalAi, constitutionalAiStatus
         )
-        val gemmaNarrative = narrativeWriter.writeNarrative(findings, caseName, findingsJsonPath)
         val judicialCrossReferenceSection = renderJudicialCrossReferenceSection(judicialFindings)
 
         val seal = EvidenceSealer.seal(

@@ -12,8 +12,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /**
- * Automatically downloads and loads the on-device AI model after installation so
- * hybrid-protocol AI extraction does not depend on a manual Settings tap.
+ * Downloads and loads the on-device AI model once the person has turned the phone's AI on in
+ * Settings. It never runs before that.
  */
 class ModelAutoDownloadWorker(
     context: Context,
@@ -52,6 +52,8 @@ class ModelAutoDownloadWorker(
                         )
                     }
                 }
+                // The job's own network rule holds it until the phone is back on Wi-Fi.
+                ModelProvisionStatus.State.WAITING_FOR_WIFI -> Result.retry()
                 else -> Result.success(
                     Data.Builder().putBoolean(OUTPUT_READY, false)
                         .putString(OUTPUT_DETAIL, outcome.status.detail).build()

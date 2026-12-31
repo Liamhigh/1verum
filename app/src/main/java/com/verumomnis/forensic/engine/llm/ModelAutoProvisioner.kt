@@ -6,10 +6,13 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.verumomnis.forensic.core.SettingsRepository
 import com.verumomnis.forensic.llm.Gemma3RuntimeProvider
 import com.verumomnis.forensic.llm.LlamaCppGemma3Runtime
+import com.verumomnis.forensic.llm.UnavailableGemma3Runtime
 import com.verumomnis.forensic.work.ModelAutoDownloadWorker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +58,16 @@ object SharedModelHolder {
         return true
     }
 
+    /** Frees the model's memory. Waits for an answer being written to end. */
+    fun unload() = synchronized(lock) {
+        Gemma3RuntimeProvider.runtime = UnavailableGemma3Runtime
+        val previous = model
+        model = null
+        loadedPath = null
+        runCatching { previous?.close() }
+        Unit
+    }
+
     const val MODEL_PUBLIC_NAME = "Verum Omnis"
 }
 
@@ -63,7 +76,8 @@ data class ModelProvisionStatus(
     val progress: Float = 0f,
     val detail: String = ""
 ) {
-    enum class State { IDLE, RUNNING, READY, FAILED, SKIPPED }
+    /** WAITING_FOR_WIFI: nothing is wrong; the phone is on mobile data and nobody has said yes to using it. */
+    enum class State { IDLE, RUNNING, WAITING_FOR_WIFI, READY, FAILED, SKIPPED }
 
     val isReady: Boolean get() = state == State.READY
 }
@@ -71,18 +85,30 @@ data class ModelProvisionStatus(
 data class ModelProvisionOutcome(
     val ready: Boolean,
     val status: ModelProvisionStatus,
-    val downloadedNow: Boolean = false
+    val downloadedNow: Boolean = false,
+    /** A failed download that a later attempt can finish, such as a dropped connection. */
+    val canRetry: Boolean = false
 )
 
 /**
- * Automatic, SHA-256-verified on-device model provisioning.
+ * SHA-256-verified on-device model provisioning, for people who chose to have the AI on their phone.
+ *
+ * The person turns the phone's AI on in Settings. Until then nothing is downloaded or loaded,
+ * and the forensic engine makes the reports by itself.
  *
  * Policy: one shared model only (catalogue REPORT_WRITER default, never multiple weight
  * files), explicit physical-RAM minimum from the device tier, explicit non-silent failure
  * reasons, and never any download on devices without the native inference bridge.
  */
 object ModelAutoProvisioner {
-    const val UNIQUE_WORK_NAME = "verum_on_device_ai_auto_provision"
+    const val UNIQUE_WORK_NAME = "verum_on_device_ai_auto_provision_wifi"
+
+    /** The job of earlier versions, which ran on any connection. */
+    private const val EARLIER_WORK_NAME = "verum_on_device_ai_auto_provision"
+    private const val REPORT_RETRIES = 3
+    private const val REPORT_RETRY_PAUSE_MS = 15_000L
+    private const val REPORT_WAIT_STEP_MS = 1_000L
+    internal const val REPORT_MAX_WAIT_MS = 30L * 60L * 1_000L
     private const val MODEL_CATALOGUE_NAME = "LFM3"
     private const val MIN_FREE_SPACE_MARGIN_BYTES = 256L * 1024L * 1024L
 
@@ -103,6 +129,9 @@ object ModelAutoProvisioner {
         download: suspend (ModelDownloadManager.ModelSpec, (Float) -> Unit) -> File?,
         load: (File) -> Boolean,
         freeSpaceEnough: (Long) -> Boolean = { true },
+        mayDownload: () -> Boolean = { true },
+        connected: () -> Boolean = { true },
+        downloadFailure: () -> ModelDownloadManager.Failure? = { null },
         emit: (ModelProvisionStatus) -> Unit = {}
     ): ModelProvisionOutcome {
         if (isRuntimeAvailable()) {
@@ -136,23 +165,40 @@ object ModelAutoProvisioner {
             if (!freeSpaceEnough(spec.sizeBytes)) {
                 val failed = ModelProvisionStatus(
                     ModelProvisionStatus.State.FAILED, 0f,
-                    "Not enough free storage to download the on-device AI model (about ${spec.sizeBytes / (1024L * 1024L)} MB needed). Free space and retry."
+                    "Not enough free storage to download the on-device AI model (${ModelDownloadPolicy.megabytes(spec.sizeBytes)} needed). Free space and retry."
                 )
                 emit(failed)
                 return ModelProvisionOutcome(false, failed)
             }
-            emit(ModelProvisionStatus(ModelProvisionStatus.State.RUNNING, 0f, "Downloading the on-device forensic AI model (verified before use)…"))
-            val downloaded = download(spec) { p ->
-                val pct = p.coerceIn(0f, 1f)
-                emit(ModelProvisionStatus(ModelProvisionStatus.State.RUNNING, pct, "Downloading the on-device forensic AI model…"))
-            }
-            if (downloaded == null) {
+            if (!connected()) {
                 val failed = ModelProvisionStatus(
                     ModelProvisionStatus.State.FAILED, 0f,
-                    "On-device AI model download failed or was interrupted. It will resume automatically when connected."
+                    "The AI model could not be downloaded: the phone has no internet connection."
                 )
                 emit(failed)
-                return ModelProvisionOutcome(false, failed)
+                return ModelProvisionOutcome(false, failed, canRetry = true)
+            }
+            if (!mayDownload()) return waitingForWifi(spec, emit)
+            emit(downloading(spec, 0f))
+            var lastStep = 0
+            val downloaded = download(spec) { p ->
+                val part = p.coerceIn(0f, 1f)
+                val step = (part * 1000).toInt()
+                if (step != lastStep) {
+                    lastStep = step
+                    emit(downloading(spec, part))
+                }
+            }
+            if (downloaded == null) {
+                if (!mayDownload()) return waitingForWifi(spec, emit)
+                val failure = downloadFailure()
+                val failed = ModelProvisionStatus(
+                    ModelProvisionStatus.State.FAILED, 0f,
+                    "The AI model download failed. ${failure?.reason ?: "The connection dropped."}" +
+                        if (failure?.canRetry != false) " It carries on from where it stopped at the next try." else ""
+                )
+                emit(failed)
+                return ModelProvisionOutcome(false, failed, canRetry = failure?.canRetry != false)
             }
             didDownload = true
             downloaded
@@ -173,13 +219,66 @@ object ModelAutoProvisioner {
         }
     }
 
+    private fun downloading(spec: ModelDownloadManager.ModelSpec, part: Float) = ModelProvisionStatus(
+        ModelProvisionStatus.State.RUNNING, part,
+        "Downloading the AI model: ${(part * 100).toInt()}% " +
+            "(${ModelDownloadPolicy.megabytes((spec.sizeBytes * part.toDouble()).toLong())} of " +
+            "${ModelDownloadPolicy.megabytes(spec.sizeBytes)})"
+    )
+
+    private fun waitingForWifi(
+        spec: ModelDownloadManager.ModelSpec,
+        emit: (ModelProvisionStatus) -> Unit
+    ): ModelProvisionOutcome {
+        val waiting = ModelProvisionStatus(
+            ModelProvisionStatus.State.WAITING_FOR_WIFI, 0f,
+            "The AI model (${ModelDownloadPolicy.megabytes(spec.sizeBytes)}) has not finished downloading. " +
+                "Your phone is on mobile data, so the app is waiting for Wi-Fi."
+        )
+        emit(waiting)
+        return ModelProvisionOutcome(false, waiting)
+    }
+
+    const val TURNED_OFF = "The AI on this phone is turned off."
+
+    fun isTurnedOn(context: Context) = SettingsRepository(context).phoneAiEnabled
+
+    /** After the Settings switch went off: ends a download and frees the memory. The files stay. */
+    suspend fun release(context: Context) {
+        val app = context.applicationContext
+        ModelDownloadPolicy.setMobileDataAllowed(app, false)
+        // A download that is running sees the setting, ends, and lets go of the lock.
+        mutex.withLock {
+            if (isTurnedOn(app)) return // switched back on in the meantime
+            withContext(Dispatchers.IO) { SharedModelHolder.unload() }
+            _status.value = ModelProvisionStatus()
+        }
+    }
+
+    /** What the AI takes up on this phone, in bytes: the model, a part of one, and its saved instructions. */
+    fun storedBytes(context: Context): Long = storedFiles(context).sumOf { it.length() }
+
+    /** Removes the files of the AI. Only when it is turned off, so nothing is reading them. */
+    suspend fun removeFiles(context: Context) = mutex.withLock {
+        if (!isTurnedOn(context)) withContext(Dispatchers.IO) { storedFiles(context).forEach { it.delete() } }
+    }
+
+    private fun storedFiles(context: Context): List<File> {
+        val manager = ModelDownloadManager(context.applicationContext)
+        val models = listOf(ModelCatalog.LFM3, ModelCatalog.MINICPM5).map { manager.modelFile(it) }
+        return (models + models.map { File(it.parentFile, "${it.name}.part") }).filter { it.isFile } +
+            LlamaBridge.memoryDir.takeIf { it.isNotBlank() }?.let { File(it).listFiles()?.toList() }.orEmpty()
+    }
+
     /** Full device provisioning; shares one loaded model with the ViewModel and report worker. */
     suspend fun ensureModel(context: Context): ModelProvisionOutcome {
         val app = context.applicationContext
         val ramGb = detectRamGb(app)
         val manager = ModelDownloadManager(app)
         val spec = autoSpecForRam(ramGb)
+        fun mayDownload() = isTurnedOn(app) && ModelDownloadPolicy.mayDownload(app)
         return mutex.withLock {
+            if (!isTurnedOn(app)) return@withLock withoutModel(TURNED_OFF)
             withContext(Dispatchers.IO) {
                 runProvision(
                     spec = spec,
@@ -187,7 +286,7 @@ object ModelAutoProvisioner {
                     isRuntimeAvailable = { Gemma3RuntimeProvider.runtime.isAvailable() },
                     isSpecVerified = { manager.isVerified(it) },
                     modelFile = { manager.modelFile(it) },
-                    download = { s, cb -> manager.download(s, cb) },
+                    download = { s, cb -> manager.download(s, { mayDownload() }, cb) },
                     load = { file ->
                         val loaded = SharedModelHolder.getOrLoad(file, nCtx = 24576)
                         loaded != null && SharedModelHolder.installAsRuntime()
@@ -197,8 +296,11 @@ object ModelAutoProvisioner {
                         dir.mkdirs()
                         dir.usableSpace >= needed + MIN_FREE_SPACE_MARGIN_BYTES
                     },
+                    mayDownload = { mayDownload() },
+                    connected = { ModelDownloadPolicy.connection(app) != ModelDownloadPolicy.Connection.NONE },
+                    downloadFailure = { manager.lastFailure },
                     emit = { _status.value = it }
-                )
+                ).also { if (it.ready) ModelDownloadPolicy.setMobileDataAllowed(app, false) }
             }
         }
     }
@@ -206,6 +308,7 @@ object ModelAutoProvisioner {
     /** Worker-facing report-time ensure: also adopts side-loaded verified models before downloading. */
     suspend fun ensureForReport(context: Context): ModelProvisionOutcome {
         val app = context.applicationContext
+        if (!isTurnedOn(app)) return withoutModel(TURNED_OFF)
         SharedModelHolder.installAsRuntime()
         if (Gemma3RuntimeProvider.runtime.isAvailable()) {
             return ModelProvisionOutcome(true, ModelProvisionStatus(ModelProvisionStatus.State.READY, 1f, "On-device forensic AI model is loaded."))
@@ -217,18 +320,89 @@ object ModelAutoProvisioner {
                 return ModelProvisionOutcome(true, ModelProvisionStatus(ModelProvisionStatus.State.READY, 1f, "On-device forensic AI model is loaded."))
             }
         }
-        return ensureModel(app)
+        reportWithoutAi = false
+        return provisionForReport(
+            ensure = { ensureModel(app) },
+            withoutAi = { reportWithoutAi },
+            mayDownload = { ModelDownloadPolicy.mayDownload(app) },
+            emit = { _status.value = it }
+        )
     }
 
-    fun enqueueAutoDownload(context: Context): Boolean = runCatching {
+    @Volatile private var reportWithoutAi = false
+
+    /** The person chose not to wait: the report being made goes on without the AI model. */
+    fun continueReportWithoutAi() {
+        reportWithoutAi = true
+    }
+
+    /**
+     * Testable. A report tries a dropped download again, and on mobile data waits for Wi-Fi or
+     * for the person's choice, for at most [REPORT_MAX_WAIT_MS]. It never waits for ever.
+     */
+    internal suspend fun provisionForReport(
+        ensure: suspend () -> ModelProvisionOutcome,
+        withoutAi: () -> Boolean,
+        mayDownload: () -> Boolean,
+        emit: (ModelProvisionStatus) -> Unit = {},
+        pause: suspend (Long) -> Unit = { delay(it) }
+    ): ModelProvisionOutcome {
+        var retries = 0
+        var waited = 0L
+        while (true) {
+            val outcome = ensure()
+            if (outcome.ready) return outcome
+            if (outcome.status.state == ModelProvisionStatus.State.WAITING_FOR_WIFI) {
+                while (!mayDownload() && !withoutAi() && waited < REPORT_MAX_WAIT_MS) {
+                    pause(REPORT_WAIT_STEP_MS)
+                    waited += REPORT_WAIT_STEP_MS
+                }
+                if (withoutAi()) return withoutModel("You chose not to wait for the AI model to download.")
+                if (waited >= REPORT_MAX_WAIT_MS) {
+                    return withoutModel("The AI model was not downloaded: the phone stayed on mobile data for 30 minutes.")
+                }
+            } else if (outcome.canRetry && retries < REPORT_RETRIES && !withoutAi()) {
+                retries++
+                emit(
+                    ModelProvisionStatus(
+                        ModelProvisionStatus.State.RUNNING, 0f,
+                        outcome.status.detail + " Trying again in 15 seconds ($retries of $REPORT_RETRIES)."
+                    )
+                )
+                pause(REPORT_RETRY_PAUSE_MS)
+            } else {
+                return outcome
+            }
+        }
+    }
+
+    private fun withoutModel(reason: String) =
+        ModelProvisionOutcome(false, ModelProvisionStatus(ModelProvisionStatus.State.SKIPPED, 0f, reason))
+
+    /** The person said yes to mobile data for this download. */
+    fun useMobileData(context: Context) {
+        ModelDownloadPolicy.setMobileDataAllowed(context, true)
+        enqueueAutoDownload(context, ExistingWorkPolicy.REPLACE)
+    }
+
+    fun enqueueAutoDownload(
+        context: Context,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP
+    ): Boolean = runCatching {
+        if (!isTurnedOn(context)) {
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(UNIQUE_WORK_NAME)
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(EARLIER_WORK_NAME)
+            return@runCatching false
+        }
+        val network = if (ModelDownloadPolicy.mobileDataAllowed(context)) NetworkType.CONNECTED else NetworkType.UNMETERED
         val req = OneTimeWorkRequestBuilder<ModelAutoDownloadWorker>()
             .setConstraints(
-                Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                Constraints.Builder().setRequiredNetworkType(network).build()
             )
             .build()
-        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-            UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, req
-        )
+        val workManager = WorkManager.getInstance(context.applicationContext)
+        workManager.cancelUniqueWork(EARLIER_WORK_NAME)
+        workManager.enqueueUniqueWork(UNIQUE_WORK_NAME, policy, req)
         true
     }.getOrDefault(false)
 

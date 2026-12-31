@@ -12,10 +12,14 @@ import com.verumomnis.forensic.model.SealScanVerdict
  *  - the exact file bytes match a sealed PDF already recorded in this vault; or
  *  - the VO-SEAL2 self-integrity check recomputes and matches the embedded hash.
  *
- * Anything else that merely carries seal traces (a seal re-saved by another
- * tool, a legacy seal, footers inside a combined bundle, or an edited sealed
- * file) is a NEW document. It is sealed as new, and the earlier seal IDs are
- * recorded so the report can reference them without claiming they cover it.
+ * A file that names a seal in its own seal record and does not match it (edited,
+ * saved again by another tool, or an older seal that cannot be checked) is not
+ * sealed until the person says so: a quiet new seal would give an altered copy a
+ * clean record. See [Outcome.namesSealItDoesNotMatch].
+ *
+ * A file that only shows seal footers on its pages (a combined bundle or a
+ * print-out) is a NEW document. The earlier seal IDs are recorded so the report
+ * can reference them without claiming they cover it.
  */
 object PresealedDocumentCheck {
 
@@ -31,7 +35,11 @@ object PresealedDocumentCheck {
         /** Seal IDs detected in the file that do not (or cannot be shown to) cover it. */
         val earlierSealIds: List<String> = emptyList(),
         /** Plain-language basis for the decision, suitable for the report. */
-        val basis: String
+        val basis: String,
+        /** True when the file's own seal record names a seal this file was not shown to match. */
+        val namesSealItDoesNotMatch: Boolean = false,
+        /** Said to the person after the file name, when [namesSealItDoesNotMatch]. */
+        val copyNotice: String = ""
     )
 
     /**
@@ -70,6 +78,13 @@ object PresealedDocumentCheck {
                 status = Status.CONTAINS_EARLIER_SEAL,
                 fileSha512 = fileHash,
                 earlierSealIds = (listOfNotNull(sealId) + chain).distinct(),
+                namesSealItDoesNotMatch = scan.seal?.scheme != "footer",
+                copyNotice = if (scan.verdict == SealScanVerdict.LEGACY) {
+                    "carries an older seal${sealId?.let { " ($it)" }.orEmpty()} that cannot be checked against this file."
+                } else {
+                    "names seal ${sealId ?: "(number not readable)"} and does not match it. It may have been changed, " +
+                        "or saved again by another app, since it was sealed."
+                },
                 basis = when (scan.verdict) {
                     SealScanVerdict.TAMPERED ->
                         "The file carries seal ${sealId ?: "(unknown ID)"}, but its bytes no longer match that seal. " +

@@ -2,7 +2,7 @@
 
 **Document Purpose:** Tracks all existing bugs, unfinished features, and technical debt. The coding assistant checks this file before starting work and updates it as issues are resolved.
 
-**Last Updated:** 2026-07-13  
+**Last Updated:** 2026-12-31  
 **Version:** v5.2.8  
 **Status:** 0 confirmed critical bugs
 
@@ -176,7 +176,50 @@ No confirmed critical bugs at this time.
 
 ---
 
+### BUG-014: Other Alphabets on the Remaining Pages
+- **Severity:** LOW
+- **Status:** OPEN
+- **Area:** Sealing
+- **Description:** The sealer's own details on the front cover (`SealFrontCover.safe`), the Google Drive QR page (`DriveQrPage`), the password request (`PasswordRequest`) and the protocol PDF (`ProtocolV34Pdf`) still print a question mark for letters outside Western European text.
+- **Expected:** The words as typed, drawn with `EvidenceText` as the chat pages are.
+
+---
+
 ## RESOLVED
+
+### BUG-017: The AI Read 0 of 33 Pages on a Phone — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (to be confirmed on the same phone)
+- **Description of the faults:** The first report on a real phone ended with no page read. The model's memory of its instructions lasted only while the app ran, so reading about 62,000 characters came out of each report's 30 minutes. One page could also be answered with up to 2,048 tokens, which is many minutes of writing, and an answer that was cut off was thrown away whole.
+- **Fix description:** The memory is saved in the app's private storage and loaded for later reports (`voinference_core.cpp`); a first reading that is interrupted carries on from the last saved point. Only the Constitution, the Standard and the method are in it. The legal track, which can differ between reports, moved out of the kept text. Reading the instructions has its own limit of 60 minutes and takes nothing from the 30 minutes for the pages. An answer has at most 1,024 tokens; if it is cut off its complete entries are kept, checked against the page like any other, and the report says so. The finished card shows the AI's speed. The number of threads is fixed when the model is loaded: changing it part way through was found to change answers.
+- **Other way out:** "Get the report from another AI" (`OtherAiShare`) gives the sealed document and the Standard's instructions to an AI app the person picks, after saying that the document leaves the phone.
+- **Tests:** `ReportAiRunTest`, `OtherAiShareTest`; `app/src/main/cpp/hosttest` (run by hand) for saving, loading, carrying on and damaged files.
+- **Date resolved:** 2026-12-31
+
+### BUG-016: The Report Appeared Frozen Once the AI Model Was Loaded — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (the speed on a real phone is still to be measured)
+- **Description of the faults:** Every AI call read the Constitution, the Standard and the rules again, about 62,000 characters, before the 3,000 characters of a page. A 353-page file needs at least 112 such calls, so the report would have taken many hours or days. The screen showed one fixed sentence all that time, and the only way out was to force-stop the app. The AI library was also built without the arithmetic instructions newer phones have, and text passed to it in a form that could end the app on an emoji.
+- **Fix description:** The model keeps what it has read of the governing text and reads only what is new (`voinference_core.cpp`). Every prompt of a run starts with the same text, word for word, and nothing of a page is kept. The library is built for each generation of phone processor and the phone picks the best it can run. The AI has 30 minutes for each report (`ReportAiRun`), takes the pages with the most dates and figures first, and the report names the pages it read and the pages it did not. The other checks still cover every page. An entry the AI had no time to check is held in the [I] register. The report card shows the page, the count and the time left, with "Finish now with what the AI has read" and "Stop the report".
+- **Tests:** `ReportAiRunTest`, `ProtocolReportWorkerIntegrationTest`, `SimpleSealingScreenshotTest`; `app/src/main/cpp/hosttest` (run by hand) shows that kept memory gives the same answer as a full reading.
+- **Date resolved:** 2026-12-31
+
+### BUG-015: The AI Model Download Could Not Be Seen or Refused — FIXED
+- **Severity:** MEDIUM
+- **Status:** FIXED
+- **Description of the faults:** While the on-device AI model (about 1 GB) downloaded, the report card showed one fixed sentence and a bar held at 72%. A failed download left no word on the finished report. The download ran on mobile data without asking, and the Settings button could write to the same file as the automatic download.
+- **Fix description:** The report card and Settings show the percentage and the size, or the reason for a failure. On a connection the phone counts as mobile data (`ModelDownloadPolicy`) the download waits for Wi-Fi, for a yes, or for the person to make the report without the AI; a report waits at most 30 minutes. A report tries a dropped download three more times. A report made without the AI says so, with the reason. Every download goes through `ModelAutoProvisioner`.
+- **Later decision (founder, 31 December 2026):** the AI on the phone is optional and off until it is turned on in Settings (`SettingsRepository.phoneAiEnabled`). While it is off nothing is downloaded, loaded or waited for.
+- **Tests:** `ModelAutoProvisionerTest`, `SimpleSealingScreenshotTest`, `ProtocolReportWorkerIntegrationTest`
+- **Date resolved:** 2026-12-31
+
+### BUG-013: Voice-Note, Photo and Chat Sealing Lost Parts of the Record — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED
+- **Description of the faults:** The recording certificate printed 96 of the 128 SHA-512 characters. The custody line printed 89 of them and lost the sealing time, the seal number and GENESIS. The custody log had one page, so recordings after the fourteenth fell off it. The Private Certificate of a recording was made and thrown away. Accented letters, other alphabets and emoji were printed as question marks. Only the first 40 files of a ZIP were read, without a word, and files with one name overwrote each other. The timestamp of a photo was over the page before sealing and its receipt was left out. A changed copy of a sealed PDF was sealed again without asking.
+- **Fix description:** `EvidenceText` / `EvidencePages` write every page of these records: text is wrapped by its measured width, never cut, and continues on new pages; letters the PDF typefaces lack are drawn by the phone, with the characters recorded behind them. `AudioSeal.unpackZip` reads the whole ZIP or refuses it with the reason, and the message names every file that was not sealed. Each sealed PDF in the bundle has an `.ots` receipt over the finished file. Private Certificates are saved in the Vault and stay out of the bundle. A PDF that names a seal it does not match waits for the person to choose the original or to seal the copy as a new document.
+- **Tests:** `AudioSealTest`, `SealPickedFilesTest`, `PresealedDocumentCheckTest`
+- **Date resolved:** 2026-12-31
 
 ### BUG-001: Nine-Brain Engine Core — FIXED
 - **Severity:** HIGH

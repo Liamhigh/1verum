@@ -31,6 +31,7 @@ fun AudioSealPanel(viewModel: VerumViewModel) {
     var message by remember { mutableStateOf("") }
     var transcribe by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
+    var sealing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         if (password.isNotEmpty() && password.length < 8) {
@@ -38,24 +39,29 @@ fun AudioSealPanel(viewModel: VerumViewModel) {
             return@rememberLauncherForActivityResult
         }
         message = "Sealing…"
+        sealing = true
         val chosen = password
         val doTranscribe = transcribe
         Thread {
-            val result = runCatching { viewModel.sealPickedFiles(context, uris, doTranscribe, chosen.ifBlank { null }) }
-                .getOrElse { it.message ?: "Sealing failed." }
-            Handler(Looper.getMainLooper()).post { message = result }
+            val main = Handler(Looper.getMainLooper())
+            val result = runCatching {
+                viewModel.sealPickedFiles(context, uris, doTranscribe, chosen.ifBlank { null }) { step ->
+                    main.post { message = step }
+                }
+            }.getOrElse { "Sealing failed. " + it.message.orEmpty() }
+            main.post { message = result; sealing = false }
         }.start()
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Text("Seal voice notes, photos and chat exports", fontSize = 16.sp)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Each recording or video is sealed unchanged, with its own certificate and .ots receipt. Photos become a sealed PDF page that records the original file SHA-512. A WhatsApp chat export (.zip) is unpacked on this device.",
+            "Each recording or video is sealed unchanged, with its own certificate and .ots receipt. Photos become a sealed PDF page that records the original file SHA-512, with an .ots receipt for the finished page. A WhatsApp chat export (.zip) is unpacked on this device, and you are told about any file in it that was not sealed.",
             fontSize = 13.sp
         )
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { transcribe = !transcribe }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (transcribe) "Transcription on: audio is sent to the website service after sealing" else "Transcription off: nothing leaves this device")
+            Text(if (transcribe) "Transcription on: audio is sent to the website service after sealing" else "Transcription off: your files stay on this device")
         }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
@@ -66,7 +72,7 @@ fun AudioSealPanel(viewModel: VerumViewModel) {
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(8.dp))
-        Button(onClick = {
+        Button(enabled = !sealing, onClick = {
             picker.launch(arrayOf(
                 "audio/*", "video/*", "image/png", "image/jpeg", "application/pdf",
                 "text/plain", "application/zip", "application/x-zip-compressed"

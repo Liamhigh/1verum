@@ -27,6 +27,13 @@ class ModelDownloadManager(
         val sizeBytes: Long
     )
 
+    /** Why the last [download] gave no file, in words for the person, and whether trying again can help. */
+    data class Failure(val reason: String, val canRetry: Boolean)
+
+    @Volatile
+    var lastFailure: Failure? = null
+        private set
+
     fun modelFile(spec: ModelSpec): File = File(modelsDir(), "${spec.id}.gguf")
 
     /**
@@ -49,11 +56,18 @@ class ModelDownloadManager(
 
     /**
      * Downloads and verifies [spec], reporting 0f..1f progress. Returns the verified file on
-     * success. On network failure or a hash mismatch, the partial/corrupt download is deleted
-     * and this returns null — it never hands back an unverified file.
+     * success. A file that does not match its hash is deleted; a dropped connection keeps the
+     * part already fetched so the next attempt resumes. Either way this returns null — it never
+     * hands back an unverified file — and [lastFailure] says why. [mayContinue] is asked while
+     * bytes arrive, so a move from Wi-Fi to mobile data stops the download.
      */
-    suspend fun download(spec: ModelSpec, onProgress: (Float) -> Unit = {}): File? =
+    suspend fun download(
+        spec: ModelSpec,
+        mayContinue: () -> Boolean = { true },
+        onProgress: (Float) -> Unit = {}
+    ): File? =
         withContext(Dispatchers.IO) {
+            lastFailure = null
             if (spec.sizeBytes <= 0L || spec.url.isBlank()) return@withContext null
             // Do not use the memoised isVerified() here. A same-size overwrite can keep
             // the same length and modification time, so the memo would treat a tampered
@@ -84,8 +98,7 @@ class ModelDownloadManager(
                 already = 0L
             }
 
-            val outcome = fetchIntoPartial(spec, tmp, target, already, onProgress)
-            outcome ?: null
+            fetchIntoPartial(spec, tmp, target, already, mayContinue, onProgress)
         }
 
     private fun fetchIntoPartial(
@@ -93,6 +106,7 @@ class ModelDownloadManager(
         tmp: File,
         target: File,
         already: Long,
+        mayContinue: () -> Boolean,
         onProgress: (Float) -> Unit
     ): File? {
         val builder = Request.Builder().url(spec.url)
@@ -102,10 +116,15 @@ class ModelDownloadManager(
             client.newCall(builder.build()).execute().use { response ->
                 if (response.code == HTTP_RANGE_NOT_SATISFIABLE) {
                     tmp.delete()
-                    return null
+                    return failed("The download has to start again.", canRetry = true)
                 }
-                if (!response.isSuccessful) return null
-                val body = response.body ?: return null
+                if (!response.isSuccessful) {
+                    return failed(
+                        "The download site refused the request (error ${response.code}).",
+                        canRetry = response.code >= 500 || response.code == 429
+                    )
+                }
+                val body = response.body ?: return failed("The download site sent nothing.", canRetry = true)
 
                 val resuming = already > 0 && response.code == HTTP_PARTIAL
                 val startedAt = if (resuming) already else 0L
@@ -116,12 +135,19 @@ class ModelDownloadManager(
                     java.io.FileOutputStream(tmp, resuming).use { output ->
                         val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
                         var readTotal = startedAt
+                        var checkedAt = System.nanoTime()
                         while (true) {
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
                             readTotal += read
                             onProgress((readTotal.toFloat() / total).coerceIn(0f, 1f))
+                            if (System.nanoTime() - checkedAt >= CONNECTION_CHECK_NANOS) {
+                                if (!mayContinue()) {
+                                    return failed("The phone moved off Wi-Fi.", canRetry = true)
+                                }
+                                checkedAt = System.nanoTime()
+                            }
                         }
                         output.fd.sync()
                     }
@@ -129,14 +155,19 @@ class ModelDownloadManager(
             }
         } catch (_: Exception) {
             // Keep the partial so the next attempt resumes instead of restarting.
-            return null
+            return failed("The connection dropped.", canRetry = true)
         }
 
         if (!verifyHash(tmp, spec.sha256)) {
             tmp.delete()
-            return null
+            return failed("The downloaded file was not the expected one, so it was deleted.", canRetry = false)
         }
         return promote(tmp, target, spec.sha256, onProgress)
+    }
+
+    private fun failed(reason: String, canRetry: Boolean): File? {
+        lastFailure = Failure(reason, canRetry)
+        return null
     }
 
     private fun promote(tmp: File, target: File, expectedSha256: String, onProgress: (Float) -> Unit): File? {
@@ -187,6 +218,7 @@ class ModelDownloadManager(
 
         private const val HTTP_PARTIAL = 206
         private const val HTTP_RANGE_NOT_SATISFIABLE = 416
+        private const val CONNECTION_CHECK_NANOS = 500_000_000L
         private const val DOWNLOAD_BUFFER_BYTES = 1 shl 16
     }
 }

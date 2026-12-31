@@ -1,5 +1,7 @@
 package com.verumomnis.forensic.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +30,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -40,6 +45,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,18 +80,28 @@ private val SuggestedPrompts = listOf(
     "Which laws apply?"
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {}) {
     var input by remember { mutableStateOf("") }
     var showDeepResearchDialog by remember { mutableStateOf(false) }
+    var showPlusSheet by remember { mutableStateOf(false) }
+    var showPasteEmailDialog by remember { mutableStateOf(false) }
+    var showAttachVaultSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val fileOrEmailPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.ingestIncomingUri(context, it, sourceLabel = "Uploaded file or email") }
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.archiveCurrentChat(manual = false) }
+    }
     val listState = rememberLazyListState()
     val thinking = state.researching || state.scanning || state.checkingCitations
     // "Empty" means the user has not said anything yet — only the welcome
     // bubble (and engine notices) are present.
     val showSuggestions = state.chat.none { it.fromUser }
 
-    LaunchedEffect(state.chat.size, thinking, state.deepResearchProgress, state.sealedDeepResearchResult) {
+    LaunchedEffect(state.chat.size, thinking, state.deepResearchProgress, state.sealedDeepResearchResult, state.incomingReview, state.proposedEmailReply, state.sealedEmailReply) {
         val total = listState.layoutInfo.totalItemsCount
         if (total > 0) listState.animateScrollToItem(total - 1)
         else if (state.chat.isNotEmpty()) listState.animateScrollToItem(state.chat.size - 1)
@@ -124,6 +140,36 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
                         onOpenSealedPdf = { viewModel.openSealedDeepResearch(context) },
                         onShareSealedPdf = { viewModel.shareSealedDeepResearch(context) },
                         onRetryOts = { viewModel.retryDeepResearchOts() }
+                    )
+                }
+            }
+            state.incomingReview?.let { review ->
+                item {
+                    IncomingEvidenceReviewCard(
+                        review = review,
+                        replyBusy = state.emailReplyBusy,
+                        onActionTap = { action -> viewModel.handleIncomingAction(action) }
+                    )
+                }
+            }
+            state.proposedEmailReply?.let { proposal ->
+                item {
+                    ProposedEmailReplyCard(
+                        proposal = proposal,
+                        sealingBusy = state.emailReplyBusy,
+                        statusNotice = state.emailReplyStatusNotice,
+                        onApproveAndSeal = { viewModel.approveAndSealProposedReply() }
+                    )
+                }
+            }
+            state.sealedEmailReply?.let { reply ->
+                item {
+                    SealedEmailReplyCard(
+                        result = reply,
+                        statusNotice = state.emailReplyStatusNotice,
+                        onOpenSealedPdf = { viewModel.openSealedEmailReply(context) },
+                        onShareSealedPdf = { viewModel.shareSealedEmailReply(context) },
+                        onRetryOts = { viewModel.retryEmailReplyOts() }
                     )
                 }
             }
@@ -167,9 +213,9 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                onClick = onPlus,
-                modifier = Modifier.size(46.dp).clip(CircleShape).background(VoAccentBlue)
-            ) { Icon(Icons.Filled.Add, contentDescription = "Add sealed action", tint = VoBackground) }
+                onClick = { showPlusSheet = true },
+                modifier = Modifier.size(46.dp).clip(CircleShape).background(VoGold)
+            ) { Icon(Icons.Filled.Add, contentDescription = "Add to chat", tint = VoBackground) }
             Spacer(Modifier.width(8.dp))
             OutlinedTextField(
                 value = input,
@@ -215,6 +261,74 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
                     tint = if (input.isNotBlank()) VoGold else VoTextMuted.copy(alpha = 0.5f)
                 )
             }
+        }
+    }
+
+    if (showPlusSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPlusSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = VoBackground
+        ) {
+            ChatPlusBottomSheetContent(
+                hasMessagesToArchive = state.chat.any { it.fromUser },
+                hasVaultDocuments = state.scanSets.isNotEmpty(),
+                onDeepResearch = {
+                    showPlusSheet = false
+                    showDeepResearchDialog = true
+                },
+                onUploadFileOrEmail = {
+                    showPlusSheet = false
+                    fileOrEmailPicker.launch(arrayOf("*/*"))
+                },
+                onPasteEmail = {
+                    showPlusSheet = false
+                    showPasteEmailDialog = true
+                },
+                onCheckCitations = {
+                    showPlusSheet = false
+                    viewModel.checkCitations(input.trim().takeIf { it.isNotBlank() })
+                },
+                onAttachVaultDoc = {
+                    showPlusSheet = false
+                    showAttachVaultSheet = true
+                },
+                onArchiveChat = {
+                    showPlusSheet = false
+                    viewModel.archiveCurrentChat(manual = true)
+                }
+            )
+        }
+    }
+
+    if (showPasteEmailDialog) {
+        PasteEmailDialog(
+            onDismiss = { showPasteEmailDialog = false },
+            onSubmit = { sender, subject, body ->
+                showPasteEmailDialog = false
+                viewModel.ingestPastedOrSharedEmail(
+                    text = body,
+                    subject = subject.takeIf { it.isNotBlank() },
+                    sender = sender.takeIf { it.isNotBlank() },
+                    sourceLabel = "Pasted email"
+                )
+            }
+        )
+    }
+
+    if (showAttachVaultSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachVaultSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = VoBackground
+        ) {
+            AttachVaultDocumentSheetContent(
+                sets = state.scanSets,
+                onPick = { picked ->
+                    showAttachVaultSheet = false
+                    viewModel.attachVaultDocumentToChat(picked)
+                }
+            )
         }
     }
 

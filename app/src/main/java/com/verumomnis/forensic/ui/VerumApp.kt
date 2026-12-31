@@ -350,7 +350,10 @@ fun VerumApp(
                                 reportPdfGenerating = state.reportPdfGenerating,
                                 onShareArtifact = { artifact ->
                                     com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(artifact.file)
-                                }
+                                },
+                                archivedChats = state.archivedChats,
+                                onOpenArchivedChatPdf = { session -> viewModel.openArchivedChatPdf(context, session) },
+                                onShareArchivedChatPdf = { session -> viewModel.shareArchivedChatPdf(context, session) }
                             )
                             Screen.STORY -> {}
                             Screen.LANDING -> {}

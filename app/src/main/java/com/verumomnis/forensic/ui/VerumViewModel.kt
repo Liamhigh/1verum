@@ -3601,8 +3601,9 @@ class VerumViewModel(
                     findings.extractionCoverage.joinToString(" ") { "${it.fileName}: ${it.coverage.summary()}" }
             } else findings.contradictions.joinToString("\n") { c ->
                 "${c.contradictionId} [${c.severity}] ${c.claimA.text} ↔ ${c.claimB.text} " +
-                    "(${c.claimA.source} p${c.claimA.page} / ${c.claimB.source} p${c.claimB.page}). " +
-                    "Law: ${c.applicableLaw.joinToString(", ")}."
+                    "(${chatSourceRef(c.claimA.source, c.claimA.page)} / ${chatSourceRef(c.claimB.source, c.claimB.page)})." +
+                    c.applicableLaw.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
+                        ?.let { " Law: ${it.joinToString(", ")}." }.orEmpty()
             }
             "timeline" in q || "chronolog" in q -> if (findings.timeline.isEmpty()) {
                 "INSUFFICIENT: no dated events extracted."
@@ -4297,3 +4298,7 @@ class VerumViewModel(
     }
 
 }
+
+/** Chat citation for a claim: unpaged files (text, email, audio) have no page, so never print "p0". */
+internal fun chatSourceRef(source: String, page: Int): String =
+    if (page > 0) "$source p$page" else source

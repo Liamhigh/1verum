@@ -747,10 +747,10 @@ fun SealedEmailReplyCard(
 
         Spacer(Modifier.height(10.dp))
         if (otsAccepted) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onOpenSealedPdf,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, VoBlueBorder)
                 ) {
@@ -760,7 +760,7 @@ fun SealedEmailReplyCard(
                 }
                 Button(
                     onClick = onShareSealedPdf,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = VoGold, contentColor = VoBackground)
                 ) {

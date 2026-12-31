@@ -263,7 +263,7 @@ object IncomingEvidenceAdvisor {
                 } else {
                     append("does not yet match an existing record in your vault. ")
                 }
-                append("I suggest you seal this email into your vault as evidence, run a forensic analysis on it, and — when you are ready — draft a sealed Verum Omnis PDF reply for your review.")
+                append("I suggest you seal this email into your vault as evidence, run a forensic analysis on it, and — when you are ready — ask me to propose a Verum Omnis PDF reply for your review.")
             } else {
                 append("This uploaded file ")
                 if (matches.isNotEmpty()) {
@@ -302,7 +302,7 @@ object IncomingEvidenceAdvisor {
             ),
             SuggestedNextAction(
                 type = SuggestedActionType.DRAFT_SEALED_REPLY,
-                label = "Draft a sealed reply",
+                label = "Propose a reply",
                 subtitle = "Preview a proposed reply on screen; revise in chat, then approve and seal",
                 recommended = isEmail
             ),

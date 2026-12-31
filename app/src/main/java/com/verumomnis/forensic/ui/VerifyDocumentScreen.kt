@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -129,6 +130,8 @@ fun VerifyDocumentScreen(
         HowItWorksCard()
         Spacer(Modifier.height(20.dp))
         ReceiptFactsCard()
+        Spacer(Modifier.height(20.dp))
+        PasswordRequestCard(viewModel)
         Spacer(Modifier.height(24.dp))
         VoSealFooter()
     }
@@ -286,6 +289,57 @@ private fun ReceiptFactsCard() {
         if (facts.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             Text(facts, fontFamily = JetBrainsMono, fontSize = 11.sp, color = VoTextPrimary, lineHeight = 17.sp)
+        }
+    }
+}
+
+@Composable
+private fun PasswordRequestCard(viewModel: VerumViewModel) {
+    val context = LocalContext.current
+    var name by remember { mutableStateOf("") }
+    var company by remember { mutableStateOf("") }
+    var ask by remember { mutableStateOf("") }
+    var locked by remember { mutableStateOf<ByteArray?>(null) }
+    var lockedName by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            locked = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            lockedName = uri.lastPathSegment ?: "locked.pdf"
+            if (locked == null) message = "The locked file could not be read."
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().background(VoPanel, RoundedCornerShape(16.dp)).border(1.dp, VoBorder, RoundedCornerShape(16.dp)).padding(20.dp)
+    ) {
+        Text("Ask the sender for a password", fontFamily = Cormorant, fontWeight = FontWeight.Medium, fontSize = 20.sp, color = VoGold)
+        Spacer(Modifier.height(8.dp))
+        Text("Choose the locked PDF, type your name, and make a password request to send back. This does not verify the document.", color = VoTextMuted, fontSize = 13.sp, lineHeight = 20.sp)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Your name") }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(value = company, onValueChange = { company = it }, label = { Text("Company, if any") }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(value = ask, onValueChange = { ask = it }, label = { Text("Sender request link or ask value, if you have it") }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        VerumSecondaryButton(label = "Show password request link for the last protected seal", onClick = { message = viewModel.passwordAskLink() }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        VerumSecondaryButton(label = if (locked == null) "Choose the locked PDF" else "Locked PDF chosen", onClick = { picker.launch(arrayOf("application/pdf")) }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        VerumSecondaryButton(
+            label = "Make password request",
+            onClick = {
+                val bytes = locked
+                message = if (bytes == null) "Choose the locked PDF first." else {
+                    val askValue = Regex("ask=([^& ]+)").find(ask)?.groupValues?.get(1) ?: ask.ifBlank { null }
+                    viewModel.createPasswordRequest(context, bytes, lockedName, name, company, askValue)
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(message, color = VoTextPrimary, fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
 }

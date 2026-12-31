@@ -8,7 +8,7 @@ object V527ReportVerifier {
 
     private fun quoteOf(line: String): String = line.substringAfter(": \"", "").substringBeforeLast("\" ||").replace(Regex("\\s+"), " ").trim()
 
-    fun verifyText(text: String, sourcePages: Map<Int, String> = emptyMap()): Result {
+    fun verifyText(text: String, sourcePages: Map<Int, String> = emptyMap(), sourceHasReceipt: Boolean = false): Result {
         val lines = text.lines().map { it.trimEnd() }
         val nonBlank = lines.filter { it.isNotBlank() }
         val failures = mutableListOf<String>()
@@ -101,7 +101,8 @@ object V527ReportVerifier {
         check("T7", t7Hits.isEmpty(), "Banned terms absent (${t7Hits.joinToString(", ")})")
 
         // T8 Anchoring truthful
-        val t8Ok = text.contains("Anchoring: not performed") &&
+        val t8Ok = text.contains(com.verumomnis.forensic.seal.AnchorWording.report(sourceHasReceipt)) &&
+            !text.contains(com.verumomnis.forensic.seal.AnchorWording.report(!sourceHasReceipt)) &&
             !Regex("""(?i)blockchain (?:anchored|confirmed|anchoring verified|custody anchored)""").containsMatchIn(text)
         check("T8", t8Ok, "Anchoring wording truthful and present")
 

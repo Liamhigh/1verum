@@ -393,9 +393,9 @@ private fun BitcoinProof() {
     )
     Spacer(Modifier.height(14.dp))
     LayerCard(
-        "Pending, then confirmed",
-        "Pending. Right after sealing, the .ots file is a small receipt showing the digest was accepted " +
-            "by the calendar. The Bitcoin confirmation is still on its way, typically within 1–2 hours.\n\n" +
+        "Anchored, then confirmed",
+        "Anchored. Right after sealing, the .ots receipt anchors the document: the calendar has accepted " +
+            "its digest for the Bitcoin blockchain. The confirmation normally follows within a couple of hours.\n\n" +
             "Confirmed. Once Bitcoin confirms, the receipt can be upgraded into the complete proof, which " +
             "names the exact Bitcoin block. The block proves the fingerprint existed no later than that block's time."
     )
@@ -482,7 +482,7 @@ private fun CertificateBundle() {
         title = "Blockchain Anchor Certificate",
         fileName = "-anchor-certificate.pdf",
         audience = "Send to recipients",
-        body = "The anchor status (pending or confirmed), seal ID, the SHA-512 of the original upload and of the delivered sealed file, the OTS digest (SHA-256 of the exact delivered file), the calendar used and the submission time, plus instructions for checking it."
+        body = "The blockchain anchor, seal ID, the SHA-512 of the original upload and of the delivered sealed file, the OTS digest (SHA-256 of the exact delivered file), and what the Bitcoin block shows."
     )
     BundleFileCard(
         title = "OpenTimestamps proof",

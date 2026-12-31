@@ -308,7 +308,8 @@ class ForensicReportWorker @JvmOverloads constructor(
                 originalBytes = linkForReport.sourcePath?.let { path ->
                     runCatching { vault.readDocumentBytes(path) }.getOrNull()
                 },
-                sealId = linkForReport.sealId
+                sealId = linkForReport.sealId,
+                hasOtsReceipt = com.verumomnis.forensic.seal.AnchorWording.hasReceipt(linkForReport.timestampSubmission, linkForReport.timestampProofPath)
             )
             val scan = withAi(aiRun) {
                 ForensicService.scan(
@@ -422,6 +423,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     reportSealId = v527SealId,
                     ledgerSealId = scan.protocolLedgerSealId ?: (scan.constitutionalAiResult ?: scan.protocolExtractionResult)?.manifest?.ledgerSealId.orEmpty(),
                     jurisdictionLabel = jurText,
+                    hasOtsReceipt = com.verumomnis.forensic.seal.AnchorWording.hasReceipt(linkForReport.timestampSubmission, linkForReport.timestampProofPath),
                     aiModelLine = run {
                         val m = (scan.constitutionalAiResult ?: scan.protocolExtractionResult)?.manifest?.modelId
                         when {

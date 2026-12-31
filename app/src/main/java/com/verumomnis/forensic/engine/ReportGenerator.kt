@@ -212,7 +212,7 @@ object ReportGenerator {
         if (constitutionalAi != null) {
             appendLine("Governing method: Hybrid Protocol v3-4 (seal ${constitutionalAi.manifest.protocolSealId}, carrying forward v3-3), superseding v3-2 (VO-725B972CDB5B), with v2 (VO-AD96C92E8278) and v1 (VO-6AB34363A676) lineage. Constitution v8.0 FINAL governs the platform.")
             appendLine("Track: ${constitutionalAi.manifest.track} | Run status: $constitutionalAiStatus")
-            appendLine("Anchoring: not performed")
+            appendLine(constitutionalAi.manifest.anchoringStatus)
             appendLine("Verify at verumglobal.foundation/verify.html")
             appendLine("Release gate: ${if (constitutionalAi.release.authorized) "OPEN (human review and release recorded)" else "CLOSED (until identifiable humans review and release the output)"}")
             appendLine("Three states are never collapsed: engine-accepted, constitutionally verified, legally material.")

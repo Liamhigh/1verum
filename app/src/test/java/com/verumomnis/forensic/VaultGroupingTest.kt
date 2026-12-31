@@ -123,7 +123,7 @@ class VaultGroupingTest {
             timestamp = "2026-11-21T19:00:00Z",
             sealReference = "VO-A1C825E80000",
             passwordProtected = true,
-            anchorLabel = "Anchor pending"
+            anchorLabel = "Anchored to Bitcoin"
         )
         assertEquals(
             "Lease agreement · Sealed document · 21 Nov 2026, 19:00 UTC · VO-A1C825E80000",

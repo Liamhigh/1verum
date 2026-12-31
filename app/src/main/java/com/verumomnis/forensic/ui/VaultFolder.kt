@@ -255,8 +255,8 @@ object VaultLabels {
         DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm 'UTC'", Locale.US).withZone(ZoneOffset.UTC)
 
     fun anchorLabel(status: OtsStatus?, proofSaved: Boolean): String? = when (status) {
-        OtsStatus.CONFIRMED -> "Bitcoin confirmed"
-        OtsStatus.PENDING -> "Anchor pending"
+        OtsStatus.CONFIRMED -> "Anchored, block confirmed"
+        OtsStatus.PENDING -> "Anchored to Bitcoin"
         OtsStatus.OFFLINE -> "Anchor offline"
         OtsStatus.FAILED -> "Anchor not submitted"
         null -> if (proofSaved) "Timestamp proof saved" else null

@@ -88,7 +88,8 @@ class ProtocolReportWorkerIntegrationTest {
     private fun workerWith(
         runtime: com.verumomnis.forensic.llm.Gemma3Runtime,
         aiLimitMillis: Long = com.verumomnis.forensic.work.ReportAiRun.LIMIT_MILLIS,
-        phoneAiOn: Boolean = true
+        phoneAiOn: Boolean = true,
+        sourceReceipt: String? = null
     ): Pair<ForensicReportWorker, EvidenceVault> {
         val app = ApplicationProvider.getApplicationContext<Application>()
         com.verumomnis.forensic.core.SettingsRepository(app).phoneAiEnabled = phoneAiOn
@@ -113,7 +114,9 @@ class ProtocolReportWorkerIntegrationTest {
                 sourcePath = "pdf_source_$sha512.pdf",
                 forensicRequested = true,
                 sourceAlreadySealed = true,
-                sealId = "VO-SOURCE1234"
+                sealId = "VO-SOURCE1234",
+                timestampProofPath = sourceReceipt,
+                timestampSubmission = sourceReceipt?.let { OtsStatus.PENDING }
             )
         )
 
@@ -179,6 +182,28 @@ class ProtocolReportWorkerIntegrationTest {
             .use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
         assertTrue(text, text.contains("none ran for this report (the AI on this phone is turned off)"))
         assertTrue(text.contains("The verdict on any named person is reserved for the court."))
+    }
+
+    @Test
+    fun aReportOnADocumentWithItsReceiptSaysItIsAnchoredOnEveryPage() = runBlocking {
+        val (worker, vault) = workerWith(com.verumomnis.forensic.llm.UnavailableGemma3Runtime, phoneAiOn = false, sourceReceipt = "source.ots")
+        val result = worker.doWork()
+        assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+        val report = File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!)
+        val ledger = vault.reportsSealed.listFiles { f -> f.name.contains("_Ledger_") && f.extension == "pdf" }!!.single()
+        listOf(report, ledger).forEach { file ->
+            com.tom_roush.pdfbox.pdmodel.PDDocument.load(file).use { doc ->
+                (1..doc.numberOfPages).forEach { p ->
+                    val page = PDFTextStripper().apply { startPage = p; endPage = p }.getText(doc)
+                    assertTrue("${file.name} page $p", page.contains(ProtocolLayoutVerifier.FOOTER_LINE_2_ANCHORED))
+                }
+                val text = PDFTextStripper().getText(doc).replace(Regex("\\s+"), " ")
+                assertFalse(file.name, text.contains("Anchoring: not performed"))
+                assertTrue(file.name, text.contains(com.verumomnis.forensic.seal.AnchorWording.REPORT_ANCHORED))
+            }
+        }
+        report.copyTo(File("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/report-anchored.pdf"), true)
+        Unit
     }
 
     @Test

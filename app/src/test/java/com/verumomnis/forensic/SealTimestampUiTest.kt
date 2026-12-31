@@ -39,7 +39,7 @@ class SealTimestampUiTest {
         compose.runOnIdle {
             current.value = source.copy(otsProof = byteArrayOf(2), timestampSubmission = OtsStatus.PENDING)
         }
-        compose.onNodeWithText("Timestamp proof pending").assertExists()
+        compose.onNodeWithText("Anchored to the Bitcoin blockchain").assertExists()
         compose.onNodeWithText("Download .OTS Proof").assertIsEnabled().performClick()
         compose.runOnIdle {
             current.value = current.value.copy(timestampVerification =

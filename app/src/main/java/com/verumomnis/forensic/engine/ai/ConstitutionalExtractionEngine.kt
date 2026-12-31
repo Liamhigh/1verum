@@ -28,7 +28,7 @@ object ConstitutionalExtractionEngine {
     const val FINAL_LINE = "The verdict on any named person is reserved for the court."
     const val STATUS_LINE = "DOCUMENTED FINDINGS — PRESENCE IN SEALED BUNDLE VERIFIED. The verdict on any named person is reserved for the court."
     const val STATUS_BANNER = STATUS_LINE
-    const val ANCHORING_NOT_PERFORMED = "Anchoring: not performed"
+    const val ANCHORING_NOT_PERFORMED = com.verumomnis.forensic.seal.AnchorWording.REPORT_NOT_PERFORMED
     const val VERIFY_LINE = "Verify at verumglobal.foundation/verify.html"
     const val D_TEST_PHRASE = "cannot both be true because"
     const val LOWER_REGISTER_RULE = "[I] — inference or context. A reading that goes beyond the quoted words, or a pairing whose quotes can both be true, share a page, lack the antithesis sentence, or have a quote line not verified. Kept in the lower register."
@@ -379,7 +379,7 @@ object ConstitutionalExtractionEngine {
             protocolSealId = PROTOCOL_SEAL_ID,
             protocolVersion = PROTOCOL_VERSION,
             anchoringStatus = if (documents.all { it.hasOtsReceipt }) {
-                "Anchoring: OpenTimestamps (.ots) receipt present for all sealed documents"
+                com.verumomnis.forensic.seal.AnchorWording.REPORT_ANCHORED
             } else {
                 ANCHORING_NOT_PERFORMED
             },

@@ -23,6 +23,9 @@ import kotlin.collections.ArrayDeque
 object ProtocolLayoutVerifier {
     const val FOOTER_LINE_1 = "PRIVATE SEAL — FREE TIER"
     const val FOOTER_LINE_2 = "verumglobal.foundation/verify.html | Anchoring: not performed | Patent Pending"
+    const val FOOTER_LINE_2_ANCHORED = "verumglobal.foundation/verify.html | Source document anchored to Bitcoin by its .ots receipt | Patent Pending"
+    val FOOTER_LINES_2 = setOf(FOOTER_LINE_2, FOOTER_LINE_2_ANCHORED)
+    fun footerLine2(sourceHasReceipt: Boolean) = if (sourceHasReceipt) FOOTER_LINE_2_ANCHORED else FOOTER_LINE_2
     val FOOTER_LINE_3 = Regex("""^VERUM OMNIS SEALED ORIGINAL \| Seal: (\S+) \| page (\d+)/(\d+)$""")
     val PDF_PAGE_FIELD = Regex("""PDF page: \d+""")
     val TITLE_LINE = Regex("""^'.*' \(PDF p\. \d+\)$""")
@@ -57,7 +60,7 @@ object ProtocolLayoutVerifier {
             val pageNum = index + 1
             val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
             val i1 = lines.indexOf(FOOTER_LINE_1)
-            val i2 = lines.indexOf(FOOTER_LINE_2)
+            val i2 = lines.indexOfFirst { it in FOOTER_LINES_2 }
             val f3Indices = lines.withIndex().filter { FOOTER_LINE_3.matches(it.value) }.map { it.index }
             if (i1 < 0 || i2 < 0 || f3Indices.size != 1) {
                 violations += "page $pageNum: footer band incomplete or duplicated (f1=$i1, f2=$i2, f3=${f3Indices.size})"
@@ -402,12 +405,12 @@ object ProtocolV34PdfSealer {
         }
     }
 
-    private fun drawFooterBand(cs: PDPageContentStream, sealId: String, pageNum: Int, totalPages: Int) {
+    private fun drawFooterBand(cs: PDPageContentStream, sealId: String, pageNum: Int, totalPages: Int, footerLine2: String) {
         cs.addRect(LEFT, 70f, CONTENT_W, 0.6f)
         cs.fill()
         val lines = listOf(
             ProtocolLayoutVerifier.FOOTER_LINE_1,
-            ProtocolLayoutVerifier.FOOTER_LINE_2,
+            footerLine2,
             "VERUM OMNIS SEALED ORIGINAL | Seal: $sealId | page $pageNum/$totalPages"
         )
         val ys = listOf(56f, 42f, 28f)
@@ -430,7 +433,7 @@ object ProtocolV34PdfSealer {
                 val page = PDPage(PDRectangle.A4)
                 doc.addPage(page)
                 PDPageContentStream(doc, page).use { cs ->
-                    drawFooterBand(cs, sealId, idx + 1, totalPages)
+                    drawFooterBand(cs, sealId, idx + 1, totalPages, ProtocolLayoutVerifier.footerLine2(manifest.anchoringStatus == com.verumomnis.forensic.seal.AnchorWording.REPORT_ANCHORED))
                     drawOps(cs, pageOps)
                 }
             }

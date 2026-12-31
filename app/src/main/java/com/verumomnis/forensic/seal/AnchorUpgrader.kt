@@ -104,7 +104,7 @@ class AnchorUpgrader(
             when {
                 check.confirmed -> check.chain?.message ?: "Confirmed on Bitcoin."
                 check.summary.hasBitcoin -> "Bitcoin attestation present; block check: " + (check.chain?.message ?: "not checked")
-                else -> "Still pending Bitcoin confirmation."
+                else -> "Anchored by its .ots receipt; the Bitcoin block is not in it yet."
             },
             check.confirmed
         )
@@ -163,7 +163,7 @@ class AnchorUpgrader(
                 )
             }
             if (updated != link) runCatching { vault.saveDocumentLink(updated) }
-            out += DocumentOutcome(link.id, check.confirmed, check.confirmed, check.chain?.message ?: "pending")
+            out += DocumentOutcome(link.id, check.confirmed, check.confirmed, check.chain?.message ?: "Anchored by its .ots receipt; the Bitcoin block is not in it yet.")
         }
         // Later-anchor receipts for sealed originals that have no vault link.
         val linkedNames = vault.listDocumentLinks().mapNotNull { it.timestampProofPath }

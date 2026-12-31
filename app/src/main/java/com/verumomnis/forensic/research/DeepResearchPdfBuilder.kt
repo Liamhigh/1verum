@@ -155,7 +155,7 @@ object DeepResearchPdfBuilder {
                     val binFile = File(vault.seals, "${sealed.sealId}_delivered.ots")
                     binFile.writeBytes(otsResult.proof)
                     otsFile = binFile
-                    otsResult.status to "OpenTimestamps calendar accepted digest (${otsResult.calendar.ifBlank { "public calendar" }}). Bitcoin confirmation pending."
+                    otsResult.status to "OpenTimestamps calendar accepted digest (${otsResult.calendar.ifBlank { "public calendar" }}). Anchored to the Bitcoin blockchain by its .ots receipt; confirmation normally follows within a couple of hours."
                 } else {
                     OtsStatus.FAILED to "OpenTimestamps calendar returned an empty proof; sharing held."
                 }

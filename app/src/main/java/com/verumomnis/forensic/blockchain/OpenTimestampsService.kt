@@ -130,7 +130,7 @@ object OpenTimestampsService : BlockchainService {
                 otsProofBase64 = java.util.Base64.getEncoder().encodeToString(proof),
                 otsProofFile = "seal_${proofStem}.ots",
                 submittedAt = now.toString(),
-                message = "Pending Bitcoin attestation via ${usedCalendars.size} calendar(s)."
+                message = "Anchored by its .ots receipt via ${usedCalendars.size} calendar(s); Bitcoin confirmation follows."
             )
         } else {
             OtsAnchorResult(
@@ -163,7 +163,7 @@ object OpenTimestampsService : BlockchainService {
             bitcoinTipHeight = tip,
             message = when (status) {
                 OtsStatus.CONFIRMED -> "Bitcoin block-header attestation present."
-                OtsStatus.PENDING -> "Pending calendar attestation; awaiting Bitcoin confirmation."
+                OtsStatus.PENDING -> "Anchored by its .ots receipt; the Bitcoin block is not in it yet."
                 else -> "No recognised OTS attestation found."
             }
         )
@@ -209,7 +209,7 @@ object OpenTimestampsService : BlockchainService {
                 message = if (verified.status == OtsStatus.CONFIRMED) {
                     "Bitcoin attestation confirmed."
                 } else {
-                    "Upgrade submitted; still pending Bitcoin confirmation."
+                    "Anchored by its .ots receipt; the calendar has no Bitcoin block for it yet."
                 }
             )
         } else {

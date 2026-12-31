@@ -25,5 +25,7 @@ data class EvidenceDocument(
     /** B2 visual/pixel, OCR cross-check and PDFBox structural integrity signals (never proof of forgery). */
     val visualForensicSignals: List<String> = emptyList(),
     /** Explicit B2 coverage counts and scope notes for report disclosure. */
-    val visualForensicSummary: List<String> = emptyList()
+    val visualForensicSummary: List<String> = emptyList(),
+    /** The sealed document has an .ots receipt, so the report says it is anchored. */
+    val hasOtsReceipt: Boolean = false
 )

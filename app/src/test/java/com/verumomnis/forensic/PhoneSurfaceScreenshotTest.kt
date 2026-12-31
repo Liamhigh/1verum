@@ -80,7 +80,7 @@ class PhoneSurfaceScreenshotTest {
                 timestamp = "2026-12-17T21:10:00Z",
                 sealReference = "VO-A1C825E80000",
                 passwordProtected = true,
-                anchorLabel = "Anchor pending",
+                anchorLabel = "Anchored to Bitcoin",
                 reportReference = "VO-REPORT-1"
             ),
             ScanSet(

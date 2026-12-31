@@ -53,7 +53,6 @@ data class V527ReportInput(
     val reportSealId: String = "assigned on sealing",
     val ledgerSealId: String = "",
     val jurisdictionLabel: String = "",
-    val anchoringStatus: String = "Anchoring: not performed",
     val hasOtsReceipt: Boolean = false,
     /** Standard v2.0 section 11: the report names the AI model and where it ran. */
     val aiModelLine: String = "AI model: not recorded for this report.",
@@ -72,14 +71,15 @@ object V527ReportComposer {
         val contextICount: Int,
         val indicatorCount: Int,
         val manifestInCount: Int,
-        val manifestOutCount: Int
+        val manifestOutCount: Int,
+        val sourceHasReceipt: Boolean = false
     )
 
     fun build(input: V527ReportInput): Composed {
         val manifest = input.constitutional?.manifest
         val blocks = mutableListOf<V527Block>()
         val dateLine = input.now.format(DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH)) + " (SAST, UTC+2)"
-        val anchor = input.anchoringStatus.ifBlank { "Anchoring: not performed" }
+        val anchor = com.verumomnis.forensic.seal.AnchorWording.report(input.hasOtsReceipt)
 
         val docTitle = input.sourceName.cleanInline()
         blocks += V527Block.MemoHeader(
@@ -336,11 +336,10 @@ object V527ReportComposer {
                 "Review and release gate: identifiable human review and release are required before court submission; the release gate status in the sealed v3-4 record is ${if (input.constitutional?.release?.authorized == true) "open on recorded release" else "closed awaiting identifiable human review and release"}."
             )
         )
-        val cleanAnchoring = if (input.hasOtsReceipt) "Anchoring: OpenTimestamps (.ots) receipt recorded in vault" else "Anchoring: not performed"
         blocks += V527Block.Callout(
             label = "FORENSIC SEAL & VALIDATION METHOD",
             body = "This report PDF is sealed with the Verum Omnis SHA-512 VO-SEAL2 cryptographic sealer (SHA-512 digest, cover QR code, per-page seal footer band, and embedded self-verifying hash). Independent verification of the sealed PDF and its SHA-512 digest can be performed at https://verumglobal.foundation/verify.html. " +
-                "${V527Prompt.SEAL_TRUTH_PHRASE} — an exact byte-for-byte copy of the evidence as it existed at the time of sealing, never changeable. Verum Omnis never accuses, never names anyone guilty, and never gives a verdict. $cleanAnchoring."
+                "${V527Prompt.SEAL_TRUTH_PHRASE} — an exact byte-for-byte copy of the evidence as it existed at the time of sealing, never changeable. Verum Omnis never accuses, never names anyone guilty, and never gives a verdict. $anchor."
         )
         blocks += V527Block.Paragraph(V527Prompt.CLOSING_LINE)
 
@@ -352,7 +351,8 @@ object V527ReportComposer {
             contextICount = contextItems.size,
             indicatorCount = fiItems.size,
             manifestInCount = manifestIn,
-            manifestOutCount = manifestOut
+            manifestOutCount = manifestOut,
+            sourceHasReceipt = input.hasOtsReceipt
         )
     }
 

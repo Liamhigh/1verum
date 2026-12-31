@@ -2003,7 +2003,8 @@ class VerumViewModel(
                     otsAccepted = proof != null,
                     otsDigest = if (proof != null) deliveredSha256 else null,
                     priorChain = result.priorChain
-                )
+                ),
+                getApplication<Application>()
             )
         }.getOrNull()
         if (certificates != null) {
@@ -2272,8 +2273,8 @@ class VerumViewModel(
                             laterAnchorStatus = "SUBMITTED",
                             laterAnchorSubmittedAtUtc = submittedAt,
                             laterAnchorReceiptFile = file,
-                            laterAnchorMessage = "Bitcoin anchor: SUBMITTED — an OpenTimestamps calendar accepted this sealed file's digest at " +
-                                submittedAt + " (UTC); Bitcoin confirmation outstanding. The existing seal was kept: the file was not sealed again " +
+                            laterAnchorMessage = "Anchored to the Bitcoin blockchain by its .ots receipt: an OpenTimestamps calendar accepted this sealed file's digest at " +
+                                submittedAt + " (UTC). Confirmation normally follows within a couple of hours. The existing seal was kept: the file was not sealed again " +
                                 "and no watermark was added" + (if (unchanged) ", so its bytes are unchanged." else ".") +
                                 " The seal time is the sealing device's clock; the anchor submission time is when the calendar accepted the digest, " +
                                 "which can be later when a file sealed offline is anchored afterwards. Once confirmed, the Bitcoin block proves the fingerprint existed no later than that block."
@@ -3130,7 +3131,7 @@ class VerumViewModel(
                         SealPipelineStepStatus.COMPLETE else SealPipelineStepStatus.ERROR,
                     when (ots) {
                         is OpenTimestampsClient.OtsResult.Success -> when (timestampSubmission) {
-                            OtsStatus.PENDING -> "delivered-file proof saved · Bitcoin confirmation pending"
+                            OtsStatus.PENDING -> "anchored to the Bitcoin blockchain by its .ots receipt"
                             OtsStatus.CONFIRMED -> "delivered-file proof saved · check recorded verification"
                             else -> "no usable timestamp proof"
                         }
@@ -3842,7 +3843,7 @@ class VerumViewModel(
             res.otsProofBase64?.let { vault.storeOtsProof(seal.shortcode, it) }
             updateSealAfterAnchor(res)
             val status = when (res.status) {
-                OtsStatus.PENDING -> "PENDING · digest ${res.sha256Digest.take(12)}… submitted to ${res.calendarUrls.size} calendar(s). Proof: ${res.otsProofFile}"
+                OtsStatus.PENDING -> "ANCHORED by its .ots receipt · digest ${res.sha256Digest.take(12)}… accepted by ${res.calendarUrls.size} calendar(s). Proof: ${res.otsProofFile}"
                 OtsStatus.OFFLINE -> "OFFLINE · ${res.message}"
                 OtsStatus.CONFIRMED -> "CONFIRMED on Bitcoin."
                 OtsStatus.FAILED -> "FAILED · ${res.message}"

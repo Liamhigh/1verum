@@ -187,6 +187,14 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-018: Certificates Printed Their Lines Over Each Other, and an Anchored Document Was Called Pending — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED
+- **Description of the faults:** `CertificateBundle` never moved down by the height of the line it had just printed, so the Seal, Private and Anchor Certificates were unreadable on screen while their text could still be extracted. The anchor certificate, the Vault, the seal screens and the report provenance called a document with its `.ots` receipt "pending". The forensic report and the Ledger said "Anchoring: not performed" even when the source document had its receipt, because the receipt was never passed to them.
+- **Fix description:** The certificates are written with `EvidencePages`: measured lines, whole hashes, new pages when needed, and letters the PDF typefaces lack. `AnchorWording` holds the founder's ruling of 31 December 2026: with the receipt the document is anchored, and confirmation normally follows within a couple of hours. The report, the Ledger and their footers say so only when a calendar accepted the fingerprint and the receipt was saved; `V527ReportVerifier` test T8 refuses either statement when it does not match the receipt.
+- **Tests:** `CertificateBundleTest`, `ProtocolReportWorkerIntegrationTest`, `V527ReportComposerTest`, `SealTimestampPresentationTest`
+- **Date resolved:** 2026-12-31
+
 ### BUG-017: The AI Read 0 of 33 Pages on a Phone — FIXED
 - **Severity:** HIGH
 - **Status:** FIXED (to be confirmed on the same phone)

@@ -40,9 +40,9 @@ internal fun sealTimestampPresentation(
             }
         }
         SealTimestampState.PENDING ->
-            "Timestamp proof pending" to
-                ("A proof is saved, but Bitcoin confirmation has not been recorded for this document. " +
-                    "Confirmation timing varies; no completion time is guaranteed." +
+            "Anchored to the Bitcoin blockchain" to
+                ("The .ots receipt anchors this document. " + com.verumomnis.forensic.seal.AnchorWording.CONFIRMATION +
+                    " The app then adds the Bitcoin block to the receipt." +
                     if (verification?.status == OtsStatus.OFFLINE) " The latest proof check was unavailable." else "")
         SealTimestampState.CONFIRMED ->
             "Bitcoin confirmation recorded" to

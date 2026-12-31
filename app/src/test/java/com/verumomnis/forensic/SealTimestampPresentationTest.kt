@@ -18,12 +18,13 @@ class SealTimestampPresentationTest {
         }
     }
 
-    @Test fun pendingNeedsSavedBytesAndDoesNotPromiseAConfirmationTime() {
+    @Test fun aSavedReceiptMeansAnchoredAndIsNeverCalledPending() {
         val display = sealTimestampPresentation(OtsStatus.PENDING, null, true)
         assertEquals(SealTimestampState.PENDING, display.state)
         assertTrue(display.canDownloadProof)
-        assertTrue(display.description.contains("no completion time is guaranteed"))
-        assertFalse(display.description.contains("1–2"))
+        assertEquals("Anchored to the Bitcoin blockchain", display.title)
+        assertTrue(display.description.contains("confirmation normally follows within a couple of hours"))
+        assertFalse((display.title + display.description).contains("pending", ignoreCase = true))
         assertEquals(SealTimestampState.FAILED, sealTimestampPresentation(OtsStatus.PENDING, null, false).state)
     }
 

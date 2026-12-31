@@ -15,10 +15,10 @@ object ReceiptFacts {
         val lines = mutableListOf<String>()
         lines += "Receipt digest (SHA-256): " + s.digestHex
         if (s.pending.isNotEmpty()) {
-            lines += "Pending calendar attestations: " + s.pending.joinToString { it.uri }
+            lines += "Accepted for the Bitcoin blockchain by: " + s.pending.joinToString { it.uri }
         }
         if (!s.hasBitcoin) {
-            lines += "Bitcoin attestation: not in this receipt yet."
+            lines += "Bitcoin block: not in this receipt yet. It is added once Bitcoin has confirmed it."
         } else {
             lines += "Bitcoin attestation names block " + s.bitcoinHeights.joinToString()
         }
@@ -35,7 +35,7 @@ object ReceiptFacts {
                         DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss").withZone(ZoneOffset.UTC).format(Instant.ofEpochSecond(it))
                 }
             } else if (!check.summary.hasBitcoin) {
-                lines += "Still waiting for a Bitcoin attestation, or the calendars could not be reached."
+                lines += "No Bitcoin block could be read now: Bitcoin has not confirmed it yet, or the calendars could not be reached."
             }
         }
         lines += "These are facts about the receipt only. To check whether a sealed document matches it, open the Verification Hub at verumglobal.foundation/verify.html."

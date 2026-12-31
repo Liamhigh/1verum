@@ -66,7 +66,7 @@ object ReportProvenance {
                 "Verify that sealed document separately on the Verification Hub.")
         }
         when (link.timestampSubmission) {
-            OtsStatus.PENDING -> add("Seal fingerprint submitted to OpenTimestamps; Bitcoin confirmation pending.")
+            OtsStatus.PENDING -> add("Sealed document: " + com.verumomnis.forensic.seal.AnchorWording.ANCHORED.replaceFirstChar { it.lowercase() } + " " + com.verumomnis.forensic.seal.AnchorWording.CONFIRMATION)
             OtsStatus.CONFIRMED -> add("Seal fingerprint has an OpenTimestamps proof recorded.")
             null -> Unit
             else -> add("No usable OpenTimestamps proof was obtained for the seal.")

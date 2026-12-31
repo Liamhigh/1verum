@@ -85,6 +85,11 @@ class V527ReportComposerTest {
         assertTrue(composed.plainText.contains(V527Prompt.SEAL_TRUTH_PHRASE))
         assertTrue(composed.plainText.contains("Recommended examination:"))
         assertTrue(composed.plainText.contains("Anchoring: not performed"))
+        val anchored = V527ReportComposer.build(input.copy(hasOtsReceipt = true))
+        assertTrue(V527ReportVerifier.verifyText(anchored.plainText, input.pageTexts, sourceHasReceipt = true).passed)
+        // "Anchored" without a receipt, and "not performed" with one, are both refused.
+        assertEquals(listOf("T8"), V527ReportVerifier.verifyText(anchored.plainText, input.pageTexts).failedTests.map { it.substringBefore(":") })
+        assertEquals(listOf("T8"), V527ReportVerifier.verifyText(composed.plainText, input.pageTexts, sourceHasReceipt = true).failedTests.map { it.substringBefore(":") })
         assertFalse(composed.plainText.contains("85–88"))
         assertFalse(composed.plainText.contains("4/2020"))
     }

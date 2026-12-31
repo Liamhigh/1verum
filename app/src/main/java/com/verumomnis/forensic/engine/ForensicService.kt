@@ -363,7 +363,8 @@ object ForensicService {
                             pages = pages,
                             gaps = gaps,
                             originalBytes = bytes,
-                            track = track
+                            track = track,
+                            hasOtsReceipt = doc.hasOtsReceipt
                         )
                     }
                 }

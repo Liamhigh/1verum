@@ -56,7 +56,7 @@ object V527PdfVerifier {
                     val text = stripper.getText(doc)
                     val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
                     val i1 = lines.indexOf(ProtocolLayoutVerifier.FOOTER_LINE_1)
-                    val i2 = lines.indexOf(ProtocolLayoutVerifier.FOOTER_LINE_2)
+                    val i2 = lines.indexOfFirst { it in ProtocolLayoutVerifier.FOOTER_LINES_2 }
                     val f3Idx = lines.withIndex().filter { footer3.matches(it.value) }.map { it.index }
                     if (i1 < 0 || i2 < 0 || f3Idx.size != 1) {
                         violations += "page $p: footer band missing or duplicated"
@@ -174,7 +174,7 @@ object V527PdfSealer {
 
     fun buildAndSeal(context: Context, composed: V527ReportComposer.Composed, sealId: String, dateLine: String, qrPayload: String, sourcePages: Map<Int, String> = emptyMap()): V527PdfResult {
         require(sealId.startsWith("VO-")) { "Protocol seal ID must start with VO-" }
-        val tResult = V527ReportVerifier.verifyText(composed.plainText, sourcePages)
+        val tResult = V527ReportVerifier.verifyText(composed.plainText, sourcePages, composed.sourceHasReceipt)
         val origTextSha512 = Sha512.hash(composed.plainText)
         if (!tResult.passed) {
             return V527PdfResult(ByteArray(0), sealId, "", "", origTextSha512, 0, false, emptyList(), tResult.failedTests, dateLine)
@@ -364,7 +364,7 @@ object V527PdfSealer {
                         cs.addRect(0f, 0f, PAGE_W, PAGE_H)
                         cs.fill()
                     }
-                    drawFooter(cs, fonts, sealId, pIdx + 1, totalPages)
+                    drawFooter(cs, fonts, sealId, pIdx + 1, totalPages, ProtocolLayoutVerifier.footerLine2(composed.sourceHasReceipt))
                     if (pIdx > 0) drawRunningHeader(cs, fonts)
                     val ops = if (pIdx == 0) coverOps else pagesOps[pIdx - 1]
                     ops.forEach { op -> drawOp(cs, doc, op) }
@@ -461,7 +461,7 @@ object V527PdfSealer {
         return ops
     }
 
-    private fun drawFooter(cs: PDPageContentStream, fonts: Fonts, sealId: String, pageNum: Int, totalPages: Int) {
+    private fun drawFooter(cs: PDPageContentStream, fonts: Fonts, sealId: String, pageNum: Int, totalPages: Int, footerLine2: String) {
         cs.setNonStrokingColor(1f, 1f, 1f)
         cs.addRect(0f, 0f, PAGE_W, 80f)
         cs.fill()
@@ -470,7 +470,7 @@ object V527PdfSealer {
         cs.stroke()
         val lines = listOf(
             ProtocolLayoutVerifier.FOOTER_LINE_1,
-            ProtocolLayoutVerifier.FOOTER_LINE_2,
+            footerLine2,
             "VERUM OMNIS SEALED ORIGINAL | Seal: $sealId | page $pageNum/$totalPages"
         )
         val ys = listOf(62f, 47f, 32f)

@@ -1,9 +1,7 @@
 package com.verumomnis.forensic.seal
 
+import android.content.Context
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.pdmodel.PDPage
-import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
-import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
@@ -50,7 +48,8 @@ object CertificateBundle {
         val anchorCertificate: ByteArray?
     )
 
-    fun build(input: Input): Output {
+    /** [context] lets the phone draw letters the PDF typefaces do not have. */
+    fun build(input: Input, context: Context? = null): Output {
         val whenLabel = formatUtc(input.sealedAtMs)
         val typeLabel = if (input.sealType == "commercial" && !input.org.isNullOrBlank()) {
             "Commercial seal - ${input.org}"
@@ -95,6 +94,7 @@ object CertificateBundle {
             }
         }
         val sealPdf = render(
+            context,
             title = "Seal Certificate",
             kicker = "VERUM OMNIS  ·  SHAREABLE RECORD",
             rows = publicRows,
@@ -124,6 +124,7 @@ object CertificateBundle {
             "Verify" to input.verifyUrl
         )
         val privatePdf = render(
+            context,
             title = "Private Certificate",
             kicker = "PERSONAL RECORD  ·  DO NOT SHARE",
             rows = privateRows,
@@ -134,16 +135,17 @@ object CertificateBundle {
 
         val anchorPdf = otsDigest?.let { digest ->
             render(
+                context,
                 title = "Blockchain Anchor Certificate",
-                kicker = "OPENTIMESTAMPS  ·  BITCOIN CALENDAR",
+                kicker = "OPENTIMESTAMPS  ·  BITCOIN BLOCKCHAIN",
                 rows = listOf(
                     "Document" to input.sourceName.ifBlank { "Sealed document" },
                     "Seal ID" to input.sealId,
                     "SHA-512 before the seal was applied" to input.originalSha512,
                     "SHA-512 of the delivered file" to input.deliveredSha512,
                     "SHA-256 of the exact delivered file bytes" to digest,
-                    "Calendar status" to "Accepted. Bitcoin confirmation is pending.",
-                    "What a confirmed block shows" to "A confirmed Bitcoin block shows this delivered file existed no later than that block's time.",
+                    "Blockchain anchor" to AnchorWording.ANCHORED_IN_FULL,
+                    "What the block shows" to "The Bitcoin block shows this delivered file existed no later than that block's time.",
                     "Proof file" to "The matching .ots file is the detached OpenTimestamps proof over the delivered-file digest."
                 ),
                 subject = "ANCHOR-CERT|$digest|${input.sealId}",
@@ -168,90 +170,40 @@ object CertificateBundle {
     }
 
     private fun render(
+        context: Context?,
         title: String,
         kicker: String,
         rows: List<Pair<String, String>>,
         subject: String,
         producer: String,
         closing: String
-    ): ByteArray {
-        PDDocument().use { doc ->
-            val page = PDPage(PDRectangle.A4)
-            doc.addPage(page)
-            val width = page.mediaBox.width
-            val height = page.mediaBox.height
-            PDPageContentStream(doc, page).use { cs ->
-                cs.setNonStrokingColor(0.016f, 0.051f, 0.106f)
-                cs.addRect(0f, 0f, width, height)
-                cs.fill()
-                cs.setNonStrokingColor(0.831f, 0.659f, 0.263f)
-                cs.addRect(42f, height - 78f, 64f, 2f)
-                cs.fill()
-                var y = height - 58f
-                y = line(cs, kicker, PDType1Font.HELVETICA, 8f, 0.831f, 0.659f, 0.263f, 42f, y) - 16f
-                y = line(cs, title, PDType1Font.HELVETICA_BOLD, 22f, 0.973f, 0.976f, 0.980f, 42f, y) - 18f
-                for ((label, value) in rows) {
-                    if (y < 72f) break
-                    y = line(cs, label.uppercase(Locale.US), PDType1Font.HELVETICA, 7.5f, 0.290f, 0.494f, 0.780f, 42f, y) - 3f
-                    for (part in wrap(value, 86)) {
-                        if (y < 64f) break
-                        y = line(cs, part, PDType1Font.HELVETICA, 9f, 0.835f, 0.847f, 0.867f, 42f, y) - 2f
-                    }
-                    y -= 8f
-                }
-                if (y > 48f) {
-                    line(cs, closing, PDType1Font.HELVETICA, 8f, 0.831f, 0.659f, 0.263f, 42f, 40f)
-                }
+    ): ByteArray = PDDocument().use { doc ->
+        EvidencePages(doc, context, PAPER, VALUE).use { page ->
+            page.line(kicker, 8f, ink = GOLD, gap = 14f)
+            page.line(title, 22f, PDType1Font.HELVETICA_BOLD, HEADING, 10f)
+            for ((label, value) in rows) {
+                // A label is never left alone at the foot of a page.
+                page.keepTogether(44f)
+                page.line(label.uppercase(Locale.US), 7.5f, ink = LABEL, gap = 5f)
+                if (HASH.matches(value)) page.hash(value, 9.5f) else page.line(value.ifBlank { "-" }, 10f, gap = 4f)
+                page.space(9f)
             }
-            doc.documentInformation.apply {
-                this.title = title
-                this.author = "Verum Omnis"
-                this.subject = subject
-                this.producer = producer
-            }
-            return ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+            page.space(6f)
+            page.line(closing, 8f, ink = GOLD)
         }
-    }
-
-    private fun wrap(value: String, width: Int): List<String> {
-        val clean = sanitize(value).ifBlank { "-" }
-        if (clean.length <= width) return listOf(clean)
-        val lines = mutableListOf<String>()
-        var rest = clean
-        while (rest.isNotEmpty()) {
-            if (rest.length <= width) {
-                lines += rest
-                break
-            }
-            val breakAt = rest.lastIndexOf(' ', width).takeIf { it > 24 } ?: width
-            lines += rest.substring(0, breakAt).trimEnd()
-            rest = rest.substring(breakAt).trimStart()
+        doc.documentInformation.apply {
+            this.title = title
+            this.author = "Verum Omnis"
+            this.subject = subject
+            this.producer = producer
         }
-        return lines
+        ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
     }
 
-    private fun line(
-        cs: PDPageContentStream,
-        text: String,
-        font: PDType1Font,
-        size: Float,
-        r: Float,
-        g: Float,
-        b: Float,
-        x: Float,
-        y: Float
-    ): Float {
-        cs.beginText()
-        cs.setFont(font, size)
-        cs.setNonStrokingColor(r, g, b)
-        cs.newLineAtOffset(x, y)
-        cs.showText(sanitize(text))
-        cs.endText()
-        return y
-    }
-
-    private fun sanitize(text: String): String =
-        text.replace('—', '-').replace('–', '-').replace('’', '\'')
-            .map { ch -> if (ch.code in 32..126) ch else ' ' }
-            .joinToString("")
+    private val HASH = Regex("[0-9a-fA-F]{64}|[0-9a-fA-F]{128}")
+    private val PAPER = Rgb(0.016f, 0.051f, 0.106f)
+    private val GOLD = Rgb(0.831f, 0.659f, 0.263f)
+    private val LABEL = Rgb(0.290f, 0.494f, 0.780f)
+    private val HEADING = Rgb(0.973f, 0.976f, 0.980f)
+    private val VALUE = Rgb(0.835f, 0.847f, 0.867f)
 }

@@ -4229,6 +4229,30 @@ class VerumViewModel(
         }
         postAi("Running forensic analysis on \"" + review.item.displayTitle + "\" against your vault…")
         runScan(caseName = review.item.displayTitle.take(48))
+        // Keep the review card honest about what the analysis sealed.
+        val analysedSeal = _state.value.scanResult?.seal?.shortcode.orEmpty()
+        val current = _state.value.incomingReview
+        if (current != null && current.item.id == review.item.id &&
+            current.sealedStatus !is com.verumomnis.forensic.chat.SealedItemStatus.Sealed &&
+            current.sealedStatus !is com.verumomnis.forensic.chat.SealedItemStatus.Sealing
+        ) {
+            val sealWord = if (review.item.kind == com.verumomnis.forensic.chat.IncomingItemKind.EMAIL) "email" else "file"
+            val notice = if (analysedSeal.isNotBlank()) {
+                "Forensic analysis complete. The evidence set, including this " + sealWord +
+                    ", was sealed by the analysis (seal " + analysedSeal + "). This " + sealWord +
+                    " has not been sealed on its own; tap Seal this " + sealWord + " to seal it separately."
+            } else {
+                "Forensic analysis finished, but this " + sealWord + " was not sealed. Tap Seal this " + sealWord + " to seal it."
+            }
+            _state.update {
+                it.copy(
+                    incomingReview = current.copy(
+                        sealedStatus = com.verumomnis.forensic.chat.SealedItemStatus.Analysed(analysedSeal),
+                        statusNotice = notice
+                    )
+                )
+            }
+        }
     }
 
     private fun isReplyRevisionRequest(text: String): Boolean {

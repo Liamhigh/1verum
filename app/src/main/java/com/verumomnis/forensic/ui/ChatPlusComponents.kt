@@ -411,6 +411,8 @@ fun IncomingEvidenceReviewCard(
             val badgeText = when (val st = review.sealedStatus) {
                 is SealedItemStatus.Sealed -> "SEALED · " + st.sealId
                 is SealedItemStatus.Sealing -> "SEALING…"
+                is SealedItemStatus.Analysed ->
+                    if (st.sealId.isNotBlank()) "ANALYSED · EVIDENCE SET SEALED · " + st.sealId else "ANALYSED · NOT SEALED ON ITS OWN"
                 is SealedItemStatus.Unsealed -> "NOT YET SEALED"
             }
             val badgeColor = if (sealed != null) VoGreen else VoGold

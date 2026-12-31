@@ -42,6 +42,12 @@ data class SuggestedNextAction(
 sealed class SealedItemStatus {
     data object Unsealed : SealedItemStatus()
     data object Sealing : SealedItemStatus()
+
+    /**
+     * Forensic analysis ran on this item. The analysis sealed the evidence set under [sealId],
+     * but the item has not been sealed on its own with "Seal this file/email".
+     */
+    data class Analysed(val sealId: String) : SealedItemStatus()
     data class Sealed(
         val sealId: String,
         val sealedPdfFile: File,

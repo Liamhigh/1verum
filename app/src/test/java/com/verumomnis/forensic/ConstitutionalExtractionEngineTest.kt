@@ -142,16 +142,15 @@ class ConstitutionalExtractionEngineTest {
     }
 
     @Test
-    fun samePagePairing_isHeldInLowerRegisterPerProtocolV34() {
+    fun samePagePairing_ofTwoSeparatePassages_mayBeAContradictionPerStandardV2() {
+        // Standard v2.0 section 21: two separate passages of one page may count (founder ruling, 31 December 2026).
         val samePageCandidate = candidate().copy(sideB = RawSide("Bob", Anchor("DOC1", 1, quoteB)))
         val r = run(raw = listOf(samePageCandidate), document = document())
         assertEquals(1, r.manifest.findings.size)
         val f = r.manifest.findings.single()
-        assertEquals("I", f.contextTier)
-        assertEquals("I", f.placement)
-        assertTrue(f.contextReason.contains("share a page") || f.contextReason.contains("share"))
-        assertContains(r.releasedReport, "LOWER REGISTER [I]")
-        assertFalse(r.releasedReport.contains("R-01 [D]"))
+        assertEquals("D", f.contextTier)
+        assertEquals("R", f.placement)
+        assertContains(r.releasedReport, "R-01 [D]")
         assertEquals(ConstitutionalExtractionEngine.FINAL_LINE, r.releasedReport.lines().last())
         assertEquals(ConstitutionalExtractionEngine.STATUS_LINE, r.releasedReport.lines().first())
     }
@@ -446,9 +445,12 @@ class ConstitutionalExtractionEngineTest {
 
     @Test
     fun humanReviewInsufficient_neverPromotesToConstitutionallyVerified() {
+        // Standard v2.0 section 9: human review belongs to release, not pairing. A missing review does not hold
+        // the pairing back, but the finding is never labelled constitutionally verified without that review.
         val result = run(review = review(verdict = "INSUFFICIENT"))
         val finding = result.manifest.findings.single()
-        assertEquals("PENDING", finding.verification.consensus)
+        assertEquals("ACCEPTED", finding.verification.consensus)
+        assertFalse(result.release.authorized)
         assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, finding.states.constitutionalState)
         assertEquals(ConstitutionalExtractionEngine.STATUS_PENDING, result.status)
     }

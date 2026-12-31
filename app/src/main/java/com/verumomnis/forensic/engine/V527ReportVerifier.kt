@@ -6,6 +6,8 @@ import com.verumomnis.forensic.core.V527Prompt
 object V527ReportVerifier {
     data class Result(val passed: Boolean, val failedTests: List<String>, val details: Map<String, String>)
 
+    private fun quoteOf(line: String): String = line.substringAfter(": \"", "").substringBeforeLast("\" ||").replace(Regex("\\s+"), " ").trim()
+
     fun verifyText(text: String, sourcePages: Map<Int, String> = emptyMap()): Result {
         val lines = text.lines().map { it.trimEnd() }
         val nonBlank = lines.filter { it.isNotBlank() }
@@ -36,9 +38,10 @@ object V527ReportVerifier {
             val pa = Regex("""PDF page: (\d+)(?:\s*$|\s*\|)""").findAll(aLine).lastOrNull()?.groupValues?.get(1)?.toInt()
                 ?: Regex("""PDF page: (\d+)""").findAll(aLine).lastOrNull()?.groupValues?.get(1)?.toInt()
             val pb = Regex("""PDF page: (\d+)""").findAll(bLine).lastOrNull()?.groupValues?.get(1)?.toInt()
-            pa == null || pb == null || pa == pb
+            val samePassage = quoteOf(aLine).isNotEmpty() && quoteOf(aLine) == quoteOf(bLine)
+            pa == null || pb == null || (pa == pb && samePassage)
         }
-        check("T2", t2Bad.isEmpty(), "Every [D] has Quote A and Quote B with differing PDF page numbers (violations: ${t2Bad.size})")
+        check("T2", t2Bad.isEmpty(), "Every [D] has Quote A and Quote B on cited PDF pages, as two separate passages (same-page passages allowed; violations: ${t2Bad.size})")
 
         // T3 Verification table with >= 3 passing checks per [D]
         val t3Bad = dBlocks.filter { b ->

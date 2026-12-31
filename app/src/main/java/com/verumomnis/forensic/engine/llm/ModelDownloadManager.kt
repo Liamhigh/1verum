@@ -55,9 +55,13 @@ class ModelDownloadManager(
     suspend fun download(spec: ModelSpec, onProgress: (Float) -> Unit = {}): File? =
         withContext(Dispatchers.IO) {
             if (spec.sizeBytes <= 0L || spec.url.isBlank()) return@withContext null
-            if (isVerified(spec)) {
+            // Do not use the memoised isVerified() here. A same-size overwrite can keep
+            // the same length and modification time, so the memo would treat a tampered
+            // file as verified and skip the re-download.
+            val existing = modelFile(spec)
+            if (existing.isFile && existing.length() == spec.sizeBytes && verifyHash(existing, spec.sha256)) {
                 onProgress(1f)
-                return@withContext modelFile(spec)
+                return@withContext existing
             }
 
             val target = modelFile(spec)

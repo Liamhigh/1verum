@@ -22,7 +22,13 @@ namespace vo {
  */
 class Session {
 public:
-    static Session * load(const std::string & path, int32_t nCtx, int32_t nGpuLayers, std::string & error);
+    /**
+     * [keepPath] is where the memory of the governing text is saved, so that a phone reads it
+     * once and not again for every report. Empty: it is kept only while the app runs. The
+     * files hold the governing text alone, never a page or an answer.
+     */
+    static Session * load(const std::string & path, int32_t nCtx, int32_t nGpuLayers, std::string & error,
+                          const std::string & keepPath = "");
     ~Session();
 
     Session(const Session &) = delete;
@@ -43,6 +49,11 @@ public:
     std::atomic<int32_t> promptTokensRead{0};
     std::atomic<int32_t> promptTokensTotal{0};
     std::atomic<int32_t> tokensWritten{0};
+    /** Where the governing text ends in the running prompt, in tokens. */
+    std::atomic<int32_t> promptTokensKept{0};
+    // Since the model was loaded.
+    std::atomic<int32_t> millisOnGoverningText{0};
+    std::atomic<int32_t> allRead{0}, allReadMillis{0}, allWritten{0}, allWrittenMillis{0};
 
 private:
     struct Checkpoint {
@@ -51,11 +62,14 @@ private:
     };
 
     Session() = default;
+    void openSaved(const std::string & keepPath);
+    void save();
     std::string applyChatTemplate(const std::string & prompt, size_t & promptAt) const;
     std::vector<llama_token> tokenize(const std::string & text) const;
     bool decode(std::vector<llama_token> & tokens, size_t from, size_t to);
     size_t restore(const std::vector<llama_token> & tokens);
     void forget();
+    static size_t common(const std::vector<llama_token> & a, const std::vector<llama_token> & b);
 
     llama_model * model_ = nullptr;
     llama_context * ctx_ = nullptr;
@@ -63,6 +77,9 @@ private:
     const char * chatTemplate_ = nullptr;  // owned by the model
     std::vector<llama_token> kept_;
     std::vector<Checkpoint> checkpoints_;
+    std::string keepPath_;
+    std::vector<llama_token> saved_;  // the text whose memory is on disk
+    std::vector<Checkpoint> savedCheckpoints_;
     std::atomic<bool> stopped_{false};
 };
 

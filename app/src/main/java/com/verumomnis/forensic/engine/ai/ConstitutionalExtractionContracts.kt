@@ -151,7 +151,9 @@ data class ModelExtractionBatch(
     val failure: String? = null,
     val missingDocuments: List<String> = emptyList(),
     /** The AI's paralegal reading of the bundle; the engine adds nothing to it (§09). */
-    val executiveSynthesis: String = ""
+    val executiveSynthesis: String = "",
+    /** The answer reached its length limit. [candidates] holds the entries that were complete. */
+    val cutShort: Boolean = false
 )
 
 @Serializable

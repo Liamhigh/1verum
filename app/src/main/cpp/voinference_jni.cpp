@@ -50,11 +50,12 @@ vo::Session * session(jlong handle) { return reinterpret_cast<vo::Session *>(han
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeLoadModel(
-        JNIEnv * env, jobject /*thiz*/, jbyteArray jModelPath, jint nCtx, jint nGpuLayers, jbyteArray jLibraryDir) {
+        JNIEnv * env, jobject /*thiz*/, jbyteArray jModelPath, jint nCtx, jint nGpuLayers, jbyteArray jLibraryDir,
+        jbyteArray jKeepPath) {
     ensureBackendInit(toStd(env, jLibraryDir));
     const std::string path = toStd(env, jModelPath);
     std::string error;
-    vo::Session * loaded = vo::Session::load(path, nCtx, nGpuLayers, error);
+    vo::Session * loaded = vo::Session::load(path, nCtx, nGpuLayers, error, toStd(env, jKeepPath));
     if (loaded == nullptr) LOGE("%s", error.c_str());
     else LOGI("Loaded model %s (n_ctx=%d)", path.c_str(), nCtx);
     return reinterpret_cast<jlong>(loaded);
@@ -79,17 +80,23 @@ Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeGenerate(
     return result;
 }
 
-/** {prompt tokens read, prompt tokens in all, tokens written} of the running call. */
+/** See GenerationProgress: the first four are of the running call, the rest since the model was loaded. */
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeProgress(JNIEnv * env, jobject /*thiz*/, jlong handle) {
-    jint values[3] = {0, 0, 0};
+    jint values[9] = {0};
     if (handle != 0) {
         values[0] = session(handle)->promptTokensRead;
         values[1] = session(handle)->promptTokensTotal;
         values[2] = session(handle)->tokensWritten;
+        values[3] = session(handle)->promptTokensKept;
+        values[4] = session(handle)->millisOnGoverningText;
+        values[5] = session(handle)->allRead;
+        values[6] = session(handle)->allReadMillis;
+        values[7] = session(handle)->allWritten;
+        values[8] = session(handle)->allWrittenMillis;
     }
-    jintArray result = env->NewIntArray(3);
-    if (result != nullptr) env->SetIntArrayRegion(result, 0, 3, values);
+    jintArray result = env->NewIntArray(9);
+    if (result != nullptr) env->SetIntArrayRegion(result, 0, 9, values);
     return result;
 }
 

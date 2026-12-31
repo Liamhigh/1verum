@@ -263,7 +263,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                 }
             }
             val runtime = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime
-            val aiRun = ReportAiRun(aiLimitMillis, setModelStopped = runtime::setStopped)
+            val aiRun = ReportAiRun(aiLimitMillis, setModelStopped = runtime::setStopped, progress = runtime::progress)
             // Report time is the time of THIS analysis, never the earlier seal time.
             val now = Instant.now()
             val pageSealReferences = com.verumomnis.forensic.seal.PresealedDocumentCheck.findPageSealReferences(

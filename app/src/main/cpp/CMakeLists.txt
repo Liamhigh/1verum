@@ -53,4 +53,5 @@ FetchContent_MakeAvailable(llama_cpp)
 add_library(voinference SHARED voinference_jni.cpp voinference_core.cpp)
 
 target_link_libraries(voinference PRIVATE llama ggml log android)
+target_compile_definitions(voinference PRIVATE VO_LLAMA_CPP_COMMIT="${VO_LLAMA_CPP_COMMIT}")
 target_include_directories(voinference PRIVATE ${llama_cpp_SOURCE_DIR}/include ${llama_cpp_SOURCE_DIR}/ggml/include)

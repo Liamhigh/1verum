@@ -187,6 +187,15 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-017: The AI Read 0 of 33 Pages on a Phone — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (to be confirmed on the same phone)
+- **Description of the faults:** The first report on a real phone ended with no page read. The model's memory of its instructions lasted only while the app ran, so reading about 62,000 characters came out of each report's 30 minutes. One page could also be answered with up to 2,048 tokens, which is many minutes of writing, and an answer that was cut off was thrown away whole.
+- **Fix description:** The memory is saved in the app's private storage and loaded for later reports (`voinference_core.cpp`); a first reading that is interrupted carries on from the last saved point. Only the Constitution, the Standard and the method are in it. The legal track, which can differ between reports, moved out of the kept text. Reading the instructions has its own limit of 60 minutes and takes nothing from the 30 minutes for the pages. An answer has at most 1,024 tokens; if it is cut off its complete entries are kept, checked against the page like any other, and the report says so. The finished card shows the AI's speed. The number of threads is fixed when the model is loaded: changing it part way through was found to change answers.
+- **Other way out:** "Get the report from another AI" (`OtherAiShare`) gives the sealed document and the Standard's instructions to an AI app the person picks, after saying that the document leaves the phone.
+- **Tests:** `ReportAiRunTest`, `OtherAiShareTest`; `app/src/main/cpp/hosttest` (run by hand) for saving, loading, carrying on and damaged files.
+- **Date resolved:** 2026-12-31
+
 ### BUG-016: The Report Appeared Frozen Once the AI Model Was Loaded — FIXED
 - **Severity:** HIGH
 - **Status:** FIXED (the speed on a real phone is still to be measured)

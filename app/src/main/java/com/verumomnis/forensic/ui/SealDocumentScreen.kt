@@ -419,6 +419,10 @@ fun SealDocumentScreen(
                     onFinishNow = viewModel::finishReportNow,
                     onStopReport = viewModel::stopReport)
             }
+            state.websiteSealedFile?.takeIf { !state.sealBusy && !state.sealForensicRunning && it.isFile }?.let { sealed ->
+                Spacer(Modifier.height(12.dp))
+                OtherAiCard(sealed, state.sealPdfName, state.sealResult?.sealId)
+            }
             PdfPageReviewCard(state, viewModel)
             state.sealResult?.let { result ->
                 Spacer(Modifier.height(24.dp))

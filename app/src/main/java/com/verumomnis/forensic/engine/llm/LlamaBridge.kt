@@ -22,10 +22,17 @@ internal object LlamaBridge {
     var libraryDir: String = ""
 
     /**
+     * Where the model's memory of the governing text is saved, so a phone reads it once and
+     * not for every report. Private to the app; no evidence is ever in it. Empty: not saved.
+     */
+    @Volatile
+    var memoryDir: String = ""
+
+    /**
      * Loads a GGUF model file. Returns an opaque native handle, or 0 on failure.
      * All text crosses as UTF-8 bytes; see voinference_jni.cpp.
      */
-    external fun nativeLoadModel(modelPath: ByteArray, nCtx: Int, nGpuLayers: Int, libraryDir: ByteArray): Long
+    external fun nativeLoadModel(modelPath: ByteArray, nCtx: Int, nGpuLayers: Int, libraryDir: ByteArray, keepPath: ByteArray): Long
 
     /**
      * Blocking, greedy (deterministic) text completion. [cuts] are byte offsets in [prompt]
@@ -34,7 +41,7 @@ internal object LlamaBridge {
      */
     external fun nativeGenerate(handle: Long, prompt: ByteArray, cuts: IntArray, maxTokens: Int): ByteArray?
 
-    /** {prompt tokens read, prompt tokens in all, tokens written} of the running call. */
+    /** The fields of [GenerationProgress], in order. */
     external fun nativeProgress(handle: Long): IntArray
 
     /** Ends the running generation, and every later one until it is called with false. */

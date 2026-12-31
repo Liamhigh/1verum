@@ -3493,7 +3493,9 @@ class VerumViewModel(
             caseName = caseName,
             selectedVenueCode = _state.value.selectedVenueCode,
             constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(getApplication()),
-            aiRun = com.verumomnis.forensic.work.ReportAiRun()
+            aiRun = com.verumomnis.forensic.work.ReportAiRun(
+                progress = { com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.progress() }
+            )
         )
         val findingsJsonName = FindingsJsonEmitter.findingsFileName(caseName, now)
         val findingsJsonPath = java.io.File(vault.findings, findingsJsonName).absolutePath

@@ -184,7 +184,9 @@ class PdfRetryService(
                 vault.readDocumentBytes(vault.documentPath(File(vault.evidenceRaw, "pdf_source_${record.sha512}.pdf")))
             }.getOrNull()
         )), now = now, vault = vault, caseName = caseName, constitution = constitution,
-            aiRun = com.verumomnis.forensic.work.ReportAiRun())
+            aiRun = com.verumomnis.forensic.work.ReportAiRun(
+                progress = { com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.progress() }
+            ))
         val findingsName = "ocr_retry_${attempt.id}_findings.json"
         val findingsFile = vault.storeFindingUnique(findingsName, FindingsJsonEmitter.emit(
             scan.findings, caseName, now, corpusSha512 = scan.seal.sha512,

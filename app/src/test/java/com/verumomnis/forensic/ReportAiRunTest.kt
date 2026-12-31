@@ -161,7 +161,10 @@ class ReportAiRunTest {
         assertEquals("Running the forensic checks on every page", run.describe(GenerationProgress()))
         assertTrue(run.mayStart(AiStage.READING))
         run.starting(AiStage.READING, 0, 20, 7)
-        assertEquals("AI reading its instructions · 25% · at most 30 min left", run.describe(GenerationProgress(4_000, 16_000, 0)))
+        assertEquals("AI reading its instructions, only this once · 25%",
+            run.describe(GenerationProgress(3_750, 16_000, 0, governingTotal = 15_000)))
+        assertEquals("AI reading its instructions, only this once · 60% · about 5 min left",
+            run.describe(GenerationProgress(9_000, 16_000, 0, governingTotal = 15_000, allRead = 9_000, allReadMillis = 450_000)))
         assertEquals("AI reading page 7 · 1 of 20 · at most 30 min left", run.describe(GenerationProgress(16_000, 16_000, 5)))
         time += 5 * minute + 1
         run.starting(AiStage.READING, 2, 20, 9)
@@ -200,5 +203,85 @@ class ReportAiRunTest {
         assertEquals("the check shares the governing text", 1, seen.map { (prompt, cuts) -> prompt.substring(0, cuts[0]) }.toSet().size)
         assertTrue(seen.first().first.substring(0, seen.first().second[0]).contains(law))
         assertTrue("nothing of a page is kept", reads.none { (prompt, cuts) -> prompt.substring(0, cuts[1]).contains("Ann paid") })
+    }
+
+    @Test
+    fun readingTheInstructionsTakesNoTimeFromThePages() {
+        var done = GenerationProgress(governingMillis = 5_000)
+        val run = ReportAiRun(30 * minute, { time }, { stops += it }, { done })
+        assertTrue(run.mayStart(AiStage.READING))
+        time = 25 * minute
+        done = done.copy(governingMillis = 5_000 + 25 * 60_000)
+        run.checkTime()
+        assertFalse(run.ended())
+        assertTrue("the pages still have all their time", run.mayStart(AiStage.READING))
+        time += 17 * minute
+        assertFalse(run.mayStart(AiStage.READING))
+        time += 13 * minute
+        run.checkTime()
+        assertTrue(run.ended())
+        assertTrue(run.endReason().contains("30 minutes"))
+        run.pagesRead(4, 33)
+        done = done.copy(allRead = 20_000, allReadMillis = 1_000_000, allWritten = 900, allWrittenMillis = 200_000)
+        assertTrue(run.note()!!, run.note()!!.endsWith("AI speed on this phone: reads 20.0 and writes 4.5 tokens a second."))
+    }
+
+    @Test
+    fun instructionsThatNeverEndHaveALimitOfTheirOwn() {
+        var done = GenerationProgress()
+        val run = ReportAiRun(30 * minute, { time }, { stops += it }, { done })
+        run.mayStart(AiStage.READING)
+        time = 60 * minute
+        done = GenerationProgress(governingMillis = 60 * 60_000)
+        run.checkTime()
+        assertTrue(run.ended())
+        assertTrue(run.endReason(), run.endReason().contains("still reading its own instructions"))
+    }
+
+    private fun answering(answer: String) = GemmaConstitutionalAiModel(object : Gemma3Runtime {
+        override val modelName = "answers"
+        override fun isAvailable() = true
+        override fun generate(prompt: String, maxTokens: Int): String? =
+            if (prompt.contains("BEGIN SEALED SOURCE A")) """{"verdict":"PASS","reasons":["It survives."]}""" else answer
+    })
+
+    private fun entry(id: String, quote: String) =
+        """{"id":"$id","title":"Payment","classification":"D","entryType":"FINDING","sideA":{"actor":"Ann","anchor":{"documentId":"DOC1","page":1,"quote":"$quote"}},"contradiction":"$quote","legalProposals":[]}"""
+
+    @Test
+    fun anAnswerThatIsCutOffKeepsOnlyItsCompleteEntries() {
+        val real = "Ann paid R50,000 on 3 May 2026."
+        val invented = "Ann paid {nothing}."
+        val cut = """{"executiveSynthesis":"","candidates":[${entry("C1", real)},${entry("C2", invented)},{"id":"C3","title":"Pay"""
+        val result = extraction(listOf(real), answering(cut), UnlimitedAiRun)
+        assertTrue(result.manifest.coverageWarnings.any { it.contains("length limit") && it.contains("2 complete entries") })
+        assertEquals("the invented quotation is still refused", 1, result.manifest.findings.size)
+        assertEquals(real, result.manifest.findings.single().candidate.sideA.sourceText)
+        val broken = extraction(listOf(real), answering("""{"candidates":[${entry("C1", real)}],"extra":1}"""), UnlimitedAiRun)
+        assertTrue("an answer that is wrong and not cut off is refused as before",
+            broken.manifest.coverageWarnings.any { it.contains("STRICT_JSON_REJECTION") })
+    }
+
+    @Test
+    fun theKeptTextIsTheSameOnBothTracks() {
+        val kept = listOf(LegalTrack.CIVIL, LegalTrack.CRIMINAL).map { track ->
+            var text = ""
+            val runtime = object : Gemma3Runtime {
+                override val modelName = "tracks"
+                override fun isAvailable() = true
+                override fun generate(prompt: String, maxTokens: Int): String? = null
+                override fun generate(prompt: String, maxTokens: Int, cuts: List<Int>): String? {
+                    text = prompt.substring(0, cuts.last())
+                    assertTrue(prompt.substring(cuts.last()).contains("LEGAL TRACK: $track"))
+                    return null
+                }
+            }
+            ConstitutionalExtractionEngine.runExtraction(
+                constitution, listOf(document(listOf("Page.")).copy(track = track)), GemmaConstitutionalAiModel(runtime),
+                MissingHumanReviewer(), track = track, preparedAt = at, sealedAt = at
+            )
+            text
+        }
+        assertEquals(kept[0], kept[1])
     }
 }

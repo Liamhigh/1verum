@@ -197,6 +197,8 @@ object ConstitutionalExtractionEngine {
             if (batch.rawResponseSha512.isNotBlank()) responseHashes += batch.rawResponseSha512
             batch.missingDocuments.filter { it.isNotBlank() }.forEach { missingDocuments += it.trim() }
             if (batch.executiveSynthesis.isNotBlank()) synthesisParts += batch.executiveSynthesis.trim()
+            if (batch.cutShort) warnings += "${sourceLocation(request)}: the AI's answer reached its length limit. " +
+                "The ${batch.candidates.size} complete entries were kept; it may have had more to list."
             batch.failure?.let { failure ->
                 val location = sourceLocation(request)
                 warnings += "$location: $failure"

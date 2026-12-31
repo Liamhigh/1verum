@@ -20,6 +20,7 @@ class VerumApplication : Application() {
         super.onCreate()
         PDFBoxResourceLoader.init(applicationContext)
         com.verumomnis.forensic.engine.llm.LlamaBridge.libraryDir = applicationInfo.nativeLibraryDir.orEmpty()
+        com.verumomnis.forensic.engine.llm.LlamaBridge.memoryDir = java.io.File(noBackupFilesDir, "ai-instructions").absolutePath
         com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.enqueueAutoDownload(applicationContext)
         backgroundScope.launch {
             val cleanup = RetryShareCache(cacheDir).cleanExpired()

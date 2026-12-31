@@ -2240,6 +2240,80 @@ class VerumViewModel(
         }
     }
 
+    fun shareSealedBundle(context: Context, zipPassword: String? = null): String {
+        val st = _state.value
+        val files = st.sealOutputs.map { it.file }
+        val sealId = st.sealResult?.sealId ?: "verum-omnis-seal"
+        val protectedDoc = files.any { it.name.contains("sealed-protected", ignoreCase = true) }
+        if (protectedDoc && (zipPassword == null || zipPassword.length < 8)) {
+            return "Enter the document password (8 or more characters) to encrypt the ZIP with AES-256."
+        }
+        val decision = com.verumomnis.forensic.seal.SealedExportGateway.shareBundle(
+            context = context,
+            sealId = sealId,
+            files = files,
+            zipPassword = if (protectedDoc) zipPassword else null
+        )
+        return when (decision) {
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed -> ""
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held -> decision.reason
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked -> decision.reason
+        }
+    }
+
+    fun shareOtsAsText(context: Context): String {
+        val proof = _state.value.sealOutputs.map { it.file }.firstOrNull { it.extension.equals("ots", true) && it.isFile }
+            ?: return "No .ots receipt is saved for this seal."
+        val copy = java.io.File(context.cacheDir, proof.name + ".txt")
+        copy.writeBytes(proof.readBytes())
+        val decision = com.verumomnis.forensic.seal.SealedExportGateway.share(
+            context = context,
+            sourceFile = copy,
+            chooserTitle = "Share .ots receipt as .ots.txt"
+        )
+        copy.delete()
+        return when (decision) {
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed -> ""
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held -> decision.reason
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked -> decision.reason
+        }
+    }
+
+    fun shareRecipientReply(context: Context): String {
+        val sealId = _state.value.sealResult?.sealId.orEmpty()
+        val text = com.verumomnis.forensic.seal.DriveQrPage.recipientReply(sealId)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "Please check this sealed document on the website")
+        }
+        return runCatching {
+            context.startActivity(android.content.Intent.createChooser(send, "Send verification reply").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            ""
+        }.getOrElse { "No app could share this message." }
+    }
+
+    fun shareDriveQrPage(context: Context, link: String): String {
+        val parsed = com.verumomnis.forensic.seal.DriveQrPage.parseDriveLink(link)
+        if (!parsed.ok) return parsed.error
+        val pdf = runCatching {
+            com.verumomnis.forensic.seal.DriveQrPage.build(link, _state.value.sealPdfName)
+        }.getOrElse { return it.message ?: "The Drive QR page could not be made." }
+        val dir = java.io.File(context.cacheDir, "drive-qr").apply { mkdirs() }
+        val file = java.io.File(dir, "drive-qr-page.pdf").apply { writeBytes(pdf) }
+        val decision = com.verumomnis.forensic.seal.SealedExportGateway.share(
+            context = context,
+            sourceFile = file,
+            chooserTitle = "Share Drive QR page",
+            wrapIfUnsealed = true
+        )
+        return when (decision) {
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed -> ""
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held -> decision.reason
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked -> decision.reason
+        }
+    }
+
     fun shareWebsiteSealedFile(context: Context) {
         _state.value.websiteSealedFile?.let { SealedPdfExporter(context).share(it) }
     }

@@ -22,12 +22,30 @@ import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Locale
 
+/**
+ * Unapproved on-screen reply proposal shown read-only inside chat.
+ * Never written to disk, never sealed, never copied out, and never exported.
+ * Becomes a final sealed PDF ONLY when the user explicitly taps "Approve and seal".
+ */
+data class ProposedEmailReply(
+    val replyId: String,
+    val version: Int,
+    val recipient: String,
+    val senderName: String,
+    val subject: String,
+    val bodyParagraphs: List<String>,
+    val vaultAnchors: List<VaultHistoryAnchor>,
+    val incomingItem: ParsedIncomingItem,
+    val revisionNote: String = "Initial proposal"
+)
+
 data class SealedEmailReplyResult(
     val replyId: String,
+    val version: Int,
     val sealId: String,
     val recipient: String,
     val subject: String,
-    val draftedAtSast: String,
+    val sealedAtSast: String,
     val anchoredReferenceCount: Int,
     val sealedPdfFile: File,
     val otsProofFile: File?,
@@ -36,11 +54,14 @@ data class SealedEmailReplyResult(
 )
 
 /**
- * Seals incoming emails/files into the vault and drafts sealed Verum Omnis PDF reply letters.
+ * Seals incoming emails/files into the vault, proposes on-screen replies for revision in chat,
+ * and — only after explicit user approval — renders and seals the final Verum Omnis reply PDF
+ * with NO draft wording.
  *
  * Strict rules:
- *   - Reply output is ONLY a sealed navy-and-gold Verum Omnis PDF (never plain-text export or copy-out).
- *   - Clearly marked as a draft prepared for the user to review and send themselves.
+ *   - Unapproved proposals exist on-screen only (no copy-out, no share, no export, never sealed).
+ *   - Final approved reply output is ONLY a sealed navy-and-gold Verum Omnis PDF with NO "draft"
+ *     label or wording anywhere, exportable strictly via [SealedExportGateway].
  *   - Verum Omnis never sends email itself.
  *   - Paralegal framing (Engine Prompt v2.1, VO-465462861DE4): anchored to document, page, person,
  *     and email headers; no accusations, no verdicts, no intent claims; uses "consistent with" wording.
@@ -51,7 +72,6 @@ object SealedEmailReplyBuilder {
     private val GOLD = floatArrayOf(0.82f, 0.65f, 0.28f)
     private val BODY = floatArrayOf(0.12f, 0.14f, 0.18f)
     private val MUTED = floatArrayOf(0.38f, 0.43f, 0.49f)
-    private val DRAFT_BG = floatArrayOf(0.97f, 0.94f, 0.86f)
 
     private val SAST_ZONE: ZoneId = ZoneId.of("Africa/Johannesburg")
     private val SAST_FMT: DateTimeFormatter =
@@ -59,8 +79,6 @@ object SealedEmailReplyBuilder {
 
     /**
      * Seal an incoming email or uploaded file into the user's vault as evidence.
-     * Raw bytes are preserved encrypted in evidence/raw; a VO-SEAL2 sealed PDF is stored in reports/sealed
-     * and submitted to OpenTimestamps.
      */
     fun sealIncomingItem(
         context: Context,
@@ -74,7 +92,6 @@ object SealedEmailReplyBuilder {
         runCatching { PDFBoxResourceLoader.init(context.applicationContext) }
         vault.initialize()
 
-        // Preserve raw original bytes in AES-256-GCM encrypted vault storage.
         val safeBase = item.fileName.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(48).ifBlank { "incoming" }
         vault.storeEvidence(safeBase, item.rawBytes)
 
@@ -110,7 +127,7 @@ object SealedEmailReplyBuilder {
         vault.storeSealedReport(finalName, sealed.sealedPdf)
         val sealedFile = File(vault.reportsSealed, finalName)
 
-        val (otsStatus, otsMsg) = submitOts(vault, sealed.sealId, sealed.sealedPdf, anchorDelivered)
+        val (otsStatus, otsMsg, _) = submitOtsWithFile(vault, sealed.sealId, sealed.sealedPdf, anchorDelivered)
         return SealedItemStatus.Sealed(
             sealId = sealed.sealId,
             sealedPdfFile = sealedFile,
@@ -120,16 +137,55 @@ object SealedEmailReplyBuilder {
     }
 
     /**
-     * Draft a paralegal reply to an incoming email/document and seal it as a navy-and-gold
-     * Verum Omnis PDF ready to attach. Never returns raw reply text for copy-out.
+     * Step 1 & 2: Generate an on-screen proposed reply (or revised version) for review in chat.
+     * Nothing is sealed, written to disk, or exported here.
      */
-    fun buildAndSealReply(
+    fun proposeReply(
+        review: IncomingEvidenceReview,
+        senderDisplayName: String = "Liam Highcock",
+        userInstruction: String = "",
+        previousProposal: ProposedEmailReply? = null,
+        completer: OnDeviceTextCompleter? = null
+    ): ProposedEmailReply {
+        val item = review.item
+        val replyId = previousProposal?.replyId ?: ("REPLY-" + item.id.uppercase(Locale.ENGLISH).take(8))
+        val version = (previousProposal?.version ?: 0) + 1
+        val replySubject = previousProposal?.subject ?: buildReplySubject(item)
+        val replyRecipient = previousProposal?.recipient ?: item.sender.ifBlank { "Addressee" }
+        val bodyParagraphs = composeParalegalBody(
+            review = review,
+            senderDisplayName = senderDisplayName,
+            userInstruction = userInstruction,
+            previousParagraphs = previousProposal?.bodyParagraphs.orEmpty(),
+            completer = completer
+        )
+        val note = if (userInstruction.isBlank()) {
+            "Initial proposal"
+        } else {
+            "Revised per request: " + userInstruction.trim().take(120)
+        }
+        return ProposedEmailReply(
+            replyId = replyId,
+            version = version,
+            recipient = replyRecipient,
+            senderName = senderDisplayName,
+            subject = replySubject,
+            bodyParagraphs = bodyParagraphs,
+            vaultAnchors = review.vaultMatches,
+            incomingItem = item,
+            revisionNote = note
+        )
+    }
+
+    /**
+     * Step 3: User tapped "Approve and seal". Renders the FINAL navy-and-gold Verum Omnis reply PDF
+     * with NO draft wording, auto-seals via VO-SEAL2, verifies self-integrity, persists in
+     * reports/sealed, and submits to OpenTimestamps.
+     */
+    fun approveAndSealReply(
         context: Context,
         vault: EvidenceVault,
-        review: IncomingEvidenceReview,
-        senderDisplayName: String = "User",
-        userInstruction: String = "",
-        completer: OnDeviceTextCompleter? = null,
+        proposal: ProposedEmailReply,
         timestampMs: Long = System.currentTimeMillis(),
         anchorDelivered: (ByteArray) -> OpenTimestampsClient.OtsResult = { bytes ->
             OpenTimestampsClient.submitDeliveredFile(bytes)
@@ -138,29 +194,13 @@ object SealedEmailReplyBuilder {
         runCatching { PDFBoxResourceLoader.init(context.applicationContext) }
         vault.initialize()
 
-        val now = Instant.ofEpochMilli(timestampMs)
-        val sastDate = SAST_FMT.format(now.atZone(SAST_ZONE))
-        val item = review.item
-        val replySubject = buildReplySubject(item)
-        val replyRecipient = item.sender.ifBlank { "Addressee to be confirmed by user" }
-        val replyId = "REPLY-" + item.id.uppercase(Locale.ENGLISH).take(8)
-
-        val bodyParagraphs = draftParalegalBody(review, userInstruction, completer)
-        val rawPdf = renderReplyLetterPdf(
-            replyId = replyId,
-            recipient = replyRecipient,
-            senderName = senderDisplayName,
-            subject = replySubject,
-            draftedAtSast = sastDate,
-            incoming = item,
-            anchors = review.vaultMatches,
-            bodyParagraphs = bodyParagraphs
-        )
+        val sastDate = SAST_FMT.format(Instant.ofEpochMilli(timestampMs).atZone(SAST_ZONE))
+        val rawPdf = renderFinalReplyPdf(proposal = proposal, sealedAtSast = sastDate)
 
         val options = DocumentSealer.SealOptions(
             timestampMs = timestampMs,
             sealType = "private",
-            originalName = "VerumOmnis_SealedReply_" + replyId + ".pdf",
+            originalName = "VerumOmnis_SealedReply_" + proposal.replyId + ".pdf",
             anchorToBlockchain = false
         )
         val sealed = runCatching {
@@ -176,7 +216,7 @@ object SealedEmailReplyBuilder {
             "Sealed email reply failed VO-SEAL2 verification: $check"
         }
 
-        val safeId = replyId.replace(Regex("[^A-Za-z0-9._-]+"), "_")
+        val safeId = proposal.replyId.replace(Regex("[^A-Za-z0-9._-]+"), "_")
         val fileName = "email_reply_" + safeId + "_" + sealed.sealId + "_sealed.pdf"
         val finalName = if (File(vault.reportsSealed, fileName).exists()) {
             "email_reply_" + safeId + "_" + sealed.sealId + "_" + timestampMs + "_sealed.pdf"
@@ -186,12 +226,13 @@ object SealedEmailReplyBuilder {
 
         val (otsStatus, otsMsg, otsFile) = submitOtsWithFile(vault, sealed.sealId, sealed.sealedPdf, anchorDelivered)
         return SealedEmailReplyResult(
-            replyId = replyId,
+            replyId = proposal.replyId,
+            version = proposal.version,
             sealId = sealed.sealId,
-            recipient = replyRecipient,
-            subject = replySubject,
-            draftedAtSast = sastDate,
-            anchoredReferenceCount = review.vaultMatches.size,
+            recipient = proposal.recipient,
+            subject = proposal.subject,
+            sealedAtSast = sastDate,
+            anchoredReferenceCount = proposal.vaultAnchors.size,
             sealedPdfFile = sealedFile,
             otsProofFile = otsFile,
             otsStatus = otsStatus,
@@ -227,28 +268,26 @@ object SealedEmailReplyBuilder {
         return renderNavyGoldPdf(
             bannerTitle = "VERUM OMNIS — SEALED INCOMING EVIDENCE",
             bannerSubtitle = if (item.kind == IncomingItemKind.EMAIL) "RECEIVED EMAIL RECORD" else "RECEIVED DOCUMENT RECORD",
-            draftBanner = null,
             blocks = blocks
         )
     }
 
-    internal fun renderReplyLetterPdf(
-        replyId: String,
-        recipient: String,
-        senderName: String,
-        subject: String,
-        draftedAtSast: String,
-        incoming: ParsedIncomingItem,
-        anchors: List<VaultHistoryAnchor>,
-        bodyParagraphs: List<String>
+    /**
+     * Renders the FINAL approved correspondence PDF. Contains NO "draft" banner or wording anywhere.
+     */
+    internal fun renderFinalReplyPdf(
+        proposal: ProposedEmailReply,
+        sealedAtSast: String
     ): ByteArray {
+        val incoming = proposal.incomingItem
+        val anchors = proposal.vaultAnchors
         val blocks = buildList<PdfBlock> {
             add(PdfBlock.Heading("1. CORRESPONDENCE DETAILS"))
-            add(PdfBlock.Body("Reference: " + replyId))
-            add(PdfBlock.Body("Date: " + draftedAtSast))
-            add(PdfBlock.Body("To: " + recipient))
-            add(PdfBlock.Body("From (Drafted for review by): " + senderName))
-            add(PdfBlock.Body("Subject: " + subject))
+            add(PdfBlock.Body("Reference: " + proposal.replyId))
+            add(PdfBlock.Body("Date: " + sealedAtSast))
+            add(PdfBlock.Body("To: " + proposal.recipient))
+            add(PdfBlock.Body("From: " + proposal.senderName))
+            add(PdfBlock.Body("Subject: " + proposal.subject))
             if (incoming.kind == IncomingItemKind.EMAIL) {
                 add(PdfBlock.Body(
                     "In reply to email — From: " + incoming.sender.ifBlank { "Unknown" } +
@@ -261,14 +300,14 @@ object SealedEmailReplyBuilder {
                 add(PdfBlock.Body("In reply to document: " + incoming.fileName + " (SHA-512 prefix: " + incoming.sha512.take(24) + "...)", muted = true))
             }
 
-            add(PdfBlock.Heading("2. DRAFT RESPONSE"))
-            for (para in bodyParagraphs) {
+            add(PdfBlock.Heading("2. RESPONSE"))
+            for (para in proposal.bodyParagraphs) {
                 add(PdfBlock.Body(para))
             }
 
             add(PdfBlock.Heading("3. ANCHORED VAULT RECORD REFERENCES"))
             if (anchors.isEmpty()) {
-                add(PdfBlock.Body("No prior sealed vault documents matched this correspondence at the time of drafting.", muted = true))
+                add(PdfBlock.Body("No prior sealed vault documents matched this correspondence at the time of sealing.", muted = true))
             } else {
                 anchors.forEachIndexed { idx, a ->
                     add(PdfBlock.Body(
@@ -286,36 +325,41 @@ object SealedEmailReplyBuilder {
 
             add(PdfBlock.Heading("4. GOVERNANCE & SEALING NOTICE"))
             add(PdfBlock.Body(
-                "This document is a DRAFT prepared by Verum Omnis on-device paralegal assistance (Engine Prompt v2.1, " +
-                    "seal VO-465462861DE4) for the user's own review and transmission. Verum Omnis never sends email on " +
-                    "the user's behalf, never accuses any person, and makes no finding of guilt or intent. The verdict on " +
-                    "any named person is reserved for the court. A seal proves the truth of the record as it existed at the " +
-                    "anchored timestamp."
+                "This correspondence was approved by the sender and cryptographically sealed with Verum Omnis " +
+                    "(Engine Prompt v2.1, seal VO-465462861DE4) for attachment to email. Verum Omnis never sends " +
+                    "email on the sender's behalf, never accuses any person, and makes no finding of guilt or intent. " +
+                    "The verdict on any named person is reserved for the court. A seal proves the truth of the record " +
+                    "as it existed at the anchored timestamp."
             ))
         }
 
         return renderNavyGoldPdf(
-            bannerTitle = "VERUM OMNIS — SEALED REPLY LETTER",
-            bannerSubtitle = "DRAFT FOR USER REVIEW · ATTACH TO YOUR EMAIL",
-            draftBanner = "DRAFT PREPARED FOR USER REVIEW — VERUM OMNIS NEVER SENDS EMAIL. REVIEW BEFORE ATTACHING.",
+            bannerTitle = "VERUM OMNIS — SEALED CORRESPONDENCE",
+            bannerSubtitle = "APPROVED SEALED REPLY · CRYPTOGRAPHICALLY ANCHORED",
             blocks = blocks
         )
     }
 
-    private fun draftParalegalBody(
+    private fun composeParalegalBody(
         review: IncomingEvidenceReview,
+        senderDisplayName: String,
         userInstruction: String,
+        previousParagraphs: List<String>,
         completer: OnDeviceTextCompleter?
     ): List<String> {
-        val deterministic = buildDeterministicReplyParagraphs(review, userInstruction)
+        val deterministic = buildDeterministicReplyParagraphs(review, senderDisplayName, userInstruction)
         if (completer == null) return deterministic
 
         val prompt = buildString {
             appendLine(ConstitutionalPrompt.communicatorStandard().take(900))
-            appendLine("TASK: Draft a formal, neutral correspondence reply letter (3-4 short paragraphs) as a paralegal.")
-            appendLine("RULES: Anchor factual statements to the listed vault documents (document name, page, person). Use 'consistent with' wording. No accusations, no verdicts, no intent claims. State clearly that any verdict on named persons is reserved for the court.")
+            appendLine("TASK: Write a formal, neutral correspondence reply letter (3-4 short paragraphs) as a paralegal.")
+            appendLine("RULES: Anchor factual statements to the listed vault documents (document name, page, person). Use 'consistent with' wording. No accusations, no verdicts, no intent claims. Do NOT write the word 'draft' in the letter. State clearly that any verdict on named persons is reserved for the court.")
+            if (previousParagraphs.isNotEmpty()) {
+                appendLine("Previous version:")
+                appendLine(previousParagraphs.joinToString("\n\n").take(1200))
+            }
             if (userInstruction.isNotBlank()) {
-                appendLine("User instruction: " + userInstruction.take(300))
+                appendLine("User revision instruction: " + userInstruction.take(400))
             }
             appendLine("Incoming item summary: " + review.whatItSays)
             if (review.vaultMatches.isNotEmpty()) {
@@ -327,7 +371,7 @@ object SealedEmailReplyBuilder {
         }
         val llm = runCatching { completer.complete(prompt, 320).trim() }.getOrDefault("")
         val paras = llm.split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.length >= 25 }
-        return if (paras.size >= 2 && paras.none { IncomingEvidenceAdvisor.containsBannedLanguage(it) }) {
+        return if (paras.size >= 2 && paras.none { IncomingEvidenceAdvisor.containsBannedLanguage(it) || it.contains("draft", ignoreCase = true) }) {
             paras
         } else {
             deterministic
@@ -336,6 +380,7 @@ object SealedEmailReplyBuilder {
 
     private fun buildDeterministicReplyParagraphs(
         review: IncomingEvidenceReview,
+        senderDisplayName: String,
         userInstruction: String
     ): List<String> {
         val item = review.item
@@ -368,28 +413,18 @@ object SealedEmailReplyBuilder {
         }
 
         if (userInstruction.isNotBlank()) {
-            out += "Specific note for addressee: " + userInstruction.trim()
+            out += "Additional point noted for the record: " + userInstruction.trim()
         }
 
         out += "All rights remain strictly reserved. Any factual assessment or verdict concerning any named person " +
             "remains reserved for the appropriate forum or court."
-        out += "Yours faithfully,\n[User Signature — Review before sending]"
+        out += "Yours faithfully,\n" + senderDisplayName
         return out
     }
 
     private fun buildReplySubject(item: ParsedIncomingItem): String {
         val base = item.subject.ifBlank { item.fileName }.trim()
         return if (base.startsWith("Re:", ignoreCase = true)) base else "Re: $base"
-    }
-
-    private fun submitOts(
-        vault: EvidenceVault,
-        sealId: String,
-        sealedBytes: ByteArray,
-        anchorDelivered: (ByteArray) -> OpenTimestampsClient.OtsResult
-    ): Pair<OtsStatus, String> {
-        val (status, msg, _) = submitOtsWithFile(vault, sealId, sealedBytes, anchorDelivered)
-        return status to msg
     }
 
     private fun submitOtsWithFile(
@@ -430,7 +465,6 @@ object SealedEmailReplyBuilder {
     internal fun renderNavyGoldPdf(
         bannerTitle: String,
         bannerSubtitle: String,
-        draftBanner: String?,
         blocks: List<PdfBlock>
     ): ByteArray {
         val margin = 44f
@@ -442,7 +476,6 @@ object SealedEmailReplyBuilder {
             doc.addPage(page)
             var cs = PDPageContentStream(doc, page)
 
-            // Navy header band + gold rule
             val bandH = 68f
             cs.setNonStrokingColor(NAVY[0], NAVY[1], NAVY[2])
             cs.addRect(0f, pageH - bandH, pageW, bandH)
@@ -466,22 +499,6 @@ object SealedEmailReplyBuilder {
             cs.endText()
 
             var y = pageH - bandH - 22f
-
-            if (!draftBanner.isNullOrBlank()) {
-                cs.setNonStrokingColor(DRAFT_BG[0], DRAFT_BG[1], DRAFT_BG[2])
-                cs.addRect(margin, y - 16f, pageW - margin * 2, 22f)
-                cs.fill()
-                cs.setNonStrokingColor(GOLD[0], GOLD[1], GOLD[2])
-                cs.addRect(margin, y - 16f, 3f, 22f)
-                cs.fill()
-                cs.beginText()
-                cs.setNonStrokingColor(NAVY[0], NAVY[1], NAVY[2])
-                cs.setFont(PDType1Font.HELVETICA_BOLD, 8.3f)
-                cs.newLineAtOffset(margin + 8f, y - 8f)
-                cs.showText(sanitize(draftBanner).take(92))
-                cs.endText()
-                y -= 30f
-            }
 
             fun ensureSpace(needed: Float) {
                 if (y - needed < margin) {

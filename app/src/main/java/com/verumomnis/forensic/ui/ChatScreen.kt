@@ -101,7 +101,7 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
     // bubble (and engine notices) are present.
     val showSuggestions = state.chat.none { it.fromUser }
 
-    LaunchedEffect(state.chat.size, thinking, state.deepResearchProgress, state.sealedDeepResearchResult, state.incomingReview, state.sealedEmailReply) {
+    LaunchedEffect(state.chat.size, thinking, state.deepResearchProgress, state.sealedDeepResearchResult, state.incomingReview, state.proposedEmailReply, state.sealedEmailReply) {
         val total = listState.layoutInfo.totalItemsCount
         if (total > 0) listState.animateScrollToItem(total - 1)
         else if (state.chat.isNotEmpty()) listState.animateScrollToItem(state.chat.size - 1)
@@ -149,6 +149,16 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
                         review = review,
                         replyBusy = state.emailReplyBusy,
                         onActionTap = { action -> viewModel.handleIncomingAction(action) }
+                    )
+                }
+            }
+            state.proposedEmailReply?.let { proposal ->
+                item {
+                    ProposedEmailReplyCard(
+                        proposal = proposal,
+                        sealingBusy = state.emailReplyBusy,
+                        statusNotice = state.emailReplyStatusNotice,
+                        onApproveAndSeal = { viewModel.approveAndSealProposedReply() }
                     )
                 }
             }

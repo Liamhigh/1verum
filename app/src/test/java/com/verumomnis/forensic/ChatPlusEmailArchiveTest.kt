@@ -177,14 +177,41 @@ class ChatPlusEmailArchiveTest {
         assertTrue(SealedExportGateway.verifySealedPdf(sealedEvidence.sealedPdfFile.readBytes()).isSealed)
         assertEquals(OtsStatus.PENDING, sealedEvidence.otsStatus)
 
-        val reply = SealedEmailReplyBuilder.buildAndSealReply(
-            context = app,
-            vault = vault,
+        // Step 1: Propose reply (on-screen only — nothing sealed or written to vault)
+        val reportsBefore = vault.reportsSealed.listFiles()?.size ?: 0
+        val proposalV1 = SealedEmailReplyBuilder.proposeReply(
+            review = review,
+            senderDisplayName = "Liam Highcock"
+        )
+        assertEquals(1, proposalV1.version)
+        assertEquals(reportsBefore, vault.reportsSealed.listFiles()?.size ?: 0)
+
+        // Step 2: Revise in chat -> Version 2 (still unsealed)
+        val proposalV2 = SealedEmailReplyBuilder.proposeReply(
             review = review,
             senderDisplayName = "Liam Highcock",
+            userInstruction = "Please also request confirmation within 7 days.",
+            previousProposal = proposalV1
+        )
+        assertEquals(2, proposalV2.version)
+        assertTrue(proposalV2.bodyParagraphs.any { it.contains("7 days") })
+        assertEquals(reportsBefore, vault.reportsSealed.listFiles()?.size ?: 0)
+
+        // Step 3: User taps Approve and seal -> final PDF with NO draft wording
+        val finalRawPdf = SealedEmailReplyBuilder.renderFinalReplyPdf(proposalV2, "31 December 2026 07:20 SAST (UTC+2)")
+        val extractedText = com.tom_roush.pdfbox.pdmodel.PDDocument.load(finalRawPdf).use { doc ->
+            com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc)
+        }
+        assertFalse("Final sealed reply PDF must not contain 'draft' wording", extractedText.contains("draft", ignoreCase = true))
+
+        val reply = SealedEmailReplyBuilder.approveAndSealReply(
+            context = app,
+            vault = vault,
+            proposal = proposalV2,
             timestampMs = 1_767_160_060_000L,
             anchorDelivered = fakeOtsSuccess()
         )
+        assertEquals(2, reply.version)
         assertTrue(reply.sealedPdfFile.isFile)
         assertTrue(SealedExportGateway.verifySealedPdf(reply.sealedPdfFile.readBytes()).isSealed)
         assertEquals("Re: Lease Annexure Query", reply.subject)

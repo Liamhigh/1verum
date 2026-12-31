@@ -303,7 +303,7 @@ object IncomingEvidenceAdvisor {
             SuggestedNextAction(
                 type = SuggestedActionType.DRAFT_SEALED_REPLY,
                 label = "Draft a sealed reply",
-                subtitle = "Generate a sealed Verum Omnis PDF reply letter to attach (never sent automatically)",
+                subtitle = "Preview a proposed reply on screen; revise in chat, then approve and seal",
                 recommended = isEmail
             ),
             SuggestedNextAction(

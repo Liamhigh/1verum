@@ -13,6 +13,7 @@ import com.verumomnis.forensic.chat.ArchivedChatMessage
 import com.verumomnis.forensic.chat.ArchivedChatSession
 import com.verumomnis.forensic.chat.EmailParser
 import com.verumomnis.forensic.chat.IncomingEvidenceAdvisor
+import com.verumomnis.forensic.chat.SealedEmailReplyBuilder
 import com.verumomnis.forensic.chat.SealedEmailReplyResult
 import com.verumomnis.forensic.chat.VaultHistoryRecord
 import com.verumomnis.forensic.identity.IdentityService
@@ -120,14 +121,48 @@ class ChatPlusEmailArchiveUiTest {
     }
 
     @Test
+    fun capturesProposedReplyCardOnScreenOnly() {
+        val vm = newVm()
+        val parsed = EmailParser.parseSharedOrPastedText(
+            text = "From: Jane Smith <jane@attorneys.co.za>\nTo: Liam Highcock <liam@verumglobal.foundation>\nDate: 30 Dec 2026\nSubject: Re: Amended Lease Annexure\n\nPlease confirm whether John Khumalo signed the Margate premises lease renewal.",
+            sourceLabel = "Uploaded .eml"
+        )
+        val review = IncomingEvidenceAdvisor.review(
+            item = parsed,
+            vaultHistory = listOf(
+                VaultHistoryRecord(
+                    documentName = "Lease_Bundle_2024.pdf",
+                    sealId = "VO-8F41C209A1B2",
+                    sha512 = "a".repeat(128),
+                    text = "Clause 4: John Khumalo signed the Margate premises lease renewal on 14 March 2024.",
+                    knownPersons = listOf("John Khumalo")
+                )
+            )
+        )
+        val proposal = SealedEmailReplyBuilder.proposeReply(
+            review = review,
+            senderDisplayName = "Liam Highcock",
+            userInstruction = "Request confirmation within 7 days."
+        )
+        vm.setChatEmailUiPreview(proposedEmailReply = proposal)
+
+        compose.setContent { VerumOmnisTheme { VerumApp(vm, initialScreen = "CHAT") } }
+        compose.waitForIdle()
+        compose.onNodeWithText("PROPOSED REPLY · VERSION 1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Approve and seal").performScrollTo().assertIsDisplayed()
+        compose.onRoot().captureRoboImage(File(shotsDir, "03_proposed_reply_card.png").absolutePath)
+    }
+
+    @Test
     fun capturesSealedEmailReplyCard() {
         val vm = newVm()
         val reply = SealedEmailReplyResult(
             replyId = "REPLY-90A1B2C3",
+            version = 2,
             sealId = "VO-7E319B04C5D6",
             recipient = "Jane Smith <jane@attorneys.co.za>",
             subject = "Re: Amended Lease Annexure",
-            draftedAtSast = "31 December 2026 07:05 SAST (UTC+2)",
+            sealedAtSast = "31 December 2026 07:20 SAST (UTC+2)",
             anchoredReferenceCount = 2,
             sealedPdfFile = File(app.cacheDir, "reply_preview.pdf").apply { writeText("preview") },
             otsProofFile = null,
@@ -138,9 +173,9 @@ class ChatPlusEmailArchiveUiTest {
 
         compose.setContent { VerumOmnisTheme { VerumApp(vm, initialScreen = "CHAT") } }
         compose.waitForIdle()
-        compose.onNodeWithText("SEALED EMAIL REPLY · DRAFT PDF").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("SEALED EMAIL REPLY · FINAL PDF").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Share sealed PDF").performScrollTo().assertIsDisplayed()
-        compose.onRoot().captureRoboImage(File(shotsDir, "03_sealed_reply_card.png").absolutePath)
+        compose.onRoot().captureRoboImage(File(shotsDir, "04_sealed_reply_card.png").absolutePath)
     }
 
     @Test
@@ -192,6 +227,6 @@ class ChatPlusEmailArchiveUiTest {
         compose.waitForIdle()
         compose.onAllNodesWithText("ARCHIVED CHAT · SEALED PDF")[0].assertIsDisplayed()
         compose.onNodeWithText("Review attorney email on Margate lease annexure").assertIsDisplayed()
-        compose.onRoot().captureRoboImage(File(shotsDir, "04_vault_archived_chats.png").absolutePath)
+        compose.onRoot().captureRoboImage(File(shotsDir, "05_vault_archived_chats.png").absolutePath)
     }
 }

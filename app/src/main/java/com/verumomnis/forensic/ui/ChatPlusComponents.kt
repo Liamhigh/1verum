@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.verumomnis.forensic.chat.ArchivedChatSession
 import com.verumomnis.forensic.chat.IncomingEvidenceReview
 import com.verumomnis.forensic.chat.IncomingItemKind
+import com.verumomnis.forensic.chat.ProposedEmailReply
 import com.verumomnis.forensic.chat.SealedEmailReplyResult
 import com.verumomnis.forensic.chat.SealedItemStatus
 import com.verumomnis.forensic.chat.SuggestedActionType
@@ -560,8 +561,116 @@ fun IncomingEvidenceReviewCard(
 }
 
 /**
- * Result card for a sealed Verum Omnis PDF email reply draft.
- * Strictly no copy-out of reply text and no plain-text share; all export flows via SealedExportGateway.
+ * Read-only on-screen proposed reply card shown in chat before approval.
+ * Strictly on-screen only: NO copy-out, NO share, NO export, and NOT sealed.
+ * The user can ask Verum Omnis in chat to revise it (creating a new version),
+ * or tap "Approve and seal" to generate and seal the final PDF with no draft label.
+ */
+@Composable
+fun ProposedEmailReplyCard(
+    proposal: ProposedEmailReply,
+    sealingBusy: Boolean = false,
+    statusNotice: String = "",
+    onApproveAndSeal: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(VoPanel, RoundedCornerShape(14.dp))
+            .border(1.dp, VoAccentBlue, RoundedCornerShape(14.dp))
+            .padding(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Email, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "PROPOSED REPLY · VERSION " + proposal.version,
+                    color = VoAccentBlue,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+            }
+            Text(
+                "ON-SCREEN ONLY",
+                color = VoGold,
+                fontFamily = JetBrainsMono,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            proposal.subject,
+            color = VoHeading,
+            fontFamily = Cormorant,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(2.dp))
+        Text("To: " + proposal.recipient, color = VoTextBody, fontSize = 12.sp)
+        Text(
+            proposal.revisionNote + " · " + proposal.vaultAnchors.size + " vault anchor(s)",
+            color = VoTextMuted,
+            fontSize = 11.sp
+        )
+
+        Spacer(Modifier.height(8.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(VoSurface, RoundedCornerShape(10.dp))
+                .border(1.dp, VoBorder, RoundedCornerShape(10.dp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            proposal.bodyParagraphs.forEach { para ->
+                Text(para, color = VoTextBody, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Not sealed or exported. Copy-out and sharing are disabled. Ask Verum Omnis in chat to revise this reply, or tap Approve and seal to generate the final sealed PDF.",
+            color = VoTextMuted,
+            fontSize = 11.sp,
+            lineHeight = 15.sp
+        )
+
+        if (statusNotice.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(statusNotice, color = VoGold, fontSize = 11.sp)
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Button(
+            enabled = !sealingBusy,
+            onClick = onApproveAndSeal,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = VoGold, contentColor = VoBackground)
+        ) {
+            if (sealingBusy) {
+                CircularProgressIndicator(color = VoBackground, modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            } else {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VoBackground, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text("Approve and seal", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * Result card for an approved, final sealed Verum Omnis PDF email reply.
+ * Contains NO draft wording. Strictly no copy-out of reply text and no plain-text share;
+ * all export flows via SealedExportGateway.
  */
 @Composable
 fun SealedEmailReplyCard(
@@ -584,7 +693,7 @@ fun SealedEmailReplyCard(
             Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VoGold, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(
-                "SEALED EMAIL REPLY · DRAFT PDF",
+                "SEALED EMAIL REPLY · FINAL PDF",
                 color = VoGold,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -602,7 +711,7 @@ fun SealedEmailReplyCard(
         Spacer(Modifier.height(4.dp))
         Text("To: " + result.recipient, color = VoTextBody, fontSize = 12.sp)
         Text(
-            "Seal " + result.sealId + " · " + result.draftedAtSast + " · " + result.anchoredReferenceCount + " vault anchor(s)",
+            "Seal " + result.sealId + " · " + result.sealedAtSast + " · " + result.anchoredReferenceCount + " vault anchor(s)",
             color = VoTextMuted,
             fontFamily = JetBrainsMono,
             fontSize = 10.sp
@@ -617,7 +726,7 @@ fun SealedEmailReplyCard(
                 .padding(8.dp)
         ) {
             Text(
-                "Draft prepared for your review — Verum Omnis never sends email. Review this sealed PDF and attach it to your own email. Plain-text copy-out is disabled so nothing leaves unsealed.",
+                "Approved and sealed for attachment to your own email. Verum Omnis never sends email. Plain-text copy-out is disabled so nothing leaves unsealed.",
                 color = VoTextBody,
                 fontSize = 11.sp,
                 lineHeight = 15.sp

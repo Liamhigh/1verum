@@ -195,7 +195,6 @@ object ChatArchiveManager {
         return SealedEmailReplyBuilder.renderNavyGoldPdf(
             bannerTitle = "VERUM OMNIS — ARCHIVED CHAT TRANSCRIPT",
             bannerSubtitle = "READ-ONLY SEALED VAULT RECORD",
-            draftBanner = null,
             blocks = blocks
         )
     }

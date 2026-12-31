@@ -342,6 +342,7 @@ data class UiState(
     val scanSealBusy: Boolean = false,
     /** Proactive AI review of an uploaded/shared email or file against the vault. */
     val incomingReview: com.verumomnis.forensic.chat.IncomingEvidenceReview? = null,
+    val proposedEmailReply: com.verumomnis.forensic.chat.ProposedEmailReply? = null,
     val sealedEmailReply: com.verumomnis.forensic.chat.SealedEmailReplyResult? = null,
     val emailReplyBusy: Boolean = false,
     val emailReplyStatusNotice: String = "",
@@ -3513,6 +3514,10 @@ class VerumViewModel(
             return
         }
         _state.update { it.copy(chat = it.chat + ChatMessage("You", text, fromUser = true)) }
+        if (_state.value.proposedEmailReply != null && isReplyRevisionRequest(text)) {
+            reviseProposedEmailReply(text)
+            return
+        }
         val reply = respond(text)
         _state.update { it.copy(chat = it.chat + ChatMessage(VERUM_OMNIS, reply, fromUser = false)) }
     }
@@ -3892,6 +3897,7 @@ class VerumViewModel(
         _state.update {
             it.copy(
                 incomingReview = review,
+                proposedEmailReply = null,
                 sealedEmailReply = null,
                 emailReplyStatusNotice = "",
                 chat = it.chat + ChatMessage(
@@ -3932,7 +3938,7 @@ class VerumViewModel(
         when (action) {
             com.verumomnis.forensic.chat.SuggestedActionType.SEAL_FILE -> sealIncomingReviewedItem(review)
             com.verumomnis.forensic.chat.SuggestedActionType.RUN_FORENSIC_ANALYSIS -> runForensicAnalysisOnIncoming(review)
-            com.verumomnis.forensic.chat.SuggestedActionType.DRAFT_SEALED_REPLY -> draftSealedReplyForIncoming(review)
+            com.verumomnis.forensic.chat.SuggestedActionType.DRAFT_SEALED_REPLY -> proposeEmailReplyForIncoming(review)
             com.verumomnis.forensic.chat.SuggestedActionType.CHECK_CITATIONS -> {
                 val query = review.item.bodyText.ifBlank { review.item.subject }
                 checkCitations(query)
@@ -4021,39 +4027,120 @@ class VerumViewModel(
         runScan(caseName = review.item.displayTitle.take(48))
     }
 
-    private fun draftSealedReplyForIncoming(review: com.verumomnis.forensic.chat.IncomingEvidenceReview) {
+    private fun isReplyRevisionRequest(text: String): Boolean {
+        val q = text.lowercase()
+        return listOf(
+            "revise", "revision", "change", "update", "rewrite", "edit", "shorten", "shorter",
+            "longer", "firmer", "softer", "formal", "add ", "remove ", "include ", "mention ",
+            "reply", "letter", "paragraph", "tone"
+        ).any { q.contains(it) }
+    }
+
+    /** Step 1: Prepare an on-screen read-only proposed reply (unsealed, never exported). */
+    private fun proposeEmailReplyForIncoming(review: com.verumomnis.forensic.chat.IncomingEvidenceReview) {
         if (_state.value.emailReplyBusy) return
-        _state.update { it.copy(emailReplyBusy = true, emailReplyStatusNotice = "Drafting & sealing reply PDF on-device…") }
+        _state.update { it.copy(emailReplyBusy = true, emailReplyStatusNotice = "Preparing proposed reply on-device…") }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val result = com.verumomnis.forensic.chat.SealedEmailReplyBuilder.buildAndSealReply(
+                val proposal = com.verumomnis.forensic.chat.SealedEmailReplyBuilder.proposeReply(
+                    review = review,
+                    senderDisplayName = "Liam Highcock",
+                    completer = activeOnDeviceCompleter()
+                )
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        proposedEmailReply = proposal,
+                        sealedEmailReply = null,
+                        emailReplyStatusNotice = ""
+                    )
+                }
+                postAi(
+                    "Proposed reply (Version " + proposal.version + ") is shown on screen only — not sealed and not exported. " +
+                        "Ask me here in chat to revise it, or tap Approve and seal when you are ready for the final sealed PDF."
+                )
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        emailReplyStatusNotice = "Could not prepare proposed reply: " + (e.message ?: "unknown error")
+                    )
+                }
+            }
+        }
+    }
+
+    /** Step 2: Revise the on-screen proposed reply in chat, creating Version N+1 (still unsealed). */
+    fun reviseProposedEmailReply(instruction: String) {
+        val currentProposal = _state.value.proposedEmailReply ?: return
+        val review = _state.value.incomingReview ?: return
+        if (_state.value.emailReplyBusy) return
+        _state.update { it.copy(emailReplyBusy = true, emailReplyStatusNotice = "Revising proposed reply…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val revised = com.verumomnis.forensic.chat.SealedEmailReplyBuilder.proposeReply(
+                    review = review,
+                    senderDisplayName = currentProposal.senderName,
+                    userInstruction = instruction,
+                    previousProposal = currentProposal,
+                    completer = activeOnDeviceCompleter()
+                )
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        proposedEmailReply = revised,
+                        emailReplyStatusNotice = ""
+                    )
+                }
+                postAi(
+                    "Updated proposed reply to Version " + revised.version + " (on-screen only, still unsealed). " +
+                        "Ask for further changes or tap Approve and seal to create the final sealed PDF."
+                )
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        emailReplyStatusNotice = "Could not revise proposed reply: " + (e.message ?: "unknown error")
+                    )
+                }
+            }
+        }
+    }
+
+    /** Step 3: User tapped Approve and seal -> generate FINAL reply PDF with NO draft wording, auto-seal + OTS. */
+    fun approveAndSealProposedReply() {
+        val proposal = _state.value.proposedEmailReply ?: return
+        if (_state.value.emailReplyBusy) return
+        _state.update { it.copy(emailReplyBusy = true, emailReplyStatusNotice = "Generating & sealing final reply PDF…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val result = com.verumomnis.forensic.chat.SealedEmailReplyBuilder.approveAndSealReply(
                     context = getApplication(),
                     vault = vault,
-                    review = review,
-                    senderDisplayName = "User",
-                    completer = activeOnDeviceCompleter(),
+                    proposal = proposal,
                     anchorDelivered = documentSealServices.anchorDelivered
                 )
                 _state.update {
                     it.copy(
                         emailReplyBusy = false,
+                        proposedEmailReply = null,
                         sealedEmailReply = result,
                         emailReplyStatusNotice = ""
                     )
                 }
                 refreshVaultStats()
                 postAi(
-                    "Draft reply sealed as a Verum Omnis PDF (" + result.sealId + ") referencing " +
-                        result.anchoredReferenceCount + " vault anchor(s). Review the sealed PDF and attach it to your own email — Verum Omnis never sends email."
+                    "Final reply approved and sealed as a Verum Omnis PDF (" + result.sealId + ") referencing " +
+                        result.anchoredReferenceCount + " vault anchor(s). Attach it to your own email — Verum Omnis never sends email."
                 )
             } catch (e: Exception) {
                 _state.update {
                     it.copy(
                         emailReplyBusy = false,
-                        emailReplyStatusNotice = "Could not seal reply PDF: " + (e.message ?: "unknown error")
+                        emailReplyStatusNotice = "Could not seal final reply PDF: " + (e.message ?: "unknown error")
                     )
                 }
-                postAi("Could not generate sealed reply PDF: " + (e.message ?: "unknown error"))
+                postAi("Could not seal final reply PDF: " + (e.message ?: "unknown error"))
             }
         }
     }
@@ -4195,12 +4282,14 @@ class VerumViewModel(
     /** Test/screenshot preview helper for chat plus, email review, sealed reply, and vault archive states. */
     internal fun setChatEmailUiPreview(
         incomingReview: com.verumomnis.forensic.chat.IncomingEvidenceReview? = null,
+        proposedEmailReply: com.verumomnis.forensic.chat.ProposedEmailReply? = null,
         sealedEmailReply: com.verumomnis.forensic.chat.SealedEmailReplyResult? = null,
         archivedChats: List<com.verumomnis.forensic.chat.ArchivedChatSession>? = null
     ) {
         _state.update {
             it.copy(
                 incomingReview = incomingReview ?: it.incomingReview,
+                proposedEmailReply = proposedEmailReply ?: it.proposedEmailReply,
                 sealedEmailReply = sealedEmailReply ?: it.sealedEmailReply,
                 archivedChats = archivedChats ?: it.archivedChats
             )

@@ -113,8 +113,8 @@ class CryptographicSealingScreenTest {
         scrollTo("Issued by the verify page")
 
         scrollTo("Password-protected sealed files")
-        scrollTo("proof of service and human receipt")
-        scrollTo("WhatsApp")
+        scrollTo("Whether a request counts as proof of service is for the court.")
+        scrollTo("separate message")
         scrollTo("timestamped record")
         composeRule.onRoot().captureRoboImage("$outDir/sealing_guide_07_password.png")
 
@@ -126,6 +126,14 @@ class CryptographicSealingScreenTest {
         scrollTo("ots verify")
         scrollTo("Verum Omnis never accuses or issues verdicts")
         composeRule.onRoot().captureRoboImage("$outDir/sealing_guide_08_verify.png")
+
+        scrollTo("Sharing and serving sealed documents")
+        scrollTo("Large files")
+        scrollTo("Sealed voice notes as evidence")
+        scrollTo("reading aid made by a machine")
+        scrollTo("Privacy")
+        scrollTo("A seal proves the truth of the record")
+        scrollTo("The court decides")
 
         val tree = composeRule.onRoot(useUnmergedTree = true).printToString(maxDepth = 80)
         listOf(

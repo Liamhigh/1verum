@@ -80,6 +80,7 @@ fun VerifyDocumentScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        AudioSealPanel(viewModel)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             NavLinkVerify("Seal Document", selected = false, onClick = onNavigateSeal)
             Spacer(Modifier.width(24.dp))

@@ -239,24 +239,6 @@ fun SealDocumentScreen(
                 !state.sealPdfLoading && state.sealResult == null) {
             SealingModeSelector(selected = state.sealMode, onSelect = viewModel::setSealMode)
             if (state.sealMode == "forensic") {
-                var selectedTrack by remember { mutableStateOf(com.verumomnis.forensic.engine.ai.LegalTrackSelection.current) }
-                Spacer(Modifier.height(14.dp))
-                Label("Legal track — kept separate in every document")
-                ModeCard(
-                    icon = Icons.Filled.Shield,
-                    title = "Civil track",
-                    body = "Civil extraction and civil contradictions only. Criminal-track content is never borrowed into this document.",
-                    active = selectedTrack == "CIVIL",
-                    onClick = { selectedTrack = "CIVIL"; com.verumomnis.forensic.engine.ai.LegalTrackSelection.set("CIVIL") }
-                )
-                Spacer(Modifier.height(8.dp))
-                ModeCard(
-                    icon = Icons.Filled.Shield,
-                    title = "Criminal track",
-                    body = "Criminal extraction and criminal contradictions only. Findings are stated as fact once verified; verdicts belong to the court.",
-                    active = selectedTrack == "CRIMINAL",
-                    onClick = { selectedTrack = "CRIMINAL"; com.verumomnis.forensic.engine.ai.LegalTrackSelection.set("CRIMINAL") }
-                )
                 Spacer(Modifier.height(14.dp))
                 CaseVenueSelector(
                     selectedVenueCode = state.selectedVenueCode,

@@ -594,9 +594,9 @@ class VerumViewModel(
         appendLine("Where the record is silent, say \"Not established on this record.\" No scores, percentages, severity ratings or confidence levels.")
         appendLine("External web citation checks verify legal authorities (cases and statutes) only; they are never part of the sealed record.")
         if (findings == null) {
-            // Standalone chat: the vault is empty. The model must not imply it has
+            // Standalone chat: no report is open. The model must not imply it has
             // read anything, but it may still answer general/legal questions.
-            appendLine("SEALED EVIDENCE: none — the vault is empty and no scan has been run.")
+            appendLine("SEALED EVIDENCE: no finished report is open in this chat. ${vaultStanding()}")
             appendLine("You therefore have NO document findings to cite. Do not claim otherwise.")
             appendLine("You may still answer general questions about the Constitution, the")
             appendLine("forensic process, and the law, and may suggest sealing evidence first.")
@@ -3959,8 +3959,22 @@ class VerumViewModel(
         }
     }
 
+    /** What is really in the vault, said when no finished report is open in the chat. */
+    private fun vaultStanding(): String {
+        if (_state.value.sealForensicRunning) {
+            return "A forensic report is being made now. I can answer from it when it is finished."
+        }
+        val saved = runCatching { vault.listDocumentLinks().size }.getOrNull()
+        return when (saved) {
+            null -> "I could not read the list of documents in your vault just now."
+            0 -> "Your vault is empty. Seal a document when you're ready and I'll analyse it."
+            1 -> "Your vault holds 1 document. Scan it, or open its report, and I will answer from it."
+            else -> "Your vault holds $saved documents. Scan one, or open its report, and I will answer from it."
+        }
+    }
+
     /**
-     * Reply when the vault is empty and no scan has run (spec §3.7 — the chat
+     * Reply when no finished report is open in the chat (spec §3.7 — the chat
      * works standalone).
      *
      * Evidence-specific questions get an honest "nothing is sealed yet" rather
@@ -3986,9 +4000,7 @@ class VerumViewModel(
             // Questions that can only be answered from sealed evidence.
             "contradict" in q || "timeline" in q || "chronolog" in q ||
                 "tax" in q || "financ" in q || "seal" in q || "verify" in q ->
-                "Nothing is sealed in the vault yet, so there is no evidence for me to read. " +
-                    "Seal a document or run a forensic scan first, and I will answer with anchored " +
-                    "citations. In the meantime you can ask me about the Constitution, how sealing " +
+                vaultStanding() + " I answer from a finished report, with anchored citations. In the meantime you can ask me about the Constitution, how sealing " +
                     "and verification work, or say 'deep research' for external case research."
             // Prime Directive 16 (v6.1) reverses the old wording here. This line
             // used to promise "indicators, never determinations" — the hedging the
@@ -4004,10 +4016,8 @@ class VerumViewModel(
                     askCommunicatorModel(communicator, query, findings = null)
                     "Thinking…"
                 } else {
-                    "Your vault is empty, so I have no sealed evidence to cite yet — but you can " +
-                        "still talk to me. Ask about the Constitution, how sealing and verification " +
-                        "work, or say 'deep research' for external case research. Seal a document " +
-                        "when you're ready and I'll analyse it."
+                    vaultStanding() + " You can still talk to me. Ask about the Constitution, how sealing and verification " +
+                        "work, or say 'deep research' for external case research."
                 }
             }
         }

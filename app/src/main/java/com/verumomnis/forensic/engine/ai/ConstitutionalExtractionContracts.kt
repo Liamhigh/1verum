@@ -10,15 +10,6 @@ object LegalTrack {
     fun isValid(value: String): Boolean = value == CIVIL || value == CRIMINAL
 }
 
-/** Selected legal track shared by sealing UI, worker scheduler and scan defaults. */
-object LegalTrackSelection {
-    @Volatile var current: String = LegalTrack.CIVIL
-    fun set(track: String) {
-        require(LegalTrack.isValid(track)) { "Invalid legal track: $track" }
-        current = track
-    }
-}
-
 /** The exact governing text supplied to the model before any sealed source text. */
 @Serializable
 data class ConstitutionSnapshot(

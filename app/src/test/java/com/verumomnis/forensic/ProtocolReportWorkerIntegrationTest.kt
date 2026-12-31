@@ -125,7 +125,6 @@ class ProtocolReportWorkerIntegrationTest {
             .putString(ForensicReportWorker.INPUT_SOURCE_SHA512, sha512)
             .putString(ForensicReportWorker.INPUT_SOURCE_NAME, "Case Bundle.PDF")
             .putString(ForensicReportWorker.INPUT_LINK_ID, linkId)
-            .putString(ForensicReportWorker.INPUT_LEGAL_TRACK, "CIVIL")
             .build()
 
         val offlineAnchor = com.verumomnis.forensic.model.OtsAnchorResult(

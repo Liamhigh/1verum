@@ -178,27 +178,14 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
             }
         }
 
-        // Quick-launch chip for journalists & investigators to run a sealed deep research report.
-        if (state.deepResearchProgress == null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                OutlinedButton(
-                    onClick = { showDeepResearchDialog = true },
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = VoGold, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Deep research (sealed report)", color = VoGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
         // A finished seal is already announced in the chat; don't leave a permanent "Seal complete" bar.
         if (state.sealStage != SealStage.IDLE && state.sealStage != SealStage.DONE) {
-            SealProgressCard(state.sealStage)
+            // A report takes minutes: show what it is doing, as the report card does.
+            val reporting = state.sealForensicRunning && state.forensicWorkPercent > 0
+            SealProgressCard(
+                if (reporting && state.forensicWorkDetail.isNotBlank()) state.forensicWorkDetail else state.sealStage.label,
+                if (reporting) state.forensicWorkPercent / 100f else state.sealStage.progress
+            )
         }
         if (state.pendingFiles.isNotEmpty()) {
             PendingPreviewCard(
@@ -349,7 +336,7 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
 }
 
 @Composable
-private fun SealProgressCard(stage: SealStage) {
+private fun SealProgressCard(label: String, progress: Float) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -357,10 +344,10 @@ private fun SealProgressCard(stage: SealStage) {
             .background(VoSurface, RoundedCornerShape(12.dp))
             .padding(12.dp)
     ) {
-        Text(stage.label, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         LinearProgressIndicator(
-            progress = { stage.progress },
+            progress = { progress },
             modifier = Modifier.fillMaxWidth(),
             color = VoAccentBlue,
             trackColor = VoBackground

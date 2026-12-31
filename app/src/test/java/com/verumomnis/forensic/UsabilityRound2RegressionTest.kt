@@ -130,4 +130,37 @@ class UsabilityRound2RegressionTest {
         assertFalse(review.suggestedActions.any { it.label.contains("draft", ignoreCase = true) })
         assertFalse(review.proactiveGuidance.contains("draft", ignoreCase = true))
     }
+
+    @Test fun chatHasNoDeepResearchButtonOfItsOwn() {
+        val v = vm(false)
+        compose.setContent { VerumOmnisTheme { VerumApp(v, initialScreen = "CHAT") } }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Deep research (sealed report)", ignoreCase = true).assertCountEquals(0)
+    }
+
+    @Test fun chatLooksInTheVaultBeforeCallingItEmpty() {
+        val store = com.verumomnis.forensic.vault.EvidenceVault(java.io.File(app.filesDir, "chat-vault-${System.nanoTime()}"),
+            masterKeyProvider = { javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES") })
+        val chat = VerumViewModel(app, IdentityService(app, InMemoryIdentityKeyStore()), vault = store, seedSampleCase = false)
+        fun reply(): String {
+            chat.sendChat("happy new year")
+            compose.waitUntil(20_000) { chat.state.value.chat.last().let { !it.fromUser && it.text != "Thinking…" } }
+            return chat.state.value.chat.last().text
+        }
+        assertTrue(reply().startsWith("Your vault is empty."))
+        store.saveDocumentLink(com.verumomnis.forensic.model.LinkedDocumentRecord(
+            id = "one", sourceName = "One.pdf", sourceSha512 = "a".repeat(128), createdAt = "2026-12-31T10:00:00Z",
+            sourcePath = "evidence/raw/one.pdf", forensicRequested = false))
+        assertTrue(reply(), reply().startsWith("Your vault holds 1 document."))
+    }
+
+    @Test fun sealingAsksForNoCivilOrCriminalChoice() {
+        val v = vm(false)
+        v.setSealMode("forensic")
+        compose.setContent { VerumOmnisTheme { VerumApp(v, initialScreen = "SEAL_DOCUMENT") } }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Criminal track", substring = true, ignoreCase = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Civil track", substring = true, ignoreCase = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Sealing Mode", substring = true, ignoreCase = true).assertCountEquals(1)
+    }
 }

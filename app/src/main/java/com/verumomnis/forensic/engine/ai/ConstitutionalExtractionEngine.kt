@@ -507,7 +507,7 @@ object ConstitutionalExtractionEngine {
         return notes
     }
 
-    private fun pageRanges(numbers: List<Int>): String {
+    internal fun pageRanges(numbers: List<Int>): String {
         val ranges = mutableListOf<IntRange>()
         numbers.sorted().forEach { n ->
             if (ranges.isNotEmpty() && ranges.last().last == n - 1) ranges[ranges.size - 1] = ranges.last().first..n

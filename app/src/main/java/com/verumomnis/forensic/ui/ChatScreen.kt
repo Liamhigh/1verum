@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,14 +77,18 @@ private val SuggestedPrompts = listOf(
 @Composable
 fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {}) {
     var input by remember { mutableStateOf("") }
+    var showDeepResearchDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val thinking = state.researching || state.scanning
     // "Empty" means the user has not said anything yet — only the welcome
     // bubble (and engine notices) are present.
     val showSuggestions = state.chat.none { it.fromUser }
 
-    LaunchedEffect(state.chat.size, thinking) {
-        if (state.chat.isNotEmpty()) listState.animateScrollToItem(state.chat.size - 1)
+    LaunchedEffect(state.chat.size, thinking, state.deepResearchProgress, state.sealedDeepResearchResult) {
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 0) listState.animateScrollToItem(total - 1)
+        else if (state.chat.isNotEmpty()) listState.animateScrollToItem(state.chat.size - 1)
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -102,8 +108,45 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
                     )
                 }
             }
-            if (thinking) {
+            state.deepResearchProgress?.let { prog ->
+                item {
+                    DeepResearchProgressCard(
+                        progress = prog,
+                        onCancel = { viewModel.cancelDeepResearch() }
+                    )
+                }
+            }
+            state.sealedDeepResearchResult?.let { res ->
+                item {
+                    DeepResearchResultCard(
+                        result = res,
+                        statusNotice = state.deepResearchStatusNotice,
+                        onOpenSealedPdf = { viewModel.openSealedDeepResearch(context) },
+                        onShareSealedPdf = { viewModel.shareSealedDeepResearch(context) },
+                        onRetryOts = { viewModel.retryDeepResearchOts() }
+                    )
+                }
+            }
+            if (thinking && state.deepResearchProgress == null) {
                 item { ThinkingBubble() }
+            }
+        }
+
+        // Quick-launch chip for journalists & investigators to run a sealed deep research report.
+        if (state.deepResearchProgress == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                OutlinedButton(
+                    onClick = { showDeepResearchDialog = true },
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = VoGold, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Deep research (sealed report)", color = VoGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
@@ -152,8 +195,11 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
                     if (text.isNotBlank()) {
                         if (Regex("draft.*email", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
                             viewModel.sendChat(text); viewModel.draftAndSendEmail("admin@verumglobal.foundation", "Sealed forensic report")
-                        } else if (Regex("deep research|research", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
-                            viewModel.sendChat(text); viewModel.deepResearch()
+                        } else if (Regex("^deep research[:\\s]+(.+)", RegexOption.IGNORE_CASE).containsMatchIn(text.trim())) {
+                            val q = text.trim().replaceFirst(Regex("^deep research[:\\s]+", RegexOption.IGNORE_CASE), "").trim()
+                            viewModel.startSealedDeepResearch(q)
+                        } else if (text.trim().equals("deep research", ignoreCase = true)) {
+                            showDeepResearchDialog = true
                         } else {
                             viewModel.sendChat(text)
                         }
@@ -168,6 +214,20 @@ fun ChatScreen(state: UiState, viewModel: VerumViewModel, onPlus: () -> Unit = {
                 )
             }
         }
+    }
+
+    if (showDeepResearchDialog) {
+        DeepResearchPromptDialog(
+            initialQuestion = input.trim(),
+            defaultJurisdiction = state.jurisdiction.ifBlank { "Global" },
+            hasVaultDocuments = state.files.isNotEmpty(),
+            onDismiss = { showDeepResearchDialog = false },
+            onStart = { q, jur, includeVault ->
+                showDeepResearchDialog = false
+                input = ""
+                viewModel.startSealedDeepResearch(q, jur, includeVault)
+            }
+        )
     }
 }
 

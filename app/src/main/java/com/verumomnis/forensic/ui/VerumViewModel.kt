@@ -2315,6 +2315,49 @@ class VerumViewModel(
         }
     }
 
+    fun passwordAskLink(): String {
+        val sealed = _state.value.sealOutputs.map { it.file }.firstOrNull { it.name.contains("sealed-protected", true) && it.isFile }
+            ?: return "No password-protected sealed file is saved for this seal."
+        val result = _state.value.sealResult ?: return "Seal a document first."
+        val sha = com.verumomnis.forensic.seal.SealHasher.sha512Hex(sealed.readBytes())
+        return com.verumomnis.forensic.seal.PasswordRequest.askLink(
+            result.sealId, java.time.Instant.ofEpochMilli(result.sealedAtMs), sha
+        ) ?: "The password request link could not be made for this seal."
+    }
+
+    fun createPasswordRequest(context: Context, locked: ByteArray, fileName: String, name: String, company: String, askValue: String?): String {
+        return try {
+            val record = com.verumomnis.forensic.seal.PasswordRequest.buildRecord(
+                name = name,
+                company = company,
+                ask = com.verumomnis.forensic.seal.PasswordRequest.parseAsk(askValue),
+                inside = com.verumomnis.forensic.seal.PasswordRequest.readLocked(locked),
+                fileName = fileName,
+                sha512 = com.verumomnis.forensic.seal.SealHasher.sha512Hex(locked),
+                requestedAt = com.verumomnis.forensic.seal.PasswordRequest.utcSeconds(java.time.Instant.now())
+            )
+            val text = com.verumomnis.forensic.seal.PasswordRequest.recordText(record)
+            val ots = (com.verumomnis.forensic.seal.OpenTimestampsClient.submitDeliveredFile(text.toByteArray(Charsets.UTF_8))
+                as? com.verumomnis.forensic.seal.OpenTimestampsClient.OtsResult.Success)?.proof
+            val pdf = com.verumomnis.forensic.seal.PasswordRequest.requestPdf(record, ots)
+            val dir = java.io.File(context.cacheDir, "password-request").apply { mkdirs() }
+            val file = java.io.File(dir, "password-request.pdf").apply { writeBytes(pdf) }
+            val decision = com.verumomnis.forensic.seal.SealedExportGateway.share(
+                context = context,
+                sourceFile = file,
+                chooserTitle = "Share password request",
+                wrapIfUnsealed = true
+            )
+            when (decision) {
+                is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed -> "Password request ready. It is not a verification result."
+                is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held -> decision.reason
+                is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked -> decision.reason
+            }
+        } catch (e: Exception) {
+            e.message ?: "The password request could not be made."
+        }
+    }
+
     fun shareWebsiteSealedFile(context: Context) {
         _state.value.websiteSealedFile?.let { SealedPdfExporter(context).share(it) }
     }
@@ -2577,7 +2620,7 @@ class VerumViewModel(
             _state.update { it.copy(sealError = "Please wait for the current analysis or report PDF to finish.") }
             return
         }
-        val bytes = _state.value.sealPdfBytes ?: return
+        var bytes = _state.value.sealPdfBytes ?: return
         val name = _state.value.sealPdfName.ifBlank { "sealed_document.pdf" }
         val type = _state.value.sealType
         val identity = _state.value.sealIdentity
@@ -2618,10 +2661,63 @@ class VerumViewModel(
             runCatching {
                 // A single verified sealed original is analysed as-is. A selected
                 // multi-file bundle is a new composite and is sealed exactly once.
-                val sealCheck = if (isBundle) null else
+                if (isBundle) {
+                    val kept = mutableListOf<String>()
+                    val fresh = mutableListOf<SealBundleSourceSelection>()
+                    for (selected in request.sealBundleSources) {
+                        val sourceBytes = selected.temporaryFile.readBytes()
+                        val check = com.verumomnis.forensic.seal.PresealedDocumentCheck.classify(
+                            sourceBytes, knownSealedSha512(sourceBytes.size.toLong())
+                        )
+                        when (check.status) {
+                            com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.VERIFIED_ORIGINAL ->
+                                kept += selected.provenance.fileName + " is sealed as " + (check.sealId ?: "an earlier seal") + ". It was left exactly as it is and was not sealed again."
+                            com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.CONTAINS_EARLIER_SEAL -> {
+                                _state.update {
+                                    it.copy(
+                                        sealBusy = false,
+                                        sealForensicRunning = false,
+                                        sealError = selected.provenance.fileName + " names an earlier seal and no longer matches it. Nothing was sealed."
+                                    )
+                                }
+                                return@runCatching
+                            }
+                            else -> fresh += selected
+                        }
+                    }
+                    if (kept.isNotEmpty() && fresh.isEmpty()) {
+                        _state.update {
+                            it.copy(
+                                sealBusy = false,
+                                sealForensicRunning = false,
+                                sealNotice = kept.joinToString(" ") + " No new document was sealed.",
+                                sealError = ""
+                            )
+                        }
+                        return@runCatching
+                    }
+                    if (kept.isNotEmpty() && fresh.isNotEmpty()) {
+                        val freshBytes = if (fresh.size == 1) fresh[0].temporaryFile.readBytes() else {
+                            com.verumomnis.forensic.pdf.PdfBundleBuilder.build(
+                                fresh.map { com.verumomnis.forensic.pdf.PdfBundleInput(it.provenance.fileName, it.temporaryFile) },
+                                getApplication<Application>().cacheDir
+                            ).bytes
+                        }
+                        bytes = freshBytes
+                        _state.update {
+                            it.copy(
+                                sealPdfBytes = freshBytes,
+                                sealBundleSources = fresh,
+                                sealNotice = kept.joinToString(" ") + " Only the new documents are sealed, as a bundle of their own."
+                            )
+                        }
+                    }
+                }
+                val sealingBundle = _state.value.sealBundleSources.size > 1
+                val sealCheck = if (isBundle && _state.value.sealBundleSources.size <= 1) null else if (!isBundle) 
                     com.verumomnis.forensic.seal.PresealedDocumentCheck.classify(
                         bytes, knownSealedSha512(bytes.size.toLong())
-                    )
+                    ) else null
                 if (sealCheck?.status ==
                     com.verumomnis.forensic.seal.PresealedDocumentCheck.Status.VERIFIED_ORIGINAL) {
                     scheduledForensicWorkId = handleVerifiedSealedOriginal(
@@ -2630,7 +2726,7 @@ class VerumViewModel(
                     return@runCatching
                 }
                 val sourceHash = vault.preservePdfSource(bytes)
-                val bundleSources = if (isBundle) request.sealBundleSources.map { selected ->
+                val bundleSources = if (sealingBundle) _state.value.sealBundleSources.map { selected ->
                     val componentHash = vault.preservePdfSource(selected.temporaryFile)
                     require(componentHash.equals(selected.provenance.sha512, ignoreCase = true)) {
                         "A selected source PDF changed after it was added to the bundle. The originals were not sealed."
@@ -2643,7 +2739,7 @@ class VerumViewModel(
                 var link = newDocumentLink(name, sourceHash, now, forensic).copy(
                     bundleSources = bundleSources
                 )
-                if (isBundle) {
+                if (sealingBundle) {
                     val earlierIds = bundleSources.flatMap { source ->
                         source.earlierSealIds + listOfNotNull(
                             source.sealId.takeIf { source.sourceAlreadySealed }

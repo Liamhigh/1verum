@@ -73,8 +73,8 @@ class DocumentWatermarkTest {
         assertEquals(0, result.pageErrors)
         assertTrue(result.sealedPdf.toString(Charsets.ISO_8859_1).startsWith("%PDF-"))
         PDDocument.load(result.sealedPdf).use { sealed ->
-            assertEquals(2, sealed.numberOfPages)
-            for (page in sealed.pages) {
+            assertEquals(3, sealed.numberOfPages) // front cover + 2 document pages
+            for (page in sealed.pages.drop(1)) { // page 1 is the front cover, which carries no watermark
                 val images = page.resources.xObjectNames.mapNotNull { name ->
                     page.resources.getXObject(name) as? PDImageXObject
                 }

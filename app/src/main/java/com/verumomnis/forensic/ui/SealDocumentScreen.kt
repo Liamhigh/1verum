@@ -1,5 +1,23 @@
 package com.verumomnis.forensic.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import com.verumomnis.forensic.ui.theme.VoBorderDim
+import com.verumomnis.forensic.ui.theme.VoGoldBorder
+import com.verumomnis.forensic.ui.theme.VoGoldWashStrong
+import com.verumomnis.forensic.ui.theme.VoGreenBright
+import com.verumomnis.forensic.ui.theme.VoNavy1
+import com.verumomnis.forensic.ui.theme.VoNavy2
+import com.verumomnis.forensic.ui.theme.VoRedText
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -33,6 +51,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Business
@@ -55,7 +82,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -616,16 +642,54 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
     val done = linkedReport && !scanning && state.reportPdfFile?.isFile == true && state.reportPdfError.isBlank()
     val error = if (linkedReport) state.reportPdfError else state.sealForensicError
     if (!scanning && !done && error.isBlank()) return
+    val forensicProgress = if (state.forensicWorkPercent > 0) state.forensicWorkPercent / 100f
+        else state.sealStage.progress
     Spacer(Modifier.height(24.dp))
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(VoSurfaceAlt.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-            .border(1.dp, VoBorder.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .background(
+                Brush.verticalGradient(listOf(VoNavy2.copy(alpha = 0.85f), VoNavy1)),
+                RoundedCornerShape(16.dp)
+            )
+            .border(
+                1.dp,
+                when {
+                    scanning -> VoGoldBorder
+                    done -> VoGreen.copy(alpha = 0.35f)
+                    else -> VoBorder
+                },
+                RoundedCornerShape(16.dp)
+            )
             .padding(16.dp)
     ) {
-        Text("Forensic report", fontFamily = Cormorant, fontSize = 20.sp, color = VoHeading)
-        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            ForensicScanEmblem(
+                scanning = scanning,
+                done = done,
+                failed = error.isNotBlank() && !scanning,
+                progress = forensicProgress
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                "Forensic report",
+                fontFamily = Cormorant,
+                fontWeight = FontWeight.Medium,
+                fontSize = 22.sp,
+                color = VoHeading,
+                modifier = Modifier.weight(1f)
+            )
+            if (!scanning && (done || error.isNotBlank())) {
+                Icon(
+                    imageVector = if (done) Icons.Filled.CheckCircle
+                        else Icons.Filled.ErrorOutline,
+                    contentDescription = null,
+                    tint = if (done) VoGreen else VoRed,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         if (scanning) {
             Text(
                 state.forensicWorkDetail.ifBlank {
@@ -641,15 +705,7 @@ private fun ForensicScanStatus(state: UiState, onOpenReport: () -> Unit,
                 )
             }
             Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = {
-                    if (state.forensicWorkPercent > 0) state.forensicWorkPercent / 100f
-                    else state.sealStage.progress
-                },
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                color = VoGold,
-                trackColor = VoBackground
-            )
+            SealingProgressBar(progress = forensicProgress, active = true)
             Spacer(Modifier.height(8.dp))
             Text(
                 "Once the sealed PDF is ready, extraction and report generation continue if you leave this screen or rotate your phone. Force-stopping the app can stop background work.",
@@ -1003,50 +1059,295 @@ private fun SealButton(label: String, enabled: Boolean, busy: Boolean, onClick: 
 
 @Composable
 private fun PipelineSection(pipeline: List<SealPipelineStep>, showForensicStep: Boolean = true) {
+    val steps = pipeline.filter { showForensicStep || it.name != "Forensic report" }
+    val completed = steps.count { it.status == SealPipelineStepStatus.COMPLETE }
+    val progress = if (steps.isEmpty()) 0f else completed.toFloat() / steps.size
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(VoSurfaceAlt.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-            .border(1.dp, VoBorder.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-            .padding(12.dp)
+            .background(
+                Brush.verticalGradient(listOf(VoNavy1, VoSurfaceAlt.copy(alpha = 0.10f), VoNavy1)),
+                RoundedCornerShape(16.dp)
+            )
+            .border(1.dp, VoGoldBorder, RoundedCornerShape(16.dp))
+            .padding(16.dp)
     ) {
-        Text("Sealing Pipeline", fontFamily = Cormorant, fontSize = 18.sp, color = VoHeading)
-        Spacer(Modifier.height(8.dp))
-        pipeline.filter { showForensicStep || it.name != "Forensic report" }.forEach { step ->
-            PipelineStepRow(step)
-            Spacer(Modifier.height(6.dp))
+        Text("Sealing Pipeline", fontFamily = Cormorant, fontWeight = FontWeight.Medium, fontSize = 22.sp, color = VoHeading)
+        Spacer(Modifier.height(12.dp))
+        SealingProgressBar(
+            progress = progress,
+            active = steps.any { it.status == SealPipelineStepStatus.PROCESSING },
+            failed = steps.any { it.status == SealPipelineStepStatus.ERROR }
+        )
+        Spacer(Modifier.height(16.dp))
+        steps.forEachIndexed { index, step ->
+            PipelineStepRow(
+                step = step,
+                isFirst = index == 0,
+                isLast = index == steps.lastIndex,
+                previousComplete = index > 0 && steps[index - 1].status == SealPipelineStepStatus.COMPLETE
+            )
         }
     }
 }
 
 @Composable
-private fun PipelineStepRow(step: SealPipelineStep) {
-    val (iconColor, icon) = when (step.status) {
-        SealPipelineStepStatus.PENDING -> VoBorder to "○"
-        SealPipelineStepStatus.PROCESSING -> VoGold to "◐"
-        SealPipelineStepStatus.COMPLETE -> VoGreen to "✓"
-        SealPipelineStepStatus.ERROR -> VoRed to "✕"
-    }
+private fun PipelineStepRow(
+    step: SealPipelineStep,
+    isFirst: Boolean,
+    isLast: Boolean,
+    previousComplete: Boolean
+) {
+    val accent by animateColorAsState(
+        targetValue = when (step.status) {
+            SealPipelineStepStatus.PENDING -> VoBorderDim
+            SealPipelineStepStatus.PROCESSING -> VoGold
+            SealPipelineStepStatus.COMPLETE -> VoGreen
+            SealPipelineStepStatus.ERROR -> VoRed
+        },
+        animationSpec = tween(350),
+        label = "pipelineStepColor"
+    )
+    val active = step.status == SealPipelineStepStatus.PROCESSING
+    val complete = step.status == SealPipelineStepStatus.COMPLETE
+    val rowBackground by animateColorAsState(
+        targetValue = when (step.status) {
+            SealPipelineStepStatus.PROCESSING -> VoGoldWashStrong
+            SealPipelineStepStatus.ERROR -> VoRed.copy(alpha = 0.08f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(350),
+        label = "pipelineStepBackground"
+    )
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier
+                .width(30.dp)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.matchParentSize()) {
+                val x = size.width / 2f
+                val middle = size.height / 2f
+                val doneLine = VoGreen.copy(alpha = 0.55f)
+                if (!isFirst) {
+                    drawLine(
+                        color = if (previousComplete) doneLine else VoBlueBorder,
+                        start = Offset(x, 0f), end = Offset(x, middle),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                }
+                if (!isLast) {
+                    drawLine(
+                        color = if (complete) doneLine else VoBlueBorder,
+                        start = Offset(x, middle), end = Offset(x, size.height),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
-                    .size(22.dp)
-                    .border(1.5.dp, iconColor, RoundedCornerShape(11.dp)),
+                    .size(28.dp)
+                    .background(VoNavy1, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text(icon, color = iconColor, fontSize = 11.sp)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(step.name, color = VoTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(step.detail, color = VoAccentBlue, fontSize = 10.5.sp, lineHeight = 14.sp)
+                if (active) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp),
+                        color = VoGold,
+                        strokeWidth = 2.5.dp,
+                        strokeCap = StrokeCap.Round
+                    )
+                    Icon(
+                        Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = VoGold,
+                        modifier = Modifier.size(12.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .background(
+                                if (step.status == SealPipelineStepStatus.PENDING) VoNavy1 else accent.copy(alpha = 0.14f),
+                                CircleShape
+                            )
+                            .border(1.5.dp, accent, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = when (step.status) {
+                                SealPipelineStepStatus.COMPLETE -> Icons.Filled.Check
+                                SealPipelineStepStatus.ERROR -> Icons.Filled.Close
+                                else -> pipelineStepIcon(step.name)
+                            },
+                            contentDescription = null,
+                            tint = if (step.status == SealPipelineStepStatus.PENDING) VoAccentBlue.copy(alpha = 0.7f) else accent,
+                            modifier = Modifier.size(if (step.status == SealPipelineStepStatus.PENDING) 13.dp else 16.dp)
+                        )
+                    }
+                }
             }
         }
+        Spacer(Modifier.width(10.dp))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 2.dp)
+                .background(rowBackground, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Text(
+                step.name,
+                color = when {
+                    active -> VoGoldSoft
+                    step.status == SealPipelineStepStatus.ERROR -> VoRedText
+                    step.status == SealPipelineStepStatus.PENDING -> VoTextPrimary.copy(alpha = 0.75f)
+                    else -> VoTextPrimary
+                },
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(step.detail, color = if (step.status == SealPipelineStepStatus.PENDING) VoTextMuted else VoAccentBlue,
+                fontSize = 12.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+private fun pipelineStepIcon(name: String): androidx.compose.ui.graphics.vector.ImageVector = when (name) {
+    "GPS + Device" -> Icons.Filled.LocationOn
+    "SHA-256", "SHA-512" -> Icons.Filled.Fingerprint
+    "OpenTimestamps" -> Icons.Filled.Schedule
+    "A4 Watermark" -> Icons.Filled.Description
+    "Clean QR Code" -> Icons.Filled.QrCode2
+    "Seal Footer", "Finalize" -> Icons.Filled.Shield
+    "Forensic report" -> Icons.Filled.Search
+    else -> Icons.Filled.RadioButtonUnchecked
+}
+
+/** Rounded, smoothly animated determinate progress in the navy and gold palette. */
+@Composable
+private fun SealingProgressBar(progress: Float, active: Boolean, failed: Boolean = false) {
+    val target = progress.coerceIn(0f, 1f)
+    val animated by animateFloatAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "sealingProgress"
+    )
+    val shimmer = if (active) {
+        val transition = rememberInfiniteTransition(label = "progressShimmer")
+        val position by transition.animateFloat(
+            initialValue = -0.3f,
+            targetValue = 1.3f,
+            animationSpec = infiniteRepeatable(animation = tween(1600, easing = LinearEasing)),
+            label = "progressShimmerPosition"
+        )
+        position
+    } else null
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .clip(RoundedCornerShape(50))
+            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f) }
+    ) {
+        drawRect(VoBlueBorder.copy(alpha = 0.65f))
+        val width = size.width * animated.coerceIn(0f, 1f)
+        if (width > 0f) {
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = when {
+                        failed -> listOf(VoRed, VoRedText)
+                        target >= 1f -> listOf(VoGreen, VoGreenBright)
+                        else -> listOf(VoGoldDark, VoGold, VoGoldSoft)
+                    },
+                    startX = 0f,
+                    endX = size.width
+                ),
+                size = androidx.compose.ui.geometry.Size(width, size.height),
+                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+            )
+            shimmer?.let {
+                val center = width * it
+                val band = (size.width * 0.22f).coerceAtLeast(1f)
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, VoHeading.copy(alpha = 0.45f), Color.Transparent),
+                        startX = center - band,
+                        endX = center + band
+                    ),
+                    size = androidx.compose.ui.geometry.Size(width, size.height),
+                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                )
+            }
+        }
+    }
+}
+
+/** The Verum globe inside a ring showing the forensic scan's current state. */
+@Composable
+private fun ForensicScanEmblem(scanning: Boolean, done: Boolean, failed: Boolean, progress: Float) {
+    val accent = when {
+        scanning -> VoGold
+        done -> VoGreen
+        failed -> VoRed
+        else -> VoAccentBlue
+    }
+    val animated by animateFloatAsState(
+        targetValue = if (done) 1f else progress.coerceIn(0f, 1f),
+        animationSpec = tween(650, easing = FastOutSlowInEasing),
+        label = "forensicEmblemProgress"
+    )
+    val angle = if (scanning) {
+        val transition = rememberInfiniteTransition(label = "forensicEmblem")
+        val rotation by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(animation = tween(2200, easing = LinearEasing)),
+            label = "forensicEmblemRotation"
+        )
+        rotation
+    } else 0f
+    Box(modifier = Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.18f), Color.Transparent)))
+            val stroke = 2.dp.toPx()
+            val inset = 4.dp.toPx()
+            val arcSize = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
+            drawCircle(VoBlueBorder, radius = (size.minDimension - inset * 2) / 2f, style = Stroke(stroke))
+            if (animated > 0f) {
+                drawArc(
+                    color = accent,
+                    startAngle = -90f,
+                    sweepAngle = 360f * animated,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round)
+                )
+            }
+            if (scanning) {
+                drawArc(
+                    color = VoGoldSoft,
+                    startAngle = angle - 90f,
+                    sweepAngle = 52f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(stroke + 1.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+        Image(
+            painter = painterResource(R.drawable.vo_badge),
+            contentDescription = null,
+            modifier = Modifier.size(36.dp).clip(CircleShape)
+        )
     }
 }
 

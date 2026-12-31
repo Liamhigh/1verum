@@ -378,6 +378,10 @@ fun SealDocumentScreen(
                     }
                 }
             )
+            Spacer(Modifier.height(20.dp))
+            // Batch 5 audio, video, photo and chat-export sealing, also offered here where users seal.
+            // Same panel and same sealing code (sealPickedFiles) as the Verify screen.
+            AudioSealPanel(viewModel)
             }
             if (state.sealBusy) {
                 Text(state.sealPdfName, color = VoTextPrimary, fontSize = 14.sp)
@@ -1697,7 +1701,7 @@ private fun InfoSection() {
         VoGoldRule()
         Spacer(Modifier.height(12.dp))
         Text(
-            "Every document sealed by Verum Omnis receives a forensic-grade cryptographic seal that makes it tamper-evident and court-admissible.",
+            "Every document sealed by Verum Omnis receives a forensic-grade cryptographic seal. A seal proves the truth of the record: an exact byte-for-byte copy of the document as it stood when sealed. The court decides the matter.",
             fontSize = 15.sp,
             color = VoTextMuted,
             lineHeight = 22.sp
@@ -1713,7 +1717,7 @@ private fun InfoSection() {
             InfoItem("Clean QR Code", "QR code modules only — no border, no box, no interfering elements. Positioned top-right with natural white quiet zone and subtle gray panel. Scans instantly with any phone.", Modifier.weight(1f))
             InfoItem("Dual Hash", "SHA-256 for OpenTimestamps blockchain anchoring. SHA-512 as the Verum forensic fingerprint. Two independent hashes, zero trust required.", Modifier.weight(1f))
             InfoItem("Bitcoin Blockchain", "OpenTimestamps can submit a digest for later Bitcoin attestation. Check the recorded proof status; confirmation timing varies. A hash alone does not establish time or legal admissibility.", Modifier.weight(1f))
-            InfoItem("Identity Pipeline", "Optional sender identity (name, ID, address, email) encoded into the QR code for affidavit pre-fill and chain of custody.", Modifier.weight(1f))
+            InfoItem("Identity Pipeline", "Optional sender identity (name, ID, address, email) stays on the Private Certificate, together with GPS and device details, unless the sealer chooses to include it in the public QR code.", Modifier.weight(1f))
             InfoItem("GPS + Device", "Automatic geolocation and device fingerprint capture. Proves where and from what device the seal was applied.", Modifier.weight(1f))
             InfoItem("Password Protection", "Optional AES-256 password protection with delivery receipt cover page. Recipient must email sender for password — that email IS the read receipt.", Modifier.weight(1f))
             InfoItem("Tamper Detection", "Recipient uploads document to the Verification Hub. If SHA-512 doesn't match — 'TAMPERED — DO NOT ACCEPT'. Cryptographically impossible to forge.", Modifier.weight(1f))

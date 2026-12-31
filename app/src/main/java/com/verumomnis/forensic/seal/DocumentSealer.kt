@@ -18,6 +18,8 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.font.PDFont
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
@@ -231,7 +233,7 @@ object DocumentSealer {
                         SealFrontCover.CoverFonts.website(sealed, fontContext)
                     )
                     pageLinks += cover to boxes
-                    drawFooterBand(sealed, cover, footH, options, priorChain, sealId, sha512, ts, 1, totalPages, pageLink)
+                    drawFooterBand(sealed, cover, footH, options, priorChain, sealId, sha512, ts, 1, totalPages, pageLink, SealFrontCover.CoverFonts.website(sealed, fontContext))
                         .let { pageLinks[pageLinks.size - 1] = cover to (boxes + it) }
                 }
                 val short512 = sha512.substring(0, 16)
@@ -548,8 +550,21 @@ object DocumentSealer {
         short512: String,
         ts: String,
         physNo: Int,
-        pageCount: Int
+        pageCount: Int,
+        fonts: SealFrontCover.CoverFonts? = null
     ): List<SealFrontCover.LinkBox> {
+        val labelFont: PDFont = fonts?.helvBold ?: PDType1Font.HELVETICA_BOLD
+        val bodyFont: PDFont = fonts?.helv ?: PDType1Font.HELVETICA
+        fun widthOf(t: String, f: PDFont, size: Float): Float =
+            runCatching { f.getStringWidth(SealFrontCover.safe(t)) / 1000f * size }.getOrDefault(textWidth(t, PDType1Font.HELVETICA, size))
+        fun drawFont(text: String, font: PDFont, size: Float, r: Float, g: Float, b: Float, x: Float, y: Float) {
+            cs.beginText()
+            cs.setFont(font, size)
+            cs.setNonStrokingColor(r, g, b)
+            cs.newLineAtOffset(x, y)
+            cs.showText(if (font is PDType0Font) SealFrontCover.safe(text) else sanitize(text))
+            cs.endText()
+        }
         val fy = footerH * 0.02f / 1.054f
         val fs = footerH / 3.054f
         val stLabel = if (options.sealType == "commercial" && options.org != null) {
@@ -563,21 +578,21 @@ object DocumentSealer {
         val footSize = fs * 0.75f
         val stTxt = stLabel + chainLabel
         val stSize = fs * 0.8f
-        val stW = textWidth(stTxt, PDType1Font.HELVETICA_BOLD, stSize)
+        val stW = widthOf(stTxt, labelFont, stSize)
         var siteSize = footSize
         val siteMax = maxOf(pw * 0.5f, pw - footRight * 2f - stW - fs * 1.5f)
-        while (siteSize > 3.5f && textWidth(FOOTER_SITE_TEXT, PDType1Font.HELVETICA, siteSize) > siteMax) siteSize -= 0.2f
-        val siteW = textWidth(FOOTER_SITE_TEXT, PDType1Font.HELVETICA, siteSize)
+        while (siteSize > 3.5f && widthOf(FOOTER_SITE_TEXT, bodyFont, siteSize) > siteMax) siteSize -= 0.2f
+        val siteW = widthOf(FOOTER_SITE_TEXT, bodyFont, siteSize)
         val siteX = maxOf(footLeft + stW + footSize, pw - footRight - siteW)
         val topY = fy + fs * 1.8f
-        drawText(cs, stTxt, PDType1Font.HELVETICA_BOLD, stSize, GOLD[0], GOLD[1], GOLD[2], footLeft, topY)
-        drawText(cs, FOOTER_SITE_TEXT, PDType1Font.HELVETICA, siteSize, SLATE[0], SLATE[1], SLATE[2], siteX, topY)
+        drawFont(stTxt, labelFont, stSize, GOLD[0], GOLD[1], GOLD[2], footLeft, topY)
+        drawFont(FOOTER_SITE_TEXT, bodyFont, siteSize, SLATE[0], SLATE[1], SLATE[2], siteX, topY)
         val idTxt = "VERUM OMNIS SEALED ORIGINAL  |  Seal: $sealId  |  SHA-512: $short512...  |  $ts  |  page $physNo/$pageCount" + chainLabel
         var idSize = footSize
         val idMax = pw - footLeft - footRight
-        while (idSize > 3.5f && textWidth(idTxt, PDType1Font.HELVETICA, idSize) > idMax) idSize -= 0.2f
-        drawText(cs, idTxt, PDType1Font.HELVETICA, idSize, SLATE[0], SLATE[1], SLATE[2], footLeft, fy + fs * 0.5f)
-        return listOf(SealFrontCover.lineLink(FOOTER_SITE_TEXT, PDType1Font.HELVETICA, siteSize, siteX, topY))
+        while (idSize > 3.5f && widthOf(idTxt, bodyFont, idSize) > idMax) idSize -= 0.2f
+        drawFont(idTxt, bodyFont, idSize, SLATE[0], SLATE[1], SLATE[2], footLeft, fy + fs * 0.5f)
+        return listOf(SealFrontCover.lineLink(FOOTER_SITE_TEXT, bodyFont, siteSize, siteX, topY))
     }
 
     /** Cover footer band: same rows as the document pages, on the band below the navy cover. */
@@ -592,13 +607,14 @@ object DocumentSealer {
         ts: String,
         physNo: Int,
         pageCount: Int,
-        pageLink: String
+        pageLink: String,
+        fonts: SealFrontCover.CoverFonts? = null
     ): List<SealFrontCover.LinkBox> {
         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
             cs.setNonStrokingColor(DARK[0], DARK[1], DARK[2])
             cs.addRect(0f, 0f, page.mediaBox.width, footerH)
             cs.fill()
-            return drawFooterRows(cs, page.mediaBox.width, footerH, options, priorChain, sealId, sha512.substring(0, 16), ts, physNo, pageCount)
+            return drawFooterRows(cs, page.mediaBox.width, footerH, options, priorChain, sealId, sha512.substring(0, 16), ts, physNo, pageCount, fonts)
         }
     }
 

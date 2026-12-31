@@ -1391,15 +1391,90 @@ private fun ResultsCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { viewModel.shareWebsiteSealedFile(context) })
         } else {
-            outputs.forEachIndexed { index, output ->
-                if (index > 0) Spacer(Modifier.height(8.dp))
+            var bundleMessage by remember { mutableStateOf("") }
+            var askZipPassword by remember { mutableStateOf(false) }
+            var zipPassword by remember { mutableStateOf("") }
+            val protectedDoc = outputs.any { it.file.name.contains("sealed-protected", ignoreCase = true) }
+            DownloadButton(
+                label = "Share sealed bundle (ZIP)",
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    if (protectedDoc) {
+                        askZipPassword = true
+                    } else {
+                        bundleMessage = viewModel.shareSealedBundle(context)
+                    }
+                }
+            )
+            if (askZipPassword) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = zipPassword,
+                    onValueChange = { zipPassword = it },
+                    label = { Text("Password for the AES-256 ZIP") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
                 DownloadButton(
-                    label = "Share ${output.label}",
-                    primary = index == 0,
+                    label = "Share encrypted bundle (ZIP)",
+                    primary = true,
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(output.file) }
+                    onClick = {
+                        bundleMessage = viewModel.shareSealedBundle(context, zipPassword)
+                        if (bundleMessage.isEmpty()) { askZipPassword = false; zipPassword = "" }
+                    }
                 )
             }
+            if (bundleMessage.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(bundleMessage, color = VoAccentBlue, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+            outputs.forEachIndexed { index, output ->
+                Spacer(Modifier.height(8.dp))
+                if (output.label == "Private certificate" || output.file.name.contains("PRIVATE-do-not-share", ignoreCase = true)) {
+                    Text(
+                        "Private certificate stays on this device and is not included in the share bundle.",
+                        color = VoTextMuted, fontSize = 13.sp, lineHeight = 19.sp
+                    )
+                } else {
+                    DownloadButton(
+                        label = "Share " + output.label,
+                        primary = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(output.file) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            DownloadButton(
+                label = "Share .ots receipt as .ots.txt",
+                primary = false,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { bundleMessage = viewModel.shareOtsAsText(context) }
+            )
+            Spacer(Modifier.height(8.dp))
+            DownloadButton(
+                label = "Send a reply asking the recipient to check on the website",
+                primary = false,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { bundleMessage = viewModel.shareRecipientReply(context) }
+            )
+            Spacer(Modifier.height(8.dp))
+            var driveLink by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = driveLink,
+                onValueChange = { driveLink = it },
+                label = { Text("Google Drive link") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            DownloadButton(
+                label = "Share Drive QR page",
+                primary = false,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { bundleMessage = viewModel.shareDriveQrPage(context, driveLink) }
+            )
         }
         TextButton(onClick = { showDetails = !showDetails }) {
             Text(if (showDetails) "Hide seal details" else "Show seal details", color = VoAccentBlue)

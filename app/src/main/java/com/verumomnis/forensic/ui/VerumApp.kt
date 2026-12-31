@@ -30,7 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.Email
@@ -113,21 +113,26 @@ fun VerumApp(
     var confirmNewScan by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
-    // Simple in-app back stack: every screen switch pushes the previous screen,
-    // the system back button / top-bar arrow pops it (falls back to scan home).
-    val backStack = remember { mutableStateListOf<Screen>() }
+    // Persisted in-app back stack (saved across screen rotation).
+    var backStackNames by rememberSaveable { mutableStateOf(emptyList<String>()) }
     fun navigate(target: Screen) {
         val destination = if (target == Screen.SCAN_HOME) Screen.SEAL_DOCUMENT else target
         if (destination != screen) {
-            backStack.add(screen)
+            backStackNames = backStackNames + screen.name
             screen = destination
         }
     }
     fun goBack() {
-        screen = if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else Screen.LANDING
+        if (backStackNames.isNotEmpty()) {
+            val prev = runCatching { Screen.valueOf(backStackNames.last()) }.getOrDefault(Screen.LANDING)
+            backStackNames = backStackNames.dropLast(1)
+            screen = prev
+        } else {
+            screen = Screen.LANDING
+        }
     }
     fun resetToHome() {
-        backStack.clear()
+        backStackNames = emptyList()
         viewModel.clearSealDocument()
         screen = Screen.LANDING
     }
@@ -135,7 +140,7 @@ fun VerumApp(
         if (!state.sealBusy) viewModel.clearSealDocument()
         navigate(Screen.SEAL_DOCUMENT)
     }
-    BackHandler(enabled = backStack.isNotEmpty() && !showMenu) { goBack() }
+    BackHandler(enabled = backStackNames.isNotEmpty() && !showMenu) { goBack() }
 
     val scope = rememberCoroutineScope()
     val locationPermission = rememberLauncherForActivityResult(
@@ -234,7 +239,7 @@ fun VerumApp(
 
             if (screen == Screen.STORY) {
                 StoryScreen(
-                    onEnter = { onStorySeen(); navigate(Screen.LANDING) },
+                    onEnter = { onStorySeen(); resetToHome() },
                     onReadConstitution = { onStorySeen(); navigate(Screen.CONSTITUTION) }
                 )
             } else if (screen == Screen.LANDING) {
@@ -253,7 +258,9 @@ fun VerumApp(
                     onOpenRecent = { navigate(Screen.VAULT) },
                     onConstitution = { navigate(Screen.CONSTITUTION) },
                     onSealingGuide = { navigate(Screen.SEALING_GUIDE) },
-                    onDocuments = { navigate(Screen.VAULT) }
+                    onDocuments = { navigate(Screen.VAULT) },
+                    onScanQr = { navigate(Screen.SCAN_SEAL) },
+                    onSettings = { navigate(Screen.SETTINGS) }
                 )
             } else {
                 Scaffold(
@@ -299,7 +306,11 @@ fun VerumApp(
                                         enabled = state.report != null
                                     ) { Icon(Icons.Filled.Description, contentDescription = "Report", tint = if (state.report != null) com.verumomnis.forensic.ui.theme.VoAccentBlue else VoTextMuted) }
                                 }
-                                IconButton(onClick = { navigate(Screen.VAULT) }) { Icon(Icons.Filled.Folder, contentDescription = "Vault", tint = com.verumomnis.forensic.ui.theme.VoAccentBlue) }
+                                if (screen == Screen.VAULT) {
+                                    IconButton(onClick = { navigate(Screen.SETTINGS) }) { Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = com.verumomnis.forensic.ui.theme.VoAccentBlue) }
+                                } else {
+                                    IconButton(onClick = { navigate(Screen.VAULT) }) { Icon(Icons.Filled.Folder, contentDescription = "Vault", tint = com.verumomnis.forensic.ui.theme.VoAccentBlue) }
+                                }
                             }
                         )
                     }
@@ -318,7 +329,13 @@ fun VerumApp(
                                 state = state,
                                 viewModel = viewModel,
                                 onSharePdf = onSharePdf,
-                                onNewScan = { confirmNewScan = true }
+                                onNewScan = {
+                                    if (state.report == null && state.scanResult == null) {
+                                        openSealing()
+                                    } else {
+                                        confirmNewScan = true
+                                    }
+                                }
                             )
                             Screen.EMAIL -> EmailScreen(state, viewModel, onExportEmail)
                             Screen.TAX -> TaxScreen(viewModel)
@@ -333,7 +350,10 @@ fun VerumApp(
                                 reportPdfGenerating = state.reportPdfGenerating,
                                 onShareArtifact = { artifact ->
                                     com.verumomnis.forensic.pdf.SealedPdfExporter(context).share(artifact.file)
-                                }
+                                },
+                                archivedChats = state.archivedChats,
+                                onOpenArchivedChatPdf = { session -> viewModel.openArchivedChatPdf(context, session) },
+                                onShareArchivedChatPdf = { session -> viewModel.shareArchivedChatPdf(context, session) }
                             )
                             Screen.STORY -> {}
                             Screen.LANDING -> {}
@@ -362,7 +382,11 @@ fun VerumApp(
                                 onBack = { goBack() },
                                 onScanAgain = {
                                     viewModel.clearScanSeal()
-                                    navigate(Screen.SCAN_SEAL)
+                                    if (backStackNames.lastOrNull() == Screen.SCAN_SEAL.name) {
+                                        goBack()
+                                    } else {
+                                        screen = Screen.SCAN_SEAL
+                                    }
                                 }
                             )
                             Screen.CONSTITUTION -> ConstitutionScreen()
@@ -424,7 +448,7 @@ fun VerumApp(
                 )
             }
 
-            state.guardianBlock?.let { assessment ->
+            if (screen != Screen.CONSTITUTION) state.guardianBlock?.let { assessment ->
                 GuardianBlockScreen(
                     assessment = assessment,
                     report = state.report,
@@ -494,9 +518,9 @@ private fun ActionsSheet(
         ActionRow(Icons.Filled.Email, "Draft sealed email", "AI-drafted, delivered as a sealed PDF", onDraftEmail)
         ActionRow(Icons.Filled.Calculate, "Tax return", "Company or individual · 50% of accountant fee", onTax)
         ActionRow(Icons.Filled.AccessTime, "Event timeline", "Chronological reconstruction of evidence", onTimeline)
-        ActionRow(Icons.Filled.Person, "Actor profiles", "Per-person dishonesty scorecard", onActorProfile)
+        ActionRow(Icons.Filled.Person, "Actor profiles", "Anchored person mentions and contradictions", onActorProfile)
         ActionRow(Icons.Filled.Difference, "Contradiction analysis", "Detailed contradiction breakdown", onContradictionDetail)
-        ActionRow(Icons.Filled.CompareArrows, "Report comparison", "Side-by-side report analysis", onReportComparison)
+        ActionRow(Icons.AutoMirrored.Filled.CompareArrows, "Report comparison", "Side-by-side report analysis", onReportComparison)
         ActionRow(Icons.Filled.AccountBalance, "Read Constitution", "Verum Omnis governing principles", onReadConstitution)
         }
         Spacer(Modifier.height(12.dp))

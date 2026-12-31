@@ -117,7 +117,7 @@ data class FileEntry(
  */
 const val VERUM_OMNIS = "Verum Omnis"
 
-data class ChatMessage(val author: String, val text: String, val fromUser: Boolean)
+data class ChatMessage(val author: String, val text: String, val fromUser: Boolean, val timestampMs: Long = System.currentTimeMillis())
 
 /**
  * A file that has been picked and validated but not yet added to the sealed case.
@@ -339,7 +339,16 @@ data class UiState(
     val scanSealPdfBytes: ByteArray? = null,
     val scanSealPdfName: String = "",
     val scanSealResult: com.verumomnis.forensic.model.SealScanResult? = null,
-    val scanSealBusy: Boolean = false
+    val scanSealBusy: Boolean = false,
+    /** Proactive AI review of an uploaded/shared email or file against the vault. */
+    val incomingReview: com.verumomnis.forensic.chat.IncomingEvidenceReview? = null,
+    val proposedEmailReply: com.verumomnis.forensic.chat.ProposedEmailReply? = null,
+    val sealedEmailReply: com.verumomnis.forensic.chat.SealedEmailReplyResult? = null,
+    val emailReplyBusy: Boolean = false,
+    val emailReplyStatusNotice: String = "",
+    /** Read-only archived chat sessions stored in the vault. */
+    val archivedChats: List<com.verumomnis.forensic.chat.ArchivedChatSession> = emptyList(),
+    val chatArchiveNotice: String = ""
 ) {
     companion object {
         fun defaultSealPipeline(): List<SealPipelineStep> = listOf(
@@ -1568,6 +1577,10 @@ class VerumViewModel(
                 )
             }.getOrDefault(emptyList())
 
+            val archived = runCatching {
+                com.verumomnis.forensic.chat.ChatArchiveManager.listArchivedSessions(vault)
+            }.getOrDefault(emptyList())
+
             _state.update {
                 it.copy(
                     vaultSealedCount = sealed,
@@ -1576,7 +1589,8 @@ class VerumViewModel(
                     },
                     vaultFlaggedCount = flagged,
                     recentActivity = recent,
-                    scanSets = sets
+                    scanSets = sets,
+                    archivedChats = archived
                 )
             }
         }
@@ -3596,6 +3610,10 @@ class VerumViewModel(
             return
         }
         _state.update { it.copy(chat = it.chat + ChatMessage("You", text, fromUser = true)) }
+        if (_state.value.proposedEmailReply != null && isReplyRevisionRequest(text)) {
+            reviseProposedEmailReply(text)
+            return
+        }
         val reply = respond(text)
         _state.update { it.copy(chat = it.chat + ChatMessage(VERUM_OMNIS, reply, fromUser = false)) }
     }
@@ -3842,4 +3860,536 @@ class VerumViewModel(
             it.copy(files = it.files + FileEntry(audio.fileName, "audio", "queued", audio.sha512, it.gps?.let { g -> "%.4f, %.4f".format(g.latitude, g.longitude) } ?: ""))
         }
     }
+
+    // ── Chat "+" menu, incoming email/file advisor, sealed replies & chat archives ──
+
+    @Volatile
+    private var lastArchivedChatSignature: String = ""
+
+    private fun buildVaultHistoryRecords(): List<com.verumomnis.forensic.chat.VaultHistoryRecord> {
+        val out = mutableListOf<com.verumomnis.forensic.chat.VaultHistoryRecord>()
+        val activeSeal = _state.value.scanResult?.seal?.sealId ?: ""
+        documents.forEach { doc ->
+            out += com.verumomnis.forensic.chat.VaultHistoryRecord(
+                documentName = doc.fileName,
+                sealId = activeSeal,
+                sha512 = doc.sha512,
+                text = doc.text
+            )
+        }
+        runCatching { vault.listReports() }.getOrDefault(emptyList()).forEach { report ->
+            val summaryText = buildString {
+                appendLine(report.title)
+                appendLine(report.executiveSummary)
+                report.contradictions.forEach { c ->
+                    appendLine(c.claimA.source + " p." + c.claimA.page + ": " + c.claimA.text)
+                    appendLine(c.claimB.source + " p." + c.claimB.page + ": " + c.claimB.text)
+                }
+                report.timeline.forEach { t -> appendLine(t.dateTime + ": " + t.description) }
+            }
+            out += com.verumomnis.forensic.chat.VaultHistoryRecord(
+                documentName = report.title.ifBlank { report.reference },
+                sealId = report.seal.sealId,
+                sha512 = report.seal.sha512,
+                text = summaryText,
+                knownPersons = report.extractedPersons.map { it.name }
+            )
+        }
+        return out
+    }
+
+    private fun activeOnDeviceCompleter(): com.verumomnis.forensic.research.OnDeviceTextCompleter? {
+        val activeModel = communicatorModel ?: reportWriterModel ?: return null
+        return com.verumomnis.forensic.research.OnDeviceTextCompleter { prompt, maxTokens ->
+            activeModel.complete(prompt, maxTokens)
+        }
+    }
+
+    /**
+     * Ingest any uploaded or shared file/email URI into Ask Verum Omnis.
+     * Parses email headers (.eml, .msg, .pdf, .txt) or document text, reviews it against the
+     * user's vault history, and presents proactive one-tap next steps. Nothing runs automatically.
+     */
+    fun ingestIncomingUri(context: Context, uri: Uri, sourceLabel: String = "Uploaded file") {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val resolver = context.contentResolver
+                var fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "incoming_file"
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) c.getString(idx)?.takeIf { it.isNotBlank() }?.let { fileName = it }
+                    }
+                }
+                val mimeType = resolver.getType(uri).orEmpty().ifBlank {
+                    when {
+                        fileName.endsWith(".eml", true) -> "message/rfc822"
+                        fileName.endsWith(".msg", true) -> "application/vnd.ms-outlook"
+                        fileName.endsWith(".pdf", true) -> "application/pdf"
+                        fileName.endsWith(".txt", true) -> "text/plain"
+                        else -> "application/octet-stream"
+                    }
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read selected file.")
+
+                var extractedText: String? = null
+                var pageCount = 1
+                if (mimeType.equals("application/pdf", true) || fileName.endsWith(".pdf", true)) {
+                    runCatching {
+                        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context.applicationContext)
+                        com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes).use { doc ->
+                            pageCount = doc.numberOfPages.coerceAtLeast(1)
+                            extractedText = com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc)
+                        }
+                    }
+                }
+
+                val item = com.verumomnis.forensic.chat.EmailParser.parseBytes(
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    rawBytes = bytes,
+                    extractedText = extractedText,
+                    pageCount = pageCount,
+                    sourceLabel = sourceLabel
+                )
+                presentIncomingReview(item)
+            } catch (e: Exception) {
+                postAi("Could not read the uploaded file: " + (e.message ?: "unknown error"))
+            }
+        }
+    }
+
+    /** Ingest pasted email text or an Android ACTION_SEND text/plain share from Gmail or another mail app. */
+    fun ingestPastedOrSharedEmail(
+        text: String,
+        subject: String? = null,
+        sender: String? = null,
+        sourceLabel: String = "Pasted email"
+    ) {
+        if (text.isBlank()) return
+        val assessment = GuardianBrain.validatePrompt(text)
+        if (assessment.hardStopRequired) {
+            blockForGuardian(assessment)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val item = com.verumomnis.forensic.chat.EmailParser.parseSharedOrPastedText(
+                text = text,
+                sharedSubject = subject,
+                sharedSender = sender,
+                sourceLabel = sourceLabel
+            )
+            presentIncomingReview(item)
+        }
+    }
+
+    private fun presentIncomingReview(item: com.verumomnis.forensic.chat.ParsedIncomingItem) {
+        val review = com.verumomnis.forensic.chat.IncomingEvidenceAdvisor.review(
+            item = item,
+            vaultHistory = buildVaultHistoryRecords(),
+            completer = activeOnDeviceCompleter()
+        )
+        _state.update {
+            it.copy(
+                incomingReview = review,
+                proposedEmailReply = null,
+                sealedEmailReply = null,
+                emailReplyStatusNotice = "",
+                chat = it.chat + ChatMessage(
+                    author = "You",
+                    text = (if (item.kind == com.verumomnis.forensic.chat.IncomingItemKind.EMAIL) "Uploaded email: " else "Uploaded file: ") + item.displayTitle,
+                    fromUser = true
+                ) + ChatMessage(
+                    author = VERUM_OMNIS,
+                    text = review.proactiveGuidance,
+                    fromUser = false
+                )
+            )
+        }
+    }
+
+    /** Bring a sealed vault document into chat context so the user can ask questions about it. */
+    fun attachVaultDocumentToChat(set: ScanSet) {
+        val sealRef = set.sealReference?.takeIf { it.isNotBlank() }?.let { " (seal $it)" } ?: ""
+        _state.update {
+            it.copy(
+                chat = it.chat + ChatMessage(
+                    author = "You",
+                    text = "Attached vault document: " + set.name + sealRef,
+                    fromUser = true
+                ) + ChatMessage(
+                    author = VERUM_OMNIS,
+                    text = "Vault record \"" + set.name + "\"" + sealRef + " is now in focus for this chat. " +
+                        "Ask about contradictions, timeline, legal framework, or tap + to run deep research or check citations.",
+                    fromUser = false
+                )
+            )
+        }
+    }
+
+    /** Execute a single user-tapped next step from the IncomingEvidenceReviewCard. Nothing runs automatically. */
+    fun handleIncomingAction(action: com.verumomnis.forensic.chat.SuggestedActionType) {
+        val review = _state.value.incomingReview ?: return
+        when (action) {
+            com.verumomnis.forensic.chat.SuggestedActionType.SEAL_FILE -> sealIncomingReviewedItem(review)
+            com.verumomnis.forensic.chat.SuggestedActionType.RUN_FORENSIC_ANALYSIS -> runForensicAnalysisOnIncoming(review)
+            com.verumomnis.forensic.chat.SuggestedActionType.DRAFT_SEALED_REPLY -> proposeEmailReplyForIncoming(review)
+            com.verumomnis.forensic.chat.SuggestedActionType.CHECK_CITATIONS -> {
+                val query = review.item.bodyText.ifBlank { review.item.subject }
+                checkCitations(query)
+            }
+        }
+    }
+
+    private fun sealIncomingReviewedItem(review: com.verumomnis.forensic.chat.IncomingEvidenceReview) {
+        if (review.sealedStatus is com.verumomnis.forensic.chat.SealedItemStatus.Sealed ||
+            review.sealedStatus is com.verumomnis.forensic.chat.SealedItemStatus.Sealing
+        ) return
+
+        _state.update {
+            it.copy(incomingReview = review.copy(sealedStatus = com.verumomnis.forensic.chat.SealedItemStatus.Sealing, statusNotice = "Sealing into vault…"))
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val sealed = com.verumomnis.forensic.chat.SealedEmailReplyBuilder.sealIncomingItem(
+                    context = getApplication(),
+                    vault = vault,
+                    item = review.item,
+                    anchorDelivered = documentSealServices.anchorDelivered
+                )
+                addDocument(
+                    EvidenceDocument(
+                        evidenceId = "INC-" + review.item.id,
+                        fileName = review.item.fileName,
+                        type = if (review.item.kind == com.verumomnis.forensic.chat.IncomingItemKind.EMAIL) "email" else "document",
+                        text = buildString {
+                            if (review.item.kind == com.verumomnis.forensic.chat.IncomingItemKind.EMAIL) {
+                                appendLine(review.item.emailHeaderSummary())
+                                appendLine()
+                            }
+                            append(review.item.bodyText)
+                        }.trim(),
+                        sha512 = review.item.sha512,
+                        originalBytes = review.item.rawBytes,
+                        sealId = sealed.sealId
+                    )
+                )
+                _state.update {
+                    it.copy(
+                        incomingReview = it.incomingReview?.copy(
+                            sealedStatus = sealed,
+                            statusNotice = sealed.otsMessage
+                        )
+                    )
+                }
+                refreshVaultStats()
+                postAi("Sealed \"" + review.item.displayTitle + "\" into your vault (" + sealed.sealId + "). " + sealed.otsMessage)
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        incomingReview = it.incomingReview?.copy(
+                            sealedStatus = com.verumomnis.forensic.chat.SealedItemStatus.Unsealed,
+                            statusNotice = "Sealing failed: " + (e.message ?: "unknown error")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun runForensicAnalysisOnIncoming(review: com.verumomnis.forensic.chat.IncomingEvidenceReview) {
+        val text = buildString {
+            if (review.item.kind == com.verumomnis.forensic.chat.IncomingItemKind.EMAIL) {
+                appendLine(review.item.emailHeaderSummary())
+                appendLine()
+            }
+            append(review.item.bodyText)
+        }.trim()
+        val alreadyAdded = documents.any { it.sha512 == review.item.sha512 }
+        if (!alreadyAdded) {
+            addDocument(
+                EvidenceDocument(
+                    evidenceId = "INC-" + review.item.id,
+                    fileName = review.item.fileName,
+                    type = if (review.item.kind == com.verumomnis.forensic.chat.IncomingItemKind.EMAIL) "email" else "document",
+                    text = text,
+                    sha512 = review.item.sha512,
+                    originalBytes = review.item.rawBytes
+                )
+            )
+        }
+        postAi("Running forensic analysis on \"" + review.item.displayTitle + "\" against your vault…")
+        runScan(caseName = review.item.displayTitle.take(48))
+    }
+
+    private fun isReplyRevisionRequest(text: String): Boolean {
+        val q = text.lowercase()
+        return listOf(
+            "revise", "revision", "change", "update", "rewrite", "edit", "shorten", "shorter",
+            "longer", "firmer", "softer", "formal", "add ", "remove ", "include ", "mention ",
+            "reply", "letter", "paragraph", "tone"
+        ).any { q.contains(it) }
+    }
+
+    /** Step 1: Prepare an on-screen read-only proposed reply (unsealed, never exported). */
+    private fun proposeEmailReplyForIncoming(review: com.verumomnis.forensic.chat.IncomingEvidenceReview) {
+        if (_state.value.emailReplyBusy) return
+        _state.update { it.copy(emailReplyBusy = true, emailReplyStatusNotice = "Preparing proposed reply on-device…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val proposal = com.verumomnis.forensic.chat.SealedEmailReplyBuilder.proposeReply(
+                    review = review,
+                    senderDisplayName = "Liam Highcock",
+                    completer = activeOnDeviceCompleter()
+                )
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        proposedEmailReply = proposal,
+                        sealedEmailReply = null,
+                        emailReplyStatusNotice = ""
+                    )
+                }
+                postAi(
+                    "Proposed reply (Version " + proposal.version + ") is shown on screen only — not sealed and not exported. " +
+                        "Ask me here in chat to revise it, or tap Approve and seal when you are ready for the final sealed PDF."
+                )
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        emailReplyStatusNotice = "Could not prepare proposed reply: " + (e.message ?: "unknown error")
+                    )
+                }
+            }
+        }
+    }
+
+    /** Step 2: Revise the on-screen proposed reply in chat, creating Version N+1 (still unsealed). */
+    fun reviseProposedEmailReply(instruction: String) {
+        val currentProposal = _state.value.proposedEmailReply ?: return
+        val review = _state.value.incomingReview ?: return
+        if (_state.value.emailReplyBusy) return
+        _state.update { it.copy(emailReplyBusy = true, emailReplyStatusNotice = "Revising proposed reply…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val revised = com.verumomnis.forensic.chat.SealedEmailReplyBuilder.proposeReply(
+                    review = review,
+                    senderDisplayName = currentProposal.senderName,
+                    userInstruction = instruction,
+                    previousProposal = currentProposal,
+                    completer = activeOnDeviceCompleter()
+                )
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        proposedEmailReply = revised,
+                        emailReplyStatusNotice = ""
+                    )
+                }
+                postAi(
+                    "Updated proposed reply to Version " + revised.version + " (on-screen only, still unsealed). " +
+                        "Ask for further changes or tap Approve and seal to create the final sealed PDF."
+                )
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        emailReplyStatusNotice = "Could not revise proposed reply: " + (e.message ?: "unknown error")
+                    )
+                }
+            }
+        }
+    }
+
+    /** Step 3: User tapped Approve and seal -> generate FINAL reply PDF with NO draft wording, auto-seal + OTS. */
+    fun approveAndSealProposedReply() {
+        val proposal = _state.value.proposedEmailReply ?: return
+        if (_state.value.emailReplyBusy) return
+        _state.update { it.copy(emailReplyBusy = true, emailReplyStatusNotice = "Generating & sealing final reply PDF…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val result = com.verumomnis.forensic.chat.SealedEmailReplyBuilder.approveAndSealReply(
+                    context = getApplication(),
+                    vault = vault,
+                    proposal = proposal,
+                    anchorDelivered = documentSealServices.anchorDelivered
+                )
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        proposedEmailReply = null,
+                        sealedEmailReply = result,
+                        emailReplyStatusNotice = ""
+                    )
+                }
+                refreshVaultStats()
+                postAi(
+                    "Final reply approved and sealed as a Verum Omnis PDF (" + result.sealId + ") referencing " +
+                        result.anchoredReferenceCount + " vault anchor(s). Attach it to your own email — Verum Omnis never sends email."
+                )
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        emailReplyBusy = false,
+                        emailReplyStatusNotice = "Could not seal final reply PDF: " + (e.message ?: "unknown error")
+                    )
+                }
+                postAi("Could not seal final reply PDF: " + (e.message ?: "unknown error"))
+            }
+        }
+    }
+
+    fun openSealedEmailReply(context: Context) {
+        val res = _state.value.sealedEmailReply ?: return
+        when (val d = com.verumomnis.forensic.seal.SealedExportGateway.openExternal(
+            context = context,
+            sourceFile = res.sealedPdfFile,
+            otsStatus = res.otsStatus,
+            requireOtsAccepted = true,
+            wrapIfUnsealed = false
+        )) {
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held ->
+                _state.update { it.copy(emailReplyStatusNotice = d.reason) }
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked ->
+                _state.update { it.copy(emailReplyStatusNotice = d.reason) }
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed ->
+                _state.update { it.copy(emailReplyStatusNotice = "") }
+        }
+    }
+
+    fun shareSealedEmailReply(context: Context) {
+        val res = _state.value.sealedEmailReply ?: return
+        when (val d = com.verumomnis.forensic.seal.SealedExportGateway.share(
+            context = context,
+            sourceFile = res.sealedPdfFile,
+            chooserTitle = "Attach sealed reply PDF to email",
+            subject = res.subject,
+            otsStatus = res.otsStatus,
+            requireOtsAccepted = true,
+            wrapIfUnsealed = false
+        )) {
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Held ->
+                _state.update { it.copy(emailReplyStatusNotice = d.reason) }
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Blocked ->
+                _state.update { it.copy(emailReplyStatusNotice = d.reason) }
+            is com.verumomnis.forensic.seal.SealedExportGateway.ExportDecision.Allowed ->
+                _state.update { it.copy(emailReplyStatusNotice = "") }
+        }
+    }
+
+    fun retryEmailReplyOts() {
+        val current = _state.value.sealedEmailReply ?: return
+        if (!current.sealedPdfFile.isFile) return
+        _state.update { it.copy(emailReplyStatusNotice = "Retrying OpenTimestamps submission…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = current.sealedPdfFile.readBytes()
+            when (val ots = documentSealServices.anchorDelivered(bytes)) {
+                is com.verumomnis.forensic.seal.OpenTimestampsClient.OtsResult.Success -> {
+                    var proofFile = current.otsProofFile
+                    if (ots.proof.isNotEmpty()) {
+                        vault.storeOtsProof(current.sealId, java.util.Base64.getEncoder().encodeToString(ots.proof))
+                        proofFile = File(vault.seals, current.sealId + "_delivered.ots").apply { writeBytes(ots.proof) }
+                    }
+                    _state.update {
+                        it.copy(
+                            sealedEmailReply = current.copy(
+                                otsStatus = ots.status,
+                                otsProofFile = proofFile,
+                                otsMessage = "OpenTimestamps calendar accepted digest (" + ots.calendar.ifBlank { "public calendar" } + "). Ready to share."
+                            ),
+                            emailReplyStatusNotice = ""
+                        )
+                    }
+                }
+                is com.verumomnis.forensic.seal.OpenTimestampsClient.OtsResult.Failure ->
+                    _state.update { it.copy(emailReplyStatusNotice = "OpenTimestamps retry did not complete: " + ots.error) }
+            }
+        }
+    }
+
+    /**
+     * Archive the current Ask Verum Omnis chat session into the vault as a sealed PDF.
+     * Deduplicated automatically when called on screen exit/clear so unchanged chats aren't archived twice.
+     */
+    fun archiveCurrentChat(manual: Boolean = true, clearAfter: Boolean = false) {
+        val msgs = _state.value.chat
+        if (msgs.none { it.fromUser }) {
+            if (manual) postAi("Send at least one message before archiving this chat.")
+            return
+        }
+        val signature = msgs.size.toString() + ":" + msgs.last().text.hashCode() + ":" + msgs.last().timestampMs
+        if (!manual && signature == lastArchivedChatSignature) return
+
+        lastArchivedChatSignature = signature
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val archived = com.verumomnis.forensic.chat.ChatArchiveManager.archiveSession(
+                    context = getApplication(),
+                    vault = vault,
+                    messages = msgs,
+                    anchorDelivered = documentSealServices.anchorDelivered
+                )
+                refreshVaultStats()
+                if (clearAfter) {
+                    _state.update {
+                        it.copy(
+                            chat = listOf(ChatMessage(VERUM_OMNIS, "Previous chat archived to your vault (" + archived.sealId + "). Ready for a new conversation.", fromUser = false)),
+                            incomingReview = null,
+                            sealedEmailReply = null,
+                            chatArchiveNotice = "Archived chat (" + archived.sealId + ")"
+                        )
+                    }
+                } else if (manual) {
+                    _state.update { it.copy(chatArchiveNotice = "Chat archived to vault (" + archived.sealId + ")") }
+                    postAi("Chat archived into your Evidence Vault as a sealed PDF (" + archived.sealId + "). You can reopen it read-only from the Vault.")
+                }
+            } catch (e: Exception) {
+                if (manual) postAi("Could not archive chat: " + (e.message ?: "unknown error"))
+            }
+        }
+    }
+
+    fun openArchivedChatPdf(context: Context, session: com.verumomnis.forensic.chat.ArchivedChatSession) {
+        val file = com.verumomnis.forensic.chat.ChatArchiveManager.resolveSealedPdf(vault, session) ?: return
+        com.verumomnis.forensic.seal.SealedExportGateway.openExternal(
+            context = context,
+            sourceFile = file,
+            otsStatus = session.otsStatus,
+            requireOtsAccepted = false,
+            wrapIfUnsealed = false
+        )
+    }
+
+    fun shareArchivedChatPdf(context: Context, session: com.verumomnis.forensic.chat.ArchivedChatSession) {
+        val file = com.verumomnis.forensic.chat.ChatArchiveManager.resolveSealedPdf(vault, session) ?: return
+        com.verumomnis.forensic.seal.SealedExportGateway.share(
+            context = context,
+            sourceFile = file,
+            chooserTitle = "Share sealed chat archive",
+            subject = "Verum Omnis Archived Chat (" + session.sealId + ")",
+            otsStatus = session.otsStatus,
+            requireOtsAccepted = false,
+            wrapIfUnsealed = false
+        )
+    }
+
+    /** Test/screenshot preview helper for chat plus, email review, sealed reply, and vault archive states. */
+    internal fun setChatEmailUiPreview(
+        incomingReview: com.verumomnis.forensic.chat.IncomingEvidenceReview? = null,
+        proposedEmailReply: com.verumomnis.forensic.chat.ProposedEmailReply? = null,
+        sealedEmailReply: com.verumomnis.forensic.chat.SealedEmailReplyResult? = null,
+        archivedChats: List<com.verumomnis.forensic.chat.ArchivedChatSession>? = null
+    ) {
+        _state.update {
+            it.copy(
+                incomingReview = incomingReview ?: it.incomingReview,
+                proposedEmailReply = proposedEmailReply ?: it.proposedEmailReply,
+                sealedEmailReply = sealedEmailReply ?: it.sealedEmailReply,
+                archivedChats = archivedChats ?: it.archivedChats
+            )
+        }
+    }
+
 }

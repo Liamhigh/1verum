@@ -73,7 +73,9 @@ fun LandingScreen(
     onOpenRecent: (RecentActivity) -> Unit,
     onConstitution: () -> Unit,
     onSealingGuide: () -> Unit = {},
-    onDocuments: () -> Unit
+    onDocuments: () -> Unit,
+    onScanQr: () -> Unit = {},
+    onSettings: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -98,7 +100,9 @@ fun LandingScreen(
         FooterLinks(
             onConstitution = onConstitution,
             onSealingGuide = onSealingGuide,
-            onDocuments = onDocuments
+            onDocuments = onDocuments,
+            onScanQr = onScanQr,
+            onSettings = onSettings
         )
         Text(
             "Verum Omnis never accuses or issues verdicts.",
@@ -391,36 +395,39 @@ private fun RecentActivitySection(
 private fun FooterLinks(
     onConstitution: () -> Unit,
     onSealingGuide: () -> Unit,
-    onDocuments: () -> Unit
+    onDocuments: () -> Unit,
+    onScanQr: () -> Unit,
+    onSettings: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        FooterLinkItem("SCAN SEAL QR", onScanQr)
+        FooterLinkItem("SEALING GUIDE", onSealingGuide)
+        FooterLinkItem("CONSTITUTION", onConstitution)
+        FooterLinkItem("DOCUMENTS", onDocuments)
+        FooterLinkItem("SETTINGS", onSettings)
+    }
+}
+
+@Composable
+private fun FooterLinkItem(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
-            "SEALING GUIDE",
+            label,
             fontFamily = JetBrainsMono,
-            fontSize = 10.5.sp,
+            fontSize = 11.sp,
             letterSpacing = 0.8.sp,
-            color = VoAccentBlue,
-            modifier = Modifier.clickable { onSealingGuide() }
-        )
-        Text(
-            "CONSTITUTION",
-            fontFamily = JetBrainsMono,
-            fontSize = 10.5.sp,
-            letterSpacing = 0.8.sp,
-            color = VoAccentBlue,
-            modifier = Modifier.clickable { onConstitution() }
-        )
-        Text(
-            "DOCUMENTS",
-            fontFamily = JetBrainsMono,
-            fontSize = 10.5.sp,
-            letterSpacing = 0.8.sp,
-            color = VoAccentBlue,
-            modifier = Modifier.clickable { onDocuments() }
+            color = VoAccentBlue
         )
     }
 }

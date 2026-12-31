@@ -61,7 +61,7 @@ data class IncomingEvidenceReview(
 )
 
 /**
- * On-device paralegal advisor (Engine Prompt v2.1, seal VO-465462861DE4).
+ * On-device paralegal advisor (AI and Forensic Engine Standard v2.0, seal VO-98209308AC65).
  *
  * Reviews any incoming email or uploaded file against the user's sealed vault history,
  * explains what it says, anchors every cross-reference to a named document, page number,
@@ -199,9 +199,9 @@ object IncomingEvidenceAdvisor {
         if (completer == null) return deterministic
 
         val prompt = buildString {
-            appendLine(ConstitutionalPrompt.communicatorStandard().take(900))
-            appendLine("TASK: As a neutral paralegal (Engine Prompt v2.1), summarise this incoming " + item.kind.name.lowercase() + " in 2-3 concise sentences.")
-            appendLine("RULES: State only what the text says. No accusations, no verdicts, no intent claims. Reserve any verdict on named persons for the court.")
+            appendLine(ConstitutionalPrompt.communicatorStandard())
+            appendLine("TASK: As a neutral paralegal (Standard v2.0), summarise this incoming " + item.kind.name.lowercase() + " in 2-3 concise sentences.")
+            appendLine("RULES: State only what the text says, as fact, never softened to might, possibly, appears to or suggests; label only an inference [I]. No accusations, no verdicts, no intent claims. Reserve any verdict on named persons for the court.")
             if (item.kind == IncomingItemKind.EMAIL) {
                 appendLine(item.emailHeaderSummary())
             } else {
@@ -268,7 +268,7 @@ object IncomingEvidenceAdvisor {
                 append("This uploaded file ")
                 if (matches.isNotEmpty()) {
                     val top = matches.first()
-                    append("is consistent with " + matches.size + " existing vault record(s) (starting with " + top.documentName + ", p. " + top.pageNumber + ", person: " + top.person + "). ")
+                    append("matches " + matches.size + " existing vault record(s) (starting with " + top.documentName + ", p. " + top.pageNumber + ", person: " + top.person + "). ")
                 } else {
                     append("is new evidence not yet linked to your vault history. ")
                 }

@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -81,8 +79,8 @@ fun ActorProfileScreen(state: UiState) {
         VoSectionLabel("${report.extractedPersons.size} individuals · ${report.contradictions.size} contradictions")
         Spacer(Modifier.height(8.dp))
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(report.extractedPersons) { person ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            report.extractedPersons.forEach { person ->
                 PersonProfileCard(person, report)
             }
         }

@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.font.PDFont
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
@@ -47,6 +49,41 @@ internal object SealFrontCover {
     /** Link rectangles to add after drawing: x, y, w, h (PDF coordinates) and the URL. */
     data class LinkBox(val x: Float, val y: Float, val w: Float, val h: Float)
 
+    /** Cover fonts: the website's families, bundled with the app. Falls back to the standard fonts. */
+    class CoverFonts(
+        val helv: PDFont,
+        val helvBold: PDFont,
+        val timesBold: PDFont,
+        val timesItalic: PDFont,
+        val courier: PDFont
+    ) {
+        companion object {
+            fun standard() = CoverFonts(
+                PDType1Font.HELVETICA, PDType1Font.HELVETICA_BOLD,
+                PDType1Font.TIMES_BOLD, PDType1Font.TIMES_ITALIC, PDType1Font.COURIER
+            )
+
+            private fun load(doc: PDDocument, context: android.content.Context?, asset: String, fallback: PDFont): PDFont {
+                if (context == null) return fallback
+                return runCatching {
+                    context.assets.open("fonts/$asset").use { PDType0Font.load(doc, it, true) }
+                }.getOrDefault(fallback)
+            }
+
+            /**
+             * Cormorant Garamond for titles and body text, JetBrains Mono for the seal ID,
+             * time, hash and GPS rows, as on the website.
+             */
+            fun website(doc: PDDocument, context: android.content.Context?) = CoverFonts(
+                helv = load(doc, context, "cormorant_garamond_medium.ttf", PDType1Font.HELVETICA),
+                helvBold = load(doc, context, "cormorant_garamond_semibold.ttf", PDType1Font.HELVETICA_BOLD),
+                timesBold = load(doc, context, "cormorant_garamond_semibold.ttf", PDType1Font.TIMES_BOLD),
+                timesItalic = load(doc, context, "cormorant_garamond_italic.ttf", PDType1Font.TIMES_ITALIC),
+                courier = load(doc, context, "jetbrains_mono_regular.ttf", PDType1Font.COURIER)
+            )
+        }
+    }
+
     fun draw(
         doc: PDDocument,
         page: PDPage,
@@ -54,28 +91,28 @@ internal object SealFrontCover {
         logo: Bitmap?,
         coverQr: Bitmap?,
         coverQrIsRecord: Boolean,
-        data: CoverData
+        data: CoverData,
+        fonts: CoverFonts = CoverFonts.standard()
     ): List<LinkBox> {
         val links = mutableListOf<LinkBox>()
         val cW = page.mediaBox.width
         val cH = page.mediaBox.height - footerH
-        val helv = PDType1Font.HELVETICA
-        val helvBold = PDType1Font.HELVETICA_BOLD
-        val times = PDType1Font.TIMES_ROMAN
-        val timesBold = PDType1Font.TIMES_BOLD
-        val timesItalic = PDType1Font.TIMES_ITALIC
-        val courier = PDType1Font.COURIER
+        val helv = fonts.helv
+        val helvBold = fonts.helvBold
+        val timesBold = fonts.timesBold
+        val timesItalic = fonts.timesItalic
+        val courier = fonts.courier
 
-        fun width(t: String, f: PDType1Font, s: Float) = f.getStringWidth(safe(t)) / 1000f * s
-        fun cx(t: String, f: PDType1Font, s: Float) = (cW - width(t, f, s)) / 2f
+        fun width(t: String, f: PDFont, s: Float) = f.getStringWidth(safe(t)) / 1000f * s
+        fun cx(t: String, f: PDFont, s: Float) = (cW - width(t, f, s)) / 2f
 
         PDPageContentStream(doc, page).use { cs ->
-            fun text(t: String, f: PDType1Font, s: Float, c: FloatArray, x: Float, y: Float) {
+            fun text(t: String, f: PDFont, s: Float, c: FloatArray, x: Float, y: Float) {
                 cs.beginText()
                 cs.setFont(f, s)
                 cs.setNonStrokingColor(c[0], c[1], c[2])
                 cs.newLineAtOffset(x, y + footerH)
-                cs.showText(safe(t))
+                cs.showText(encodable(f, safe(t)))
                 cs.endText()
             }
             fun rect(x: Float, y: Float, w: Float, h: Float, c: FloatArray) {
@@ -127,7 +164,7 @@ internal object SealFrontCover {
 
             val hashLabel = if (data.bundle) "SHA-512 (ASSEMBLED BUNDLE)" else "SHA-512 (FILE AS UPLOADED)"
             val typeLabel = CoverSealRecord.sealTypeLabel(data.sealType, data.org)
-            val rows = mutableListOf<Triple<String, String, PDType1Font>>()
+            val rows = mutableListOf<Triple<String, String, PDFont>>()
             rows += Triple("SEAL ID", data.sealId.ifEmpty { "n/a" }, courier)
             rows += Triple("SEALED", data.sealedAt, courier)
             rows += Triple(hashLabel, data.sha512.take(64), courier)
@@ -213,11 +250,11 @@ internal object SealFrontCover {
     /** Link box over the "verumglobal.foundation/verify.html" part of a printed line (website voLinkInLine). */
     fun lineLink(
         line: String,
-        font: PDType1Font,
+        font: PDFont,
         size: Float,
         x: Float,
         y: Float,
-        width: (String, PDType1Font, Float) -> Float = { t, f, s -> f.getStringWidth(t) / 1000f * s }
+        width: (String, PDFont, Float) -> Float = { t, f, s -> f.getStringWidth(safe(t)) / 1000f * s }
     ): LinkBox {
         val part = "verumglobal.foundation/verify.html"
         val at = line.indexOf(part)
@@ -227,10 +264,10 @@ internal object SealFrontCover {
 
     private fun wrap(
         t: String,
-        font: PDType1Font,
+        font: PDFont,
         size: Float,
         maxW: Float,
-        width: (String, PDType1Font, Float) -> Float
+        width: (String, PDFont, Float) -> Float
     ): List<String> {
         val words = safe(t).split(Regex("\\s+")).filter { it.isNotEmpty() }
         val lines = mutableListOf<String>()
@@ -241,6 +278,17 @@ internal object SealFrontCover {
         }
         if (cur.isNotEmpty()) lines += cur
         return lines.ifEmpty { listOf("") }
+    }
+
+    /** Drops characters an embedded font cannot encode, so the cover never fails on a stray glyph. */
+    private fun encodable(font: PDFont, text: String): String {
+        if (font !is PDType0Font) return text
+        val sb = StringBuilder()
+        for (ch in text) {
+            val ok = runCatching { font.encode(ch.toString()); true }.getOrDefault(false)
+            sb.append(if (ok) ch else '?')
+        }
+        return sb.toString()
     }
 
     /** WinAnsi-safe text, keeping the Latin-1 and typographic characters the website keeps. */

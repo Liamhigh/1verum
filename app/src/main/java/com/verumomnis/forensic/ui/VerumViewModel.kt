@@ -1353,9 +1353,11 @@ class VerumViewModel(
      */
     fun upgradePendingAnchors() {
         viewModelScope.launch(Dispatchers.IO) {
-            val outcomes = runCatching { AnchorUpgrader(vault).upgradeAllPending() }
+            val upgrader = AnchorUpgrader(vault)
+            val outcomes = runCatching { upgrader.upgradeAllPending() }
                 .getOrDefault(emptyList())
-            val confirmed = outcomes.count { it.newlyConfirmed }
+            val docs = runCatching { upgrader.upgradeDocumentProofs() }.getOrDefault(emptyList())
+            val confirmed = outcomes.count { it.newlyConfirmed } + docs.count { it.newlyConfirmed }
             if (confirmed > 0) {
                 postEngine(
                     "Bitcoin attestation confirmed for $confirmed sealed document(s). " +
@@ -1887,7 +1889,24 @@ class VerumViewModel(
                     val submittedAt = java.time.Instant.now().toString()
                     val sealId = check.sealId ?: "verum-omnis-seal"
                     val dir = java.io.File(getApplication<Application>().filesDir, "vault/reports/sealed").apply { mkdirs() }
-                    val file = java.io.File(dir, "$sealId-later-anchor.ots").apply { writeBytes(result.proof) }
+                    var file = java.io.File(dir, "$sealId-later-anchor.ots")
+                    var n = 2
+                    while (file.exists()) { file = java.io.File(dir, "$sealId-later-anchor-$n.ots"); n++ }
+                    file.writeBytes(result.proof)
+                    // Keep the later receipt with the sealed document's vault record so the
+                    // launch-time upgrade can confirm its Bitcoin block and write the
+                    // updated anchor certificate. The sealed PDF itself is not touched.
+                    runCatching {
+                        val sha = com.verumomnis.forensic.seal.SealHasher.sha512Hex(bytes)
+                        vault.listDocumentLinks().firstOrNull { it.sealedSha512.equals(sha, ignoreCase = true) }?.let { link ->
+                            if (link.timestampProofPath == null) {
+                                vault.saveDocumentLink(link.copy(
+                                    timestampProofPath = vault.documentPath(file),
+                                    timestampSubmission = com.verumomnis.forensic.model.OtsStatus.PENDING
+                                ))
+                            }
+                        }
+                    }
                     _state.update {
                         it.copy(
                             laterAnchorBusy = false,

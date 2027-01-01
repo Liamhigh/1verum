@@ -25,6 +25,8 @@ internal fun extractPdfPages(
     /** For each page, how many pictures [PdfPagePictures.toRead] left out. */
     picturesLeftOut: List<Int> = emptyList(),
     maxPictures: Int = PdfOcrExtractor.DEFAULT_MAX_PICTURES,
+    /** What [RepeatedLines.stamps] found laid over the pages. */
+    stamps: Set<String> = emptySet(),
     openOcr: () -> PdfOcrPages
 ): PdfExtractionResult {
     require(thinPageChars >= 0 && maxOcrPages >= 0 && maxPictures >= 0)
@@ -35,7 +37,7 @@ internal fun extractPdfPages(
     var count: Int? = if (pageCountKnown) layers.size else null
     val needsOcr = !pageCountKnown || layers.any { !EvidenceTextQuality.hasSubstantiveTextLayer(it, thinPageChars) } ||
         maxPictures > 0 && pictures.any { it.isNotEmpty() }
-    val repeated = RepeatedLines.of(layers)
+    val repeated = RepeatedLines.of(layers, stamps)
     if (needsOcr) {
         try {
             session = openOcr()
@@ -54,7 +56,12 @@ internal fun extractPdfPages(
             val layer = layers.getOrNull(index).orEmpty()
             var output = layer
             var attempted = false
-            val toRead = if (EvidenceTextQuality.hasSubstantiveTextLayer(layer, thinPageChars)) pictures.getOrNull(index).orEmpty() else emptyList()
+            val onPage = pictures.getOrNull(index).orEmpty()
+            val ownText = EvidenceTextQuality.hasSubstantiveTextLayer(layer, thinPageChars)
+            // A scan under nothing but a seal is read from its picture too: the limit on whole pages is for pages without any text.
+            val sealedScan = !ownText && layer.trim().length >= thinPageChars && layer.lines().all { it.isBlank() || EvidenceTextQuality.isSealArtifact(it) || repeated.contains(it) } &&
+                onPage.any { it.share >= FULL_PAGE }
+            val toRead = if (ownText || sealedScan) onPage else emptyList()
             var picturesRead = 0
             var pictureChars = 0
             var withoutWords = 0
@@ -78,7 +85,9 @@ internal fun extractPdfPages(
                     fun take(text: String?, pictures: Int) {
                         if (text == null) return
                         picturesRead += pictures
-                        if (EvidenceTextQuality.hasSubstantiveTextLayer(text, 1)) words += text else withoutWords += pictures
+                        // On a scan, a stamp that is read back says nothing about the page under it.
+                        val own = if (typed) text else text.lines().filterNot { repeated.contains(it) }.joinToString("\n")
+                        if (EvidenceTextQuality.hasSubstantiveTextLayer(own, 1)) words += text else withoutWords += pictures
                     }
                     if (!typed && (toRead.size > PICTURES_PER_PAGE || toRead.any { it.lost })) {
                         // Nothing of its own is typed here, so a view of the whole page repeats nothing.
@@ -161,6 +170,9 @@ internal fun extractPdfPages(
 
 /** More on one page than this is a page cut into tiles, or a sheet of icons. */
 private const val PICTURES_PER_PAGE = 12
+
+/** A picture that is the page, not one on it. */
+private const val FULL_PAGE = 0.5f
 
 /** The same bytes shown at another size can be read better or worse. */
 private fun sizeKey(picture: PictureArea): String =

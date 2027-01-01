@@ -151,6 +151,21 @@ class V527ReportComposerTest {
     }
 
     @Test
+    fun aPairTheEngineFoundStandsBesideTheAiEntriesAndIsNotPrintedTwice() {
+        fun pair(a: String, b: String) = engineOnlyInput().legacyFindings!!.copy(contradictions = listOf(enginePair().let {
+            it.copy(claimA = it.claimA.copy(text = a), claimB = it.claimB.copy(text = b))
+        }))
+        val pages = mapOf(1 to "$quoteA The lease was signed.", 2 to "$quoteB The lease was never signed.")
+        val input = V527ReportInput(sourceName = "Case.pdf", sourceSha512 = "ab".repeat(32), sourceSizeBytes = 1L, totalPages = 2, pageTexts = pages, constitutional = runEngine())
+        val other = V527ReportComposer.build(input.copy(legacyFindings = pair("The lease was signed.", "The lease was never signed.")))
+        assertEquals(1, other.promotedDCount)
+        assertTrue(other.plainText.contains("[I-LEG-1]") && other.plainText.contains("2 engine-retained finding(s) entered report post-processing and 2 are rendered"))
+        val checked = V527ReportVerifier.verifyText(other.plainText, pages)
+        assertTrue(checked.failedTests.joinToString(), checked.passed)
+        assertFalse(V527ReportComposer.build(input.copy(legacyFindings = pair(quoteA, quoteB))).plainText.contains("I-LEG"))
+    }
+
+    @Test
     fun timelineIsInDateOrderWithPagesAndKeepsTheDocumentsOwnWords() {
         val entries = V527ReportComposer.build(engineOnlyInput()).plainText.lines().filter { it.startsWith("• ") && it.contains("2025 — ") }
         assertEquals(listOf("1 March 2025", "9 March 2025", "2 May 2025"), entries.map { it.removePrefix("• ").substringBefore(" — ") })

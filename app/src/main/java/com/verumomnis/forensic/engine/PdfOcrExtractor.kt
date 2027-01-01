@@ -144,7 +144,8 @@ class PdfOcrExtractor(
         val toRead = PdfPagePictures.toRead(pictures, placed)
         return extractPdfPages(
             pageText, pageCountKnown, thinPageChars, maxOcrPages, onPageProgress,
-            pictures = toRead, picturesLeftOut = pictures.mapIndexed { index, page -> page.size - toRead[index].size }
+            pictures = toRead, picturesLeftOut = pictures.mapIndexed { index, page -> page.size - toRead[index].size },
+            stamps = RepeatedLines.stamps(placed)
         ) {
             ocrSource?.invoke(file) ?: openDeviceOcr(file)
         }.also { result ->

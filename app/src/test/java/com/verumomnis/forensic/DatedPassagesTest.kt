@@ -62,4 +62,13 @@ class DatedPassagesTest {
         val cut = DatedPassages.cutAtWord("alpha beta gamma delta", 14)
         assertEquals("alpha beta…", cut)
     }
+
+    @Test fun aLongStampUnderThePageDoesNotBreakItsSentences() {
+        val page = "Following the pattern in the first report, the seller gave Mr. Marsh a Memorandum of\n" +
+            "Understanding dated 4 March 2019 and a lease.\n" +
+            "PRIVATE SEAL - FREE TIER verumglobal.foundation/verify.html  |  With its .ots receipt, anchored to the Bitcoin blockchain (confirmation normally takes a couple of hours)\n" +
+            "VERUM OMNIS SEALED ORIGINAL  |  Seal: VO-AAAAAAAAAAAA  |  SHA-512: aaaaaaaaaaaaaaaa...  |  01/01/2027 14:40:08 Africa/Johannesburg  |  page 9/40"
+        assertEquals("Following the pattern in the first report, the seller gave Mr. Marsh a Memorandum of Understanding dated 4 March 2019 and a lease.",
+            DatedPassages.from(mapOf(1 to page)).single().text)
+    }
 }

@@ -37,7 +37,7 @@ object EntityExtractor {
 
     private val PERSON_FROM = rx("""(?im)^[ \t]*(?:from|respondent|witness|deponent|deponent's name|signed by|prepared by|name)[ \t]*[:\-][ \t]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*(?:<[^>\r\n]+>)?[.,;]?[ \t]*$""")
     private val PERSON_INLINE = rx("""(?im)^[ \t]*(?:I,[ \t]*)?((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,2})[ \t]+(?:denies|states|said|testified|signed|admitted|swore|witnessed|wrote|confirmed|alleges|replied|requested)\b""")
-    private val PERSON_SIGNATURE = rx("""(?im)^[ \t]*(?:kind regards|regards|sincerely|yours sincerely|best regards)[ \t]*,?[ \t]*\r?\n[ \t\r\n]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*$""")
+    private val PERSON_SIGNATURE = rx("""(?im)^[ \t]*(?:kind regards|regards|sincerely|yours sincerely|best regards|cheers)[ \t]*,?[ \t]*\r?\n[ \t\r\n]*((?:Mr|Ms|Mrs|Dr|Adv)\.?[ \t]+)?([A-Z][\p{L}.'’-]+(?:[ \t]+[A-Z][\p{L}.'’-]+){0,3})[ \t]*$""")
     private val COMPANY = rx(
         """\b([A-Z][A-Za-z&]+(?:\s+[A-Z][A-Za-z&]+)*\s+(?:\(Pty\)\s*Ltd|Ltd|LLC|FZ-LLC|Inc|CC|Holdings|Motors|Export|Petroleum|Fuels|Corporation|Corp|Company|Group|Foundation|University|Association|Trust|Bank|Government|Ministry|Department))\b""",
         RegexOption.IGNORE_CASE
@@ -248,7 +248,8 @@ object EntityExtractor {
         val lines = source.lines()
         val quoteIndex = SourceStatements.spans(source).firstOrNull {
             (line <= 0 || it.line == line) && it.text.contains(quote)
-        }?.let { it.line - 1 } ?: lines.indices.singleOrNull { quote in lines[it] } ?: return null
+        }?.let { it.line - 1 } ?: lines.indices.singleOrNull { quote in lines[it] }
+            ?: (line - 1).takeIf { it in lines.indices && startsAt(lines, it, quote) } ?: return null
         // Bounded local context; never inherit an author across the whole PDF.
         for (localLine in lines.subList(maxOf(0, quoteIndex - 8), quoteIndex + 1).asReversed()) {
             if (rx("""(?i)^\s*(?:On\b.*\bwrote:|[- ]*original message[- ]*)""").containsMatchIn(localLine)) return null
@@ -263,10 +264,16 @@ object EntityExtractor {
         // source context; never carry that author into the quoted message below it.
         val following = lines.subList(quoteIndex, minOf(lines.size, quoteIndex + 26))
             .takeWhile { !rx("""(?i)^\s*(?:On\b.*\bwrote:|from\s*:|[- ]*original message[- ]*)""").containsMatchIn(it) }
+            // A time alone on its line or a greeting begins another message, and its signature is not this one's.
+            .takeWhile { !rx("""(?i)^\s*(?:(?:hi|hello|dear)\b.{0,40}|(?:edited\s+)?\d{1,2}[:.]\d{2}\W*)$""").containsMatchIn(it) }
             .joinToString("\n")
         PERSON_SIGNATURE.find(following)?.let(::personName)?.let { return it }
         return null
     }
+
+    private fun startsAt(lines: List<String>, index: Int, quote: String): Boolean =
+        lines.subList(index, minOf(lines.size, index + 20)).joinToString(" ").replace(rx("\\s+"), " ")
+            .contains(quote.replace(rx("\\s+"), " ").trim())
 
     /** Split each document into sentence-level statements with metadata. */
     fun statements(documents: List<EvidenceDocument>): List<Statement> {

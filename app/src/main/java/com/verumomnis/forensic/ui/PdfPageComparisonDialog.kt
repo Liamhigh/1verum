@@ -60,11 +60,7 @@ internal fun PdfPageComparisonDialog(
                 }
                 Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                         Text("SAVED TEXT · PAGE ${page.page}", color = VoAccentBlue, fontSize = 11.sp)
-                        Text("Text source: ${when (page.status) {
-                            com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER -> "Embedded PDF text"
-                            com.verumomnis.forensic.model.PageReadStatus.OCR -> "On-device OCR"
-                            else -> "No extracted text saved"
-                        }}", color = VoTextMuted, fontSize = 11.sp)
+                        Text("Text source: ${page.textSource}", color = VoTextMuted, fontSize = 11.sp)
                         Text(page.extractedText?.takeIf { it.isNotEmpty() }
                             ?: "No saved page text is available to preview.",
                             color = VoTextPrimary, fontSize = 13.sp)

@@ -54,6 +54,7 @@ object ContradictionExtractor {
         val raw = mutableListOf<Contradiction>()
         raw += explicitContradictions(documents, statements, now)
         raw += subjectContradictions(statements, now)
+        raw += deniedExistence(documents, now)
 
         // Deterministic de-duplication by claim text pair, then stable ordering by
         // severity (CRITICAL first) and re-number the IDs.
@@ -122,6 +123,33 @@ object ContradictionExtractor {
                     documents.indexOfFirst { it.evidenceId == statement.doc.evidenceId },
                     statement.doc, statement.page, statement.line, statement.text
                 )
+        }
+
+    // ---- "No such thing ever existed" beside a passage that treats it as real ----
+
+    private fun deniedExistence(documents: List<EvidenceDocument>, now: Instant): List<Contradiction> =
+        DeniedExistence.pairs(documents).map { (denial, other) ->
+            fun claim(passage: DeniedExistence.Passage, type: StatementType) = ContradictionClaim(
+                text = passage.text, source = passage.doc.fileName, evidenceId = passage.doc.evidenceId,
+                page = passage.page, line = passage.line, sha512 = passage.doc.sha512, statementType = type
+            )
+            Contradiction(
+                contradictionId = "C-000",
+                brainSource = "B1-ContradictionBrain",
+                category = SubjectClassifier.subjectOf(denial.text).takeIf { it != ContradictionCategory.OTHER }
+                    ?: ContradictionCategory.CONTRACT_VALIDITY,
+                type = ContradictionType.DIRECT_NEGATION,
+                respondent = "Unidentified person",
+                claimA = claim(denial, StatementType.DENIAL),
+                claimB = claim(other, StatementType.CLAIM),
+                severity = Severity.HIGH,
+                description = "${denial.text} ↔ ${other.text}",
+                legalSignificance = "One passage says this did not exist and the other speaks of it as existing; this is an automated indicator, and the context requires human review.",
+                applicableLaw = emptyList(),
+                confidence = Confidence.HIGH,
+                patternIndicator = false,
+                timestamp = now.toString()
+            )
         }
 
     // ---- Subject-based statement pairing ----

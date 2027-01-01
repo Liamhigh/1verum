@@ -317,12 +317,7 @@ internal fun PdfPageReviewDialog(
                             )
                             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                 Text("Page ${page.page} · ${page.status}", color = VoTextPrimary, fontSize = 13.sp)
-                                val textSource = when (page.status) {
-                                    com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER -> "Embedded PDF text"
-                                    com.verumomnis.forensic.model.PageReadStatus.OCR -> "On-device OCR"
-                                    else -> "No extracted text saved"
-                                }
-                                Text("Text source: $textSource", color = VoAccentBlue, fontSize = 11.sp)
+                                Text("Text source: ${page.textSource}", color = VoAccentBlue, fontSize = 11.sp)
                                 Text(page.reason.replace('_', ' '), color = VoTextMuted, fontSize = 11.sp)
                                 if (loadPreview != null) {
                                     TextButton(onClick = { comparison = page }) {

@@ -46,7 +46,9 @@ data class PdfPageProgress(
     val status: com.verumomnis.forensic.model.PageReadStatus,
     val ocrAttempted: Boolean,
     val checkingTextLayer: Boolean = false,
-    val inProgress: Boolean = false
+    val inProgress: Boolean = false,
+    /** The page has typed text; its pictures are being read. */
+    val pictures: Boolean = false
 )
 
 /** Test/production fake that treats the bytes as UTF-8 text (useful for plain-text tests). */

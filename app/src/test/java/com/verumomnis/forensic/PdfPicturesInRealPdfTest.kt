@@ -137,6 +137,48 @@ class PdfPicturesInRealPdfTest {
         assertEquals(listOf(1, 2), asked.map { it.first })
     }
 
+    @Test fun aPictureWrittenIntoThePageAndOneInsideAFormAreFound() {
+        val bytes = pdf { doc ->
+            doc.page {
+                line(typed, 50f, 750f)
+                drawImage(com.tom_roush.pdfbox.pdmodel.graphics.image.PDInlineImage(
+                    com.tom_roush.pdfbox.cos.COSDictionary().apply {
+                        setInt(com.tom_roush.pdfbox.cos.COSName.W, 100); setInt(com.tom_roush.pdfbox.cos.COSName.H, 100)
+                        setInt(com.tom_roush.pdfbox.cos.COSName.BPC, 8); setItem(com.tom_roush.pdfbox.cos.COSName.CS, com.tom_roush.pdfbox.cos.COSName.G)
+                    }, ByteArray(10000) { 7 }, com.tom_roush.pdfbox.pdmodel.PDResources()), 60f, 80f, 300f, 400f)
+            }
+        }
+        extract(bytes)
+        assertEquals(0.6f, asked.single().second.right, 0.001f)
+    }
+
+    @Test fun aPageWhoseDrawingBreaksOffIsNotCalledRead() {
+        val bytes = pdf { doc ->
+            doc.page { line(typed, 50f, 750f) }
+            val form = com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject(doc)
+            form.resources = com.tom_roush.pdfbox.pdmodel.PDResources().apply { add(image(doc, 20)) }
+            // Draws itself for ever, so the picture inside is never reached.
+            val self = form.resources.add(form)
+            form.bBox = PDRectangle(600f, 800f)
+            form.contentStream.createOutputStream().use { it.write("/${self.name} Do".toByteArray()) }
+            val page = doc.getPage(0)
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true).use { it.drawForm(form) }
+        }
+        val page = extract(bytes).coverage.pages.single()
+        assertTrue(page.picturesUnread > 0)
+        assertEquals(typed, page.extractedText)
+    }
+
+    @Test fun theRenderedStripShowsThePictureAndNothingElse() {
+        val area = PictureArea(0.1f, 0.4f, 0.6f, 0.9f, 1000, 1500, "a")
+        val corners = floatArrayOf(60f, 320f, 360f, 720f)
+        PdfOcrExtractor.placing(area, 600, 800, 3f, 0).mapPoints(corners)
+        assertArrayEquals(floatArrayOf(0f, 0f, 900f, 1200f), corners, 0.01f)
+        val second = floatArrayOf(60f, 320f + 100f)
+        PdfOcrExtractor.placing(area, 600, 800, 3f, 300).mapPoints(second)
+        assertArrayEquals(floatArrayOf(0f, 0f), second, 0.01f)
+    }
+
     @Test fun theTypedTextItselfIsUnchanged() {
         val bytes = pdf { doc -> doc.page { line(typed, 50f, 750f); line("Second  line, with two columns", 50f, 720f); line("here", 400f, 720f) } }
         val plain = PDDocument.load(bytes).use { PDFTextStripper().getText(it).trim() }

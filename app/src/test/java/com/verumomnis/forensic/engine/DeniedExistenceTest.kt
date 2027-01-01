@@ -32,8 +32,27 @@ class DeniedExistenceTest {
         assertEquals(setOf(1, 2), found.map { it.claimB.page }.toSet())
         assertTrue(found.all { it.claimA.text.startsWith("No exclusivity agreement ever existed between Orrin Supply Co. and Bluefern Trading or you.") })
         assertTrue(found.any { it.claimB.text.endsWith("They sell our goods here with exclusivity.") && "Dana is Bluefern Trading." in it.claimB.text })
-        // The signature under the next message is not the sender of this one.
-        assertTrue(found.none { it.claimB.speaker.equals("Dana", true) })
+    }
+
+    @Test fun theSignatureUnderTheNextMessageIsNotTheSenderOfThisOne() {
+        val quote = "They sell our goods here with exclusivity."
+        fun author(next: String) = EntityExtractor.authorOfClaim(doc("$quote I will write again.\n${next}Regards\nDana Marsh"), quote, 1, 1)
+        assertEquals("Dana Marsh", author(""))
+        assertNull(author("18.57 ~\nWrong invoice\n"))
+        assertNull(author("Hi Viktor\nWrong invoice\n"))
+    }
+
+    @Test fun denialsThatNameDifferentPeopleAreTwoDenials() {
+        fun lease(who: String) = "No lease agreement ever existed between the owner and $who for the house by the river."
+        fun real(who: String) = "The lease with $who was signed by the owner and is in the file."
+        val found = contradictions(real("Dana"), real("Petra"), lease("Dana"), lease("Petra"))
+        assertEquals(setOf(1 to 3, 2 to 4), found.map { it.claimB.page to it.claimA.page }.toSet())
+    }
+
+    @Test fun aNameInCapitalsIsTheSameNameAndADenialReportedAfterwardsIsLeftOut() {
+        assertEquals(1, contradictions("DANA is in charge of sales with exclusivity for the north.", denial).size)
+        assertNull(DeniedExistence.deniedThing("No lease ever existed, Dana Marsh claims."))
+        assertNotNull(DeniedExistence.deniedThing("No lease ever existed between us, apart from your claims."))
     }
 
     @Test fun aReportOfTheClaimAQuestionAndAConditionAreNotStatementsThatItWasReal() {

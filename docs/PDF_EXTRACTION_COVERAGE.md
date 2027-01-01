@@ -23,11 +23,15 @@ All recorded page numbers refer to the **original PDF**, starting at 1.
 The default policy attempts OCR when the embedded text is blank or shorter than
 30 characters. A header or footer repeated on at least three pages does not count
 as the text of a page that holds a picture. Each PDF has a limit of **200 page
-attempts, including failed attempts**, and a separate limit of 300 pages with typed
-text and pictures to read. A picture is left out when at least 40 letters stand on
-it, when it covers under 2% of the page, or when it is a background drawn on a tenth
-of the pages or more. A page with a picture that was not read makes the coverage
-incomplete and is named. Rendering targets 200 dpi, capped at 2600 pixels per dimension.
+attempts, including failed attempts**, and separate limits of 600 pictures, and 12
+on one page, for pages with typed text. A picture is left out when at least 40
+letters stand on it, when it covers under 2% of the page, or when it is a background:
+drawn on a tenth of the pages or more, with text or a less common picture standing on
+it. `picturesLeftOut` counts these and the summary says on how many pages. A page
+with a picture that was not read, or whose drawing could not be followed to its end,
+makes the coverage incomplete, is named, and can be selected for a retry; the retry
+adds to the typed text and never replaces it. A picture that was read and gave no
+words is named too, because OCR cannot tell a photograph from words it missed. Rendering targets 200 dpi, capped at 2600 pixels per dimension.
 Recognition may omit or misread handwriting, tables, images, low-resolution
 scans, unsupported scripts, or other content. Manual review is necessary even
 when every page returned text.

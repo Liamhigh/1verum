@@ -48,7 +48,7 @@ class PagePicturesTest {
 
     @Test fun aPictureThatCouldNotBeReadIsNamedAndTheReadingIsNotComplete() {
         val limited = extractPdfPages(listOf(typed, typed), true, 30, 200, pictures = listOf(listOf(picture("a")), listOf(picture("b"))),
-            maxPicturePages = 1) { Ocr(2) { _, _ -> "Words." } }
+            maxPictures = 1) { Ocr(2) { _, _ -> "Words." } }
         assertEquals(listOf(0, 1), limited.coverage.pages.map { it.picturesUnread })
         assertTrue(limited.coverage.incomplete)
         assertTrue(limited.coverage.summary().contains("a picture was not, on page(s) 2"))
@@ -64,10 +64,74 @@ class PagePicturesTest {
         val page = extractPdfPages(listOf(typed), true, 30, 200, pictures = listOf(listOf(picture("a")))) { Ocr(1) { _, _ -> "" } }.coverage
         assertEquals("embedded_text_and_no_words_found_in_pictures", page.pages.single().reason)
         assertFalse(page.incomplete)
+        assertTrue(page.summary().contains("no words in a picture on page(s) 1"))
+    }
+
+    @Test fun anExhibitThatComesBackOnManyPagesIsNotABackground() {
+        val exhibit = picture("exhibit")
+        val watermark = PictureArea(0f, 0f, 1f, 1f, 900, 1200, "watermark")
+        val left = PdfPagePictures.toRead(List(8) { if (it < 5) listOf(exhibit, watermark) else listOf(watermark) }, List(8) { emptyList() })
+        assertEquals(List(5) { "exhibit" }, left.flatten().map { it.key })
+    }
+
+    @Test fun aKnownPictureIsReusedPastTheLimitAndAnotherSizeIsReadAgain() {
+        val ocr = Ocr(3) { _, _ -> "Words of the exhibit." }
+        val small = PictureArea(0.1f, 0.1f, 0.4f, 0.3f, 600, 800, "a")
+        val pages = extractPdfPages(List(3) { typed }, true, 30, 200, maxPictures = 1,
+            pictures = listOf(listOf(picture("a")), listOf(picture("a")), listOf(small))) { ocr }.coverage.pages
+        assertEquals(1, ocr.calls.size)
+        assertEquals(listOf(0, 0, 1), pages.map { it.picturesUnread })
+    }
+
+    @Test fun aBlankReadingIsNotReusedForTheNextPage() {
+        val ocr = Ocr(2) { index, _ -> if (index == 0) "" else "Words after all." }
+        val pages = extractPdfPages(List(2) { typed }, true, 30, 200, pictures = List(2) { listOf(picture("a")) }) { ocr }.coverage.pages
+        assertTrue(pages[1].extractedText!!.endsWith("Words after all."))
+        assertEquals(1, pages[0].picturesWithoutWords)
+    }
+
+    @Test fun aPageCutIntoTilesIsReadWholeAndASheetOfPicturesBesideTextIsLimitedAndNamed() {
+        val tiles = List(20) { PictureArea(0f, it * 0.05f, 1f, it * 0.05f + 0.05f, 900, 90, "t$it") }
+        val whole = Ocr(4) { _, _ -> "The scanned page." }
+        val scanned = extractPdfPages(listOf("$typed\n$footer", "$typed\n$footer", footer, footer), true, 30, 200,
+            pictures = listOf(emptyList(), emptyList(), tiles, emptyList())) { whole }.coverage
+        assertEquals(listOf(2 to null), whole.calls)
+        assertEquals(OCR, scanned.pages[2].status)
+        assertFalse(scanned.incomplete)
+        val sheet = extractPdfPages(listOf(typed), true, 30, 200, pictures = listOf(tiles)) { Ocr(1) { _, _ -> "Words." } }.coverage
+        assertEquals(8, sheet.pages.single().picturesUnread)
+        assertTrue(sheet.incomplete)
+    }
+
+    @Test fun aPageThatCouldNotBeFollowedIsNamedBesideTypedText() {
+        val lost = PictureArea(0f, 0f, 1f, 1f, 0, 0, "lost", lost = true)
+        val coverage = extractPdfPages(listOf(typed), true, 30, 200, pictures = listOf(listOf(picture("a"), lost))) { Ocr(1) { _, _ -> "Words." } }.coverage
+        assertEquals(1, coverage.pages.single().picturesUnread)
+        assertTrue(coverage.summary().contains("a picture was not, on page(s) 1"))
+    }
+
+    @Test fun aLongScreenshotKeepsTheFewTypedWordsOfItsPage() {
+        val long = PictureArea(0.4f, 0.05f, 0.5f, 0.95f, 700, 5000, "long")
+        val page = extractPdfPages(listOf("Exhibit 7"), true, 30, 200, pictures = listOf(listOf(long))) { Ocr(1) { _, _ -> "The whole chat." } }.coverage.pages.single()
+        assertEquals("Exhibit 7\n\nThe whole chat.", page.extractedText)
+    }
+
+    @Test fun anUnreadPictureCanBeReadAgainAndTheTypedTextStays() {
+        val first = extractPdfPages(listOf(typed), true, 30, 200, pictures = listOf(listOf(picture("a")))) { Ocr(1) { _, _ -> error("synthetic") } }.coverage
+        assertEquals(listOf(1), first.remainingPages.map { it.page })
+        val attempt = com.verumomnis.forensic.model.PdfRetryAttempt("again", "2027-01-01T08:00:00Z", listOf(1))
+        val failed = retryPdfPages(first, attempt, 200) { Ocr(1) { _, _ -> error("synthetic") } }.coverage
+        assertEquals(typed, failed.pages.single().extractedText)
+        assertTrue(failed.incomplete)
+        val done = retryPdfPages(first, attempt, 200) { Ocr(1) { _, _ -> "$typed\nThe words of the picture." } }.coverage
+        assertEquals("$typed\n\nThe words of the picture.", done.pages.single().extractedText)
+        assertEquals(TEXT_LAYER, done.pages.single().status)
+        assertFalse(done.incomplete)
+        assertTrue(done.remainingPages.isEmpty())
     }
 
     @Test fun textStandingOnAPictureMeansItWasReadAndAWatermarkIsLeftOut() {
-        fun line(text: String, y: Float) = PlacedLine(text, text.map { 0.5f to y })
+        fun line(text: String, y: Float) = PlacedLine(text, FloatArray(text.length * 2) { if (it % 2 == 0) 0.5f else y })
         val covered = listOf(line("Recognised earlier by another program, all of it.", 0.3f))
         val onlyFooter = listOf(line("$footer and a long tail of words", 0.3f))
         val pages = List(6) { i -> listOf(picture("p$i"), PictureArea(0f, 0f, 1f, 1f, 900, 1200, "watermark")) }

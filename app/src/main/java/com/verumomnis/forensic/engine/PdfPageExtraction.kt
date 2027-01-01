@@ -22,17 +22,19 @@ internal fun extractPdfPages(
     onPageProgress: (PdfPageProgress) -> Unit = {},
     /** For each page, the pictures whose words are not in its text layer ([PdfPagePictures.toRead]). */
     pictures: List<List<PictureArea>> = emptyList(),
-    maxPicturePages: Int = PdfOcrExtractor.DEFAULT_MAX_PICTURE_PAGES,
+    /** For each page, how many pictures [PdfPagePictures.toRead] left out. */
+    picturesLeftOut: List<Int> = emptyList(),
+    maxPictures: Int = PdfOcrExtractor.DEFAULT_MAX_PICTURES,
     openOcr: () -> PdfOcrPages
 ): PdfExtractionResult {
-    require(thinPageChars >= 0 && maxOcrPages >= 0 && maxPicturePages >= 0)
+    require(thinPageChars >= 0 && maxOcrPages >= 0 && maxPictures >= 0)
     val text = mutableListOf<String>()
     val provenance = mutableListOf<PageExtraction>()
     var session: PdfOcrPages? = null
     var failure: String? = null
     var count: Int? = if (pageCountKnown) layers.size else null
     val needsOcr = !pageCountKnown || layers.any { !EvidenceTextQuality.hasSubstantiveTextLayer(it, thinPageChars) } ||
-        maxPicturePages > 0 && pictures.any { it.isNotEmpty() }
+        maxPictures > 0 && pictures.any { it.isNotEmpty() }
     val repeated = RepeatedLines.of(layers)
     if (needsOcr) {
         try {
@@ -44,8 +46,8 @@ internal fun extractPdfPages(
         }
     }
     var attempts = 0
-    var picturePages = 0
-    // The same picture placed on several pages is read once.
+    var recognised = 0
+    // The same picture placed at the same size on several pages is read once.
     val readPictures = HashMap<String, String>()
     try {
         for (index in 0 until (count ?: 0)) {
@@ -55,23 +57,38 @@ internal fun extractPdfPages(
             val toRead = if (EvidenceTextQuality.hasSubstantiveTextLayer(layer, thinPageChars)) pictures.getOrNull(index).orEmpty() else emptyList()
             var picturesRead = 0
             var pictureChars = 0
+            var withoutWords = 0
             val (status, reason) = when {
                 toRead.isNotEmpty() -> {
+                    val typed = EvidenceTextQuality.hasSubstantiveTextLayer(repeated.withoutRepeated(layer), thinPageChars)
                     val ocr = session
                     val words = mutableListOf<String>()
-                    if (ocr != null && picturePages < maxPicturePages) {
-                        picturePages++
-                        attempted = true
-                        onPageProgress(PdfPageProgress(
+                    var onThisPage = 0
+                    // Null where the picture could not be read, or the limit was reached.
+                    fun read(recognise: (PdfOcrPages) -> String): String? {
+                        if (ocr == null || recognised >= maxPictures || onThisPage >= PICTURES_PER_PAGE) return null
+                        recognised++
+                        onThisPage++
+                        if (!attempted) onPageProgress(PdfPageProgress(
                             index + 1, count ?: 0, PageReadStatus.TEXT_LAYER, true, inProgress = true, pictures = true
                         ))
-                        for (picture in toRead) {
-                            val text = readPictures[picture.key] ?: try {
-                                ocr.recognisePicture(index, picture).trim().also { readPictures[picture.key] = it }
-                            } catch (_: Exception) { continue }
-                            picturesRead++
-                            if (EvidenceTextQuality.hasSubstantiveTextLayer(text, 1)) words += text
-                        }
+                        attempted = true
+                        return try { recognise(ocr).trim() } catch (_: Exception) { null }
+                    }
+                    fun take(text: String?, pictures: Int) {
+                        if (text == null) return
+                        picturesRead += pictures
+                        if (EvidenceTextQuality.hasSubstantiveTextLayer(text, 1)) words += text else withoutWords += pictures
+                    }
+                    if (!typed && (toRead.size > PICTURES_PER_PAGE || toRead.any { it.lost })) {
+                        // Nothing of its own is typed here, so a view of the whole page repeats nothing.
+                        take(read { it.recognise(index) }, toRead.size)
+                    } else for (picture in toRead) {
+                        // Beside typed text a picture whose place is not known is named, not guessed at.
+                        if (picture.lost) continue
+                        val key = sizeKey(picture)
+                        take(readPictures[key] ?: read { it.recognisePicture(index, picture) }
+                            ?.also { if (it.isNotBlank()) readPictures[key] = it }, 1)
                     }
                     if (words.isNotEmpty()) {
                         val fromPictures = words.joinToString("\n\n")
@@ -79,7 +96,7 @@ internal fun extractPdfPages(
                         output = "$layer\n\n$fromPictures"
                     }
                     pictureOutcome(
-                        typed = EvidenceTextQuality.hasSubstantiveTextLayer(repeated.withoutRepeated(layer), thinPageChars),
+                        typed = typed,
                         unread = toRead.size - picturesRead, words = words.isNotEmpty(), attempted = attempted
                     )
                 }
@@ -98,10 +115,12 @@ internal fun extractPdfPages(
                     ))
                     try {
                         // A long screenshot shown small on its page cannot be read from a view of the whole page.
-                        val long = pictures.getOrNull(index).orEmpty().takeIf { page -> page.any { it.isLong } }
+                        val long = pictures.getOrNull(index).orEmpty().filterNot { it.lost }
+                            .takeIf { page -> page.any { it.isLong } && page.size <= PICTURES_PER_PAGE }
                         val ocr = session
-                        val recognised = (long?.joinToString("\n\n") { ocr.recognisePicture(index, it).trim() }?.takeIf { it.isNotBlank() }
-                            ?: ocr.recognise(index)).trim()
+                        val recognised = long?.map { ocr.recognisePicture(index, it).trim() }?.filter { it.isNotBlank() }
+                            ?.takeIf { it.isNotEmpty() }?.let { (listOf(layer.trim()) + it).filter(String::isNotBlank).joinToString("\n\n") }
+                            ?: ocr.recognise(index).trim()
                         if (recognised.isNotBlank()) output = recognised
                         if (!EvidenceTextQuality.hasSubstantiveTextLayer(recognised, 1))
                             PageReadStatus.UNREAD to if (recognised.isBlank()) "ocr_returned_no_text" else "ocr_returned_only_artifacts"
@@ -125,7 +144,9 @@ internal fun extractPdfPages(
                 extractedText = output.takeIf { it.isNotBlank() },
                 picturesToRead = toRead.size,
                 picturesRead = picturesRead,
-                pictureTextChars = pictureChars
+                pictureTextChars = pictureChars,
+                picturesWithoutWords = withoutWords,
+                picturesLeftOut = picturesLeftOut.getOrNull(index) ?: 0
             )
             onPageProgress(PdfPageProgress(index + 1, count ?: 0, status, attempted))
             text += if (status == PageReadStatus.OCR) "[OCR] $output" else output
@@ -137,6 +158,13 @@ internal fun extractPdfPages(
         count, provenance, maxOcrPages, thinPageChars, failure
     ))
 }
+
+/** More on one page than this is a page cut into tiles, or a sheet of icons. */
+private const val PICTURES_PER_PAGE = 12
+
+/** The same bytes shown at another size can be read better or worse. */
+private fun sizeKey(picture: PictureArea): String =
+    "${picture.key} ${Math.round((picture.right - picture.left) * 50)} ${Math.round((picture.bottom - picture.top) * 50)}"
 
 /**
  * What a page with pictures comes to. [typed] is false where its only typed text is a header or footer

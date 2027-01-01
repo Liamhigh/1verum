@@ -32,6 +32,8 @@ object DeniedExistence {
     )
     private val NOT_FOUND_THERE = Regex("""^\s+(?:in|on|at|within|among)\s+(?:any|the|this|that|these|those|our|your|my|his|her|their)\b""", RegexOption.IGNORE_CASE)
     private val REPORTED = Regex("""\b(?:claim(?:s|ed)?|alleg\w+|false|untrue|if|whether)\b""", RegexOption.IGNORE_CASE)
+    /** "..., Dana claims": whoever the sentence reports comes after the words. */
+    private val REPORTED_AFTER = Regex(""",\s*(?:(?i:he|she|they)|\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+){0,2})\s+(?i:claims?|claimed|alleges?|alleged)\b""")
     private val LEANS_ON_PREVIOUS = Regex("""^(?:they|he|she|it|we|this|that|these|those)\b""", RegexOption.IGNORE_CASE)
     private val CALENDAR = setOf(
         "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
@@ -49,17 +51,24 @@ object DeniedExistence {
         if (denials.isEmpty()) return emptyList()
         val names = properNames(documents)
         val out = mutableListOf<Pair<Passage, Passage>>()
-        val seen = mutableListOf<Set<String>>()
+        val seen = mutableListOf<Pair<Set<String>, Set<String>>>()
+        // Only passages with a word that begins like the thing can speak of it.
+        val byBeginning = HashMap<String, MutableList<Located>>()
+        all.forEach { found ->
+            LETTERS.findAll(found.passage.text.lowercase()).filter { it.value.length >= 5 }.map { it.value.take(5) }.distinct()
+                .forEach { byBeginning.getOrPut(it) { mutableListOf() } += found }
+        }
         for ((denial, thing) in denials) {
             // The same e-mail printed again further on is the same denial.
-            if (!addIfNew(seen, denial.passage.text)) continue
-            val named = namesIn(denial.around, names)
-            val kept = mutableListOf<Set<String>>()
-            for (other in all) {
+            if (!addIfNew(seen, denial.passage.text, names)) continue
+            // The thing itself, written with a capital, is not a party.
+            val named = namesIn(denial.around, names).filterNot { name -> thing.any { names(name, it) } }.toSet()
+            val kept = mutableListOf<Pair<Set<String>, Set<String>>>()
+            for (other in byBeginning[thing.first().take(5)].orEmpty()) {
                 if (kept.size == MAX_PER_DENIAL) break
                 if (other === denial || !treatsAsReal(other.passage.text, thing)) continue
                 if (namesIn(other.around, names).none { it in named }) continue
-                if (addIfNew(kept, other.passage.text)) out += denial.passage to other.passage
+                if (addIfNew(kept, other.passage.text, names)) out += denial.passage to other.passage
             }
         }
         return out
@@ -69,6 +78,7 @@ object DeniedExistence {
     internal fun deniedThing(text: String): List<String>? {
         if (text.trimEnd().endsWith("?")) return null
         val denial = DENIALS.firstNotNullOfOrNull { it.find(text) } ?: return null
+        if (REPORTED_AFTER.containsMatchIn(text.substring(denial.range.last + 1))) return null
         // "No affidavit exists in any archive" says where a record was not found, not that it never was.
         if (NOT_FOUND_THERE.containsMatchIn(text.substring(denial.range.last + 1))) return null
         if (REPORTED.containsMatchIn(text.substring(0, denial.range.first))) return null
@@ -115,7 +125,8 @@ object DeniedExistence {
         val balance = HashMap<String, Int>()
         documents.forEach { doc ->
             LETTERS.findAll(doc.text.replace(ADDRESS, " ")).forEach { m ->
-                balance.merge(m.value.lowercase(), if (m.value[0].isUpperCase()) 1 else -1, Int::plus)
+                // A heading in capitals says nothing about how the word is written elsewhere.
+                if (!m.value.all(Char::isUpperCase)) balance.merge(m.value.lowercase(), if (m.value[0].isUpperCase()) 1 else -1, Int::plus)
             }
         }
         return balance.filter { it.value > 0 && it.key !in CALENDAR }.keys
@@ -123,12 +134,14 @@ object DeniedExistence {
 
     private fun namesIn(text: String, names: Set<String>): Set<String> =
         LETTERS.findAll(text.replace(ADDRESS, " ")).map { it.value }
-            .filter { it[0].isUpperCase() && !it.all(Char::isUpperCase) }.map { it.lowercase() }.filter { it in names }.toSet()
+            .filter { it[0].isUpperCase() }.map { it.lowercase() }.filter { it in names }.toSet()
 
-    private fun addIfNew(seen: MutableList<Set<String>>, text: String): Boolean {
+    /** Nearly the same words are the same statement only where they name the same people. */
+    private fun addIfNew(seen: MutableList<Pair<Set<String>, Set<String>>>, text: String, names: Set<String>): Boolean {
         val words = LETTERS.findAll(text.lowercase()).map { it.value }.toSet()
-        if (seen.any { it.intersect(words).size >= 0.8 * maxOf(it.size, words.size) }) return false
-        seen += words
+        val named = namesIn(text, names)
+        if (seen.any { (other, who) -> who == named && other.intersect(words).size >= 0.8 * maxOf(other.size, words.size) }) return false
+        seen += words to named
         return true
     }
 }

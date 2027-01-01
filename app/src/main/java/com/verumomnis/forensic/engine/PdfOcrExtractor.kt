@@ -44,12 +44,19 @@ class PdfOcrExtractor(
         const val DEFAULT_THIN_PAGE_CHARS: Int = 30
         /** Worst-case bound on how many image-only pages get OCR'd per document. */
         const val DEFAULT_MAX_OCR_PAGES: Int = 200
-        /** Separate bound for pages that have typed text and a picture with words of its own. */
-        const val DEFAULT_MAX_PICTURE_PAGES: Int = 300
+        /** Separate bound for pictures read on pages that have typed text. */
+        const val DEFAULT_MAX_PICTURES: Int = 600
         /** A long screenshot is read in overlapping strips. */
         private const val STRIP_PX: Int = 2400
         private const val STRIP_OVERLAP_PX: Int = 240
         private const val MAX_STRIPS: Int = 12
+        /** Takes points of the page to pixels of the strip that begins [top] pixels below the picture's upper edge. */
+        internal fun placing(picture: PictureArea, pageWidth: Int, pageHeight: Int, scale: Float, top: Int) =
+            android.graphics.Matrix().apply {
+                setScale(scale, scale)
+                postTranslate(-picture.left * pageWidth * scale, -picture.top * pageHeight * scale - top)
+            }
+
         /** Rasterisation resolution for OCR — 200 dpi balances accuracy and memory. */
         private const val RENDER_DPI: Float = 200f
         /** PDF user-space is 72 units/inch; scale = dpi / 72. */
@@ -114,8 +121,10 @@ class PdfOcrExtractor(
                     stripper.endPage = i
                     // A broken page must not truncate the page list or hide later pages.
                     pageText.add(try { stripper.getText(doc).orEmpty().trim() } catch (_: Exception) { null })
-                    placed.add(stripper.takeLines())
-                    pictures.add(PdfPagePictures.on(doc.getPage(i - 1), pictureKeys))
+                    val onPage = PdfPagePictures.on(doc.getPage(i - 1), pictureKeys)
+                    val lines = stripper.takeLines()
+                    pictures.add(onPage)
+                    placed.add(if (onPage.isEmpty()) lines.map { it.withoutPlaces() } else lines)
                     onPageProgress(PdfPageProgress(
                         i, n,
                         if (EvidenceTextQuality.hasSubstantiveTextLayer(pageText.last(), thinPageChars))
@@ -132,9 +141,10 @@ class PdfOcrExtractor(
             // If parsing fails before the count is known, the renderer may recover it.
         }
 
+        val toRead = PdfPagePictures.toRead(pictures, placed)
         return extractPdfPages(
             pageText, pageCountKnown, thinPageChars, maxOcrPages, onPageProgress,
-            pictures = PdfPagePictures.toRead(pictures, placed)
+            pictures = toRead, picturesLeftOut = pictures.mapIndexed { index, page -> page.size - toRead[index].size }
         ) {
             ocrSource?.invoke(file) ?: openDeviceOcr(file)
         }.also { result ->
@@ -227,11 +237,7 @@ class PdfOcrExtractor(
                 val bitmap = Bitmap.createBitmap(plan.width, strip.height, Bitmap.Config.ARGB_8888)
                 try {
                     bitmap.eraseColor(Color.WHITE)
-                    val place = android.graphics.Matrix().apply {
-                        setScale(plan.scale, plan.scale)
-                        postTranslate(-picture.left * page.width * plan.scale, -picture.top * page.height * plan.scale - strip.top)
-                    }
-                    page.render(bitmap, null, place, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    page.render(bitmap, null, placing(picture, page.width, page.height, plan.scale, strip.top), PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0))).text.trim()
                 } finally {
                     bitmap.recycle()

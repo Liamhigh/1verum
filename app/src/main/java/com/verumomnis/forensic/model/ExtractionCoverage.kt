@@ -35,7 +35,11 @@ data class PageExtraction(
     val picturesToRead: Int = 0,
     val picturesRead: Int = 0,
     /** Letters at the end of [extractedText] that came from those pictures. */
-    val pictureTextChars: Int = 0
+    val pictureTextChars: Int = 0,
+    /** Read, and no words came back: a photograph, or words the recogniser could not make out. */
+    val picturesWithoutWords: Int = 0,
+    /** Not read by themselves: small, a background, or with typed text standing on them. */
+    val picturesLeftOut: Int = 0
 ) {
     val picturesUnread: Int get() = (picturesToRead - picturesRead).coerceAtLeast(0)
 
@@ -57,7 +61,7 @@ data class PdfExtractionCoverage(
     val retryAttempt: PdfRetryAttempt? = null
 ) {
     val remainingPages: List<PageExtraction> get() = pages.filter {
-        it.status == PageReadStatus.UNREAD || it.status == PageReadStatus.FAILED || it.status == PageReadStatus.SKIPPED
+        it.status == PageReadStatus.UNREAD || it.status == PageReadStatus.FAILED || it.status == PageReadStatus.SKIPPED || it.picturesUnread > 0
     }
 
     val incomplete: Boolean get() = documentFailure != null || totalPages == null || totalPages == 0 ||
@@ -89,6 +93,10 @@ data class PdfExtractionCoverage(
         if (picturePages.isNotEmpty()) append("Pictures on ${picturePages.size} page(s) with typed text were also read by OCR. ")
         val unreadPictures = pages.filter { it.status == PageReadStatus.TEXT_LAYER && it.picturesUnread > 0 }.map { it.page }
         if (unreadPictures.isNotEmpty()) append("The typed text was read, but a picture was not, on page(s) ${unreadPictures.joinToString(", ")}. ")
+        val noWords = pages.filter { it.status == PageReadStatus.TEXT_LAYER && it.picturesWithoutWords > 0 }.map { it.page }
+        if (noWords.isNotEmpty()) append("OCR found no words in a picture on page(s) ${noWords.joinToString(", ")}; look at those pictures by eye. ")
+        val leftOut = pages.count { it.picturesLeftOut > 0 }
+        if (leftOut > 0) append("On $leftOut page(s) a picture was not read by itself because it is small, is a background, or has typed text standing on it. ")
         documentFailure?.let { append("$it. ") }
         if (incomplete) append("Unread, failed, skipped or unknown pages were not fully analysed. A zero-indicator result is not a clean-content assurance. ")
         append("Results apply only to extracted text. OCR can omit or misread text, handwriting, tables and images; it is not proof of completeness or accuracy. ")

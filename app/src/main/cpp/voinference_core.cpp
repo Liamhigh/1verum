@@ -158,17 +158,25 @@ std::string Session::applyChatTemplate(const std::string & prompt, size_t & prom
     }
     if (needed <= 0) return prompt;
     std::string text(buf.data(), static_cast<size_t>(needed));
+    // These models think aloud first unless the turn opens with the thought already closed. On a
+    // phone that used up the whole answer on every page before the first word of it. Each model's
+    // own template says how it writes a closed thought.
+    const std::string own = chatTemplate_;
+    const bool spaced = own.find("<think>\\n\\n</think>\\n\\n") != std::string::npos;
+    if (own.find("<think>") != std::string::npos) {
+        text += spaced ? "<think>\n\n</think>\n\n" : "<think></think>";
+    }
     promptAt = text.find(prompt);  // npos if the template changed the text: then nothing is kept
     return text;
 }
 
-std::vector<llama_token> Session::tokenize(const std::string & text) const {
+std::vector<llama_token> Session::tokenize(const std::string & text, bool start) const {
     // Buffer sized generously (byte count is always >= token count for UTF-8 text).
     std::vector<llama_token> tokens(text.size() + 16);
     const int32_t n = llama_tokenize(
             vocab_, text.c_str(), static_cast<int32_t>(text.size()),
             tokens.data(), static_cast<int32_t>(tokens.size()),
-            /*add_special=*/true, /*parse_special=*/true);
+            /*add_special=*/start, /*parse_special=*/start);
     tokens.resize(n > 0 ? static_cast<size_t>(n) : 0);
     return tokens;
 }
@@ -184,9 +192,9 @@ bool Session::decode(std::vector<llama_token> & tokens, size_t from, size_t to) 
         if (llama_decode(ctx_, llama_batch_get_one(tokens.data() + from, static_cast<int32_t>(count))) != 0) return false;
         llama_synchronize(ctx_);
         const double ms = millisSince(start);
-        add(allRead, static_cast<double>(count));
-        add(allReadMillis, ms);
-        if (from < static_cast<size_t>(promptTokensKept.load())) add(millisOnGoverningText, ms);
+        vo::add(allRead, static_cast<double>(count));
+        vo::add(allReadMillis, ms);
+        if (from < static_cast<size_t>(promptTokensKept.load())) vo::add(millisOnGoverningText, ms);
         from += count;
         promptTokensRead.store(static_cast<int32_t>(from));
     }
@@ -230,7 +238,7 @@ void Session::openSaved(const std::string & keepPath) {
         uint64_t end = 0, size = 0;
         if (!take(body, at, end) || !take(body, at, size) || size > body.size() - at || end > tokens) return;
         const auto from = body.begin() + static_cast<std::ptrdiff_t>(at);
-        checkpoints.push_back({static_cast<size_t>(end), std::vector<uint8_t>(from, from + static_cast<std::ptrdiff_t>(size))});
+        checkpoints.push_back({static_cast<size_t>(end), std::make_shared<std::vector<uint8_t>>(from, from + static_cast<std::ptrdiff_t>(size))});
         at += static_cast<size_t>(size);
     }
     saved_ = std::move(text);
@@ -253,8 +261,8 @@ void Session::save() {
     put(body, static_cast<uint64_t>(checkpoints_.size()));
     for (const Checkpoint & checkpoint : checkpoints_) {
         put(body, static_cast<uint64_t>(checkpoint.tokens));
-        put(body, static_cast<uint64_t>(checkpoint.state.size()));
-        body.append(checkpoint.state.begin(), checkpoint.state.end());
+        put(body, static_cast<uint64_t>(checkpoint.state->size()));
+        body.append(checkpoint.state->begin(), checkpoint.state->end());
     }
     put(body, checksum(body));
     bool ok = size > 0 && flushToDisk(keepPath_);
@@ -310,7 +318,7 @@ size_t Session::restore(const std::vector<llama_token> & tokens) {
     const Checkpoint & at = checkpoints_.back();
     const size_t n = at.tokens;
     const bool ok =
-            llama_state_seq_set_data_ext(ctx_, at.state.data(), at.state.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) == at.state.size() &&
+            llama_state_seq_set_data_ext(ctx_, at.state->data(), at.state->size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) == at.state->size() &&
             llama_memory_seq_rm(llama_get_memory(ctx_), 0, static_cast<llama_pos>(n), -1) &&
             llama_memory_seq_pos_max(llama_get_memory(ctx_), 0) == static_cast<llama_pos>(n) - 1;
     if (!ok) {
@@ -321,13 +329,14 @@ size_t Session::restore(const std::vector<llama_token> & tokens) {
     return n;
 }
 
-bool Session::generate(const std::string & prompt, const std::vector<size_t> & cuts, int32_t maxTokens, std::string & out) {
+/** Reads [prompt] up to where the answer starts. Everything kept is kept here. */
+bool Session::begin(const std::string & prompt, const std::vector<size_t> & cuts, int32_t maxTokens, std::string & out) {
     out.clear();
+    filling_ = false;
     promptTokensRead.store(0);
     promptTokensTotal.store(0);
     promptTokensKept.store(0);
     tokensWritten.store(0);
-    if (maxTokens <= 0) return true;
 
     size_t promptAt = 0;
     const std::string text = applyChatTemplate(prompt, promptAt);
@@ -343,7 +352,7 @@ bool Session::generate(const std::string & prompt, const std::vector<size_t> & c
 
     // Where the kept stretches end, in tokens. A cut can fall inside a token of the whole
     // prompt, so only the tokens both readings share are kept.
-    std::vector<size_t> ends;
+    std::vector<size_t> ends, cutEnds;
     if (promptAt != std::string::npos) {
         for (size_t cut : cuts) {
             if (cut == 0 || cut >= prompt.size()) continue;
@@ -352,6 +361,7 @@ bool Session::generate(const std::string & prompt, const std::vector<size_t> & c
             while (n < head.size() && n + 1 < tokens.size() && head[n] == tokens[n]) n++;
             if (n >= kMinKeptTokens) ends.push_back(n);
         }
+        cutEnds = ends;
         const size_t last = ends.empty() ? 0 : *std::max_element(ends.begin(), ends.end());
         for (size_t n = kSaveEvery; n < last; n += kSaveEvery) ends.push_back(n);
         std::sort(ends.begin(), ends.end());
@@ -371,43 +381,19 @@ bool Session::generate(const std::string & prompt, const std::vector<size_t> & c
         ok = decode(tokens, at, end);
         if (!ok) break;
         at = end;
-        Checkpoint checkpoint{end, {}};
-        checkpoint.state.resize(llama_state_seq_get_size_ext(ctx_, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
-        const size_t written = llama_state_seq_get_data_ext(
-                ctx_, checkpoint.state.data(), checkpoint.state.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
-        if (written == checkpoint.state.size()) {
-            checkpoints_.push_back(std::move(checkpoint));
+        auto state = std::make_shared<std::vector<uint8_t>>(llama_state_seq_get_size_ext(ctx_, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
+        const size_t written = llama_state_seq_get_data_ext(ctx_, state->data(), state->size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+        if (written == state->size()) {
+            // Once a whole stretch is read, the places on the way to it have done their work.
+            const auto isCut = [&](size_t n) { return std::find(cutEnds.begin(), cutEnds.end(), n) != cutEnds.end(); };
+            if (isCut(end)) checkpoints_.erase(std::remove_if(checkpoints_.begin(), checkpoints_.end(),
+                    [&](const Checkpoint & c) { return !isCut(c.tokens); }), checkpoints_.end());
+            checkpoints_.push_back({end, std::move(state)});
             kept_.assign(tokens.begin(), tokens.begin() + static_cast<std::ptrdiff_t>(end));
             save();
         }
     }
     ok = ok && decode(tokens, at, tokens.size());
-
-    // Greedy sampling only — deterministic, no temperature/top-k/top-p randomness
-    // (Constitution.DETERMINISM_REQUIRED).
-    if (ok) {
-        llama_sampler * sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
-        llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
-        char piece[256];
-        for (int32_t i = 0; i < maxTokens; i++) {
-            llama_token token = llama_sampler_sample(sampler, ctx_, -1);
-            if (llama_vocab_is_eog(vocab_, token)) break;
-            const int32_t length = llama_token_to_piece(vocab_, token, piece, sizeof(piece), /*lstrip=*/0, /*special=*/false);
-            if (length > 0) out.append(piece, static_cast<size_t>(length));
-            tokensWritten.store(i + 1);
-            if (i + 1 == maxTokens) break;
-                const auto start = std::chrono::steady_clock::now();
-            if (stopped() || llama_decode(ctx_, llama_batch_get_one(&token, 1)) != 0) {
-                ok = false;
-                break;
-            }
-            llama_synchronize(ctx_);
-            const double ms = millisSince(start);
-            add(allWritten, 1);
-            add(allWrittenMillis, ms);
-        }
-        llama_sampler_free(sampler);
-    }
 
     if (!ok) {
         // A decode that ended early leaves the memory part-written. Never build on it.
@@ -415,6 +401,135 @@ bool Session::generate(const std::string & prompt, const std::vector<size_t> & c
         out = stopped() ? "stopped." : "native generation failed.";
         return false;
     }
+    used_ = static_cast<int32_t>(tokens.size());
+    filling_ = true;
+    return true;
+}
+
+std::string Session::piece(llama_token token) const {
+    char text[256];
+    const int32_t length = llama_token_to_piece(vocab_, token, text, sizeof(text), /*lstrip=*/0, /*special=*/false);
+    return std::string(text, static_cast<size_t>(std::max(length, 0)));
+}
+
+// Greedy only — deterministic, no temperature/top-k/top-p randomness
+// (Constitution.DETERMINISM_REQUIRED). Of equals the first is taken.
+llama_token Session::best() const {
+    const float * logits = llama_get_logits_ith(ctx_, -1);
+    const int32_t n = llama_vocab_n_tokens(vocab_);
+    return static_cast<llama_token>(std::max_element(logits, logits + n) - logits);
+}
+
+/** Puts [tokens] in the model's memory after what is there. [written]: the model wrote them itself. */
+bool Session::feed(std::vector<llama_token> tokens, bool written) {
+    if (!filling_ || used_ + static_cast<int64_t>(tokens.size()) >= llama_n_ctx(ctx_)) return false;
+    const size_t nBatch = llama_n_batch(ctx_);
+    for (size_t from = 0; from < tokens.size(); from += nBatch) {
+        const auto count = static_cast<int32_t>(std::min(nBatch, tokens.size() - from));
+        const auto start = std::chrono::steady_clock::now();
+        if (stopped() || llama_decode(ctx_, llama_batch_get_one(tokens.data() + from, count)) != 0) {
+            filling_ = false;
+            forget();
+            return false;
+        }
+        llama_synchronize(ctx_);
+        vo::add(written ? allWritten : allRead, count);
+        vo::add(written ? allWrittenMillis : allReadMillis, millisSince(start));
+        used_ += count;
+    }
+    return true;
+}
+
+bool Session::add(const std::string & text) {
+    const std::vector<llama_token> tokens = tokenize(text, false);
+    if (!feed(tokens, false)) return false;
+    tokensWritten += static_cast<int32_t>(tokens.size());
+    return true;
+}
+
+bool Session::write(int32_t maxTokens, std::string & out) {
+    out.clear();
+    for (int32_t i = 0; i < maxTokens; i++) {
+        if (!filling_) return false;
+        const llama_token token = best();
+        if (llama_vocab_is_eog(vocab_, token)) return true;
+        const std::string text = piece(token);
+        // The closing mark is not written: the fixed words that follow bring it.
+        size_t end = std::string::npos;
+        bool escaped = !out.empty() && out.back() == '\\' && (out.size() < 2 || out[out.size() - 2] != '\\');
+        for (size_t at = 0; at < text.size() && end == std::string::npos; at++) {
+            if (!escaped && (text[at] == '"' || text[at] == '\n')) end = at;
+            escaped = !escaped && text[at] == '\\';
+        }
+        if (end != std::string::npos) {
+            out.append(text, 0, end);
+            return end == 0 || feed(tokenize(text.substr(0, end), false), true);
+        }
+        if (!feed({token}, true)) return false;
+        out += text;
+        tokensWritten++;
+    }
+    // The limit was reached, perhaps inside a word: end at a whole one and show that it was cut.
+    const size_t space = out.rfind(' ');
+    if (space != std::string::npos) out.resize(space);
+    out += "\xE2\x80\xA6";
+    return true;
+}
+
+int32_t Session::choose(const std::vector<std::string> & options) {
+    std::vector<std::vector<llama_token>> all;
+    std::vector<size_t> left;
+    for (size_t i = 0; i < options.size(); i++) {
+        all.push_back(tokenize(options[i], false));
+        if (!all.back().empty()) left.push_back(i);
+    }
+    // Word by word along the options that still agree with what was picked, until one is left.
+    for (size_t at = 0; left.size() > 1; at++) {
+        if (!filling_) return -1;
+        const float * logits = llama_get_logits_ith(ctx_, -1);
+        const llama_token none = -1;
+        llama_token pick = none;
+        for (size_t i : left) {
+            // An option that is the beginning of another one has ended: it is the answer.
+            if (all[i].size() <= at) return static_cast<int32_t>(i);
+            const llama_token next = all[i][at];
+            if (pick == none || logits[next] > logits[pick]) pick = next;
+        }
+        std::vector<size_t> still;
+        for (size_t i : left) if (all[i][at] == pick) still.push_back(i);
+        // Two options of the same words: the first.
+        if (std::all_of(still.begin(), still.end(), [&](size_t i) { return all[i] == all[still[0]]; })) still.resize(1);
+        left = still;
+        const std::vector<llama_token> & chosen = all[left[0]];
+        const auto from = chosen.begin() + static_cast<std::ptrdiff_t>(at);
+        if (!feed(left.size() == 1 ? std::vector<llama_token>(from, chosen.end()) : std::vector<llama_token>{pick}, false)) return -1;
+        tokensWritten++;
+        if (left.size() == 1) return static_cast<int32_t>(left[0]);
+    }
+    if (left.empty() || !feed(all[left[0]], false)) return -1;
+    return static_cast<int32_t>(left[0]);
+}
+
+bool Session::generate(const std::string & prompt, const std::vector<size_t> & cuts, int32_t maxTokens, std::string & out) {
+    out.clear();
+    if (maxTokens <= 0) return true;
+    std::string error;
+    if (!begin(prompt, cuts, maxTokens, error)) {
+        out = error;
+        return false;
+    }
+    for (int32_t i = 0; i < maxTokens; i++) {
+        const llama_token token = best();
+        if (llama_vocab_is_eog(vocab_, token)) break;
+        out += piece(token);
+        tokensWritten.store(i + 1);
+        if (i + 1 == maxTokens) break;
+        if (!feed({token}, true)) {
+            out = stopped() ? "stopped." : "native generation failed.";
+            return false;
+        }
+    }
+    filling_ = false;
     return true;
 }
 

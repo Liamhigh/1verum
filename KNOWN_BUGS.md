@@ -187,6 +187,30 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-025: The AI on the Phone Never Gave a Usable Answer — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (the speed on a real phone is still to be measured)
+- **Description of the faults:** The model was left to think aloud and used the whole answer on it, so no page gave an entry. Once it did answer, tests showed that it cannot judge whether two statements conflict, cannot check its own entries, and can change who paid whom when it retells a passage.
+- **Fix description:** The model fills in a form in which it can only quote passages that stand on the page (`AnswerForms`, `voinference_core.cpp`). It is asked for no comparison, no check and no prose; the report prints its passages as section 02C beside the story, and says that the engine compared the pages. The fixed cap of 64 pages is gone for a timed run. `ON_DEVICE_LLM_ARCHITECTURE.md` section 2a has the tests, including why no larger model is offered for phones with 12 GB.
+- **Tests:** `AnswerFormsTest`, `ReportAiRunTest`; `app/src/main/cpp/hosttest` (run by hand)
+- **Date resolved:** 2027-01-01
+
+### BUG-024: The Report Listed Contradictions but Did Not Tell the Story of the Record — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED
+- **Description of the faults:** Without an AI the report gave a chronology and pairs of statements. It did not say which documents the bundle holds, between whom, what they require, or that a signature or a day was left blank. A letter that answered the main question of a record could go unmentioned.
+- **Fix description:** `RecordStory` divides the bundle into its documents and gives each one's heading, parties, main passages and signing lines in its own words with the page; a second copy is named as one. `RecordStoryReport` then gives what each of the nine brains returned, including where it returned nothing. Nothing is reworded and nothing is concluded.
+- **Tests:** `RecordStoryTest`, `V527ReportComposerTest`
+- **Date resolved:** 2027-01-01
+
+### BUG-023: The Vault Left Only a Small Window for the Files — FIXED
+- **Severity:** MEDIUM
+- **Status:** FIXED
+- **Description of the faults:** The search box, the filters and two large buttons stayed fixed above and below the list. With large text only a strip between them could be scrolled.
+- **Fix description:** The whole screen is one list. The search is one line, "Seal document" stands with the filters, and "Empty Vault" comes after the last file.
+- **Tests:** `VaultWebsiteUiRegressionTest`, `FontScaleAccessibilityUiTest`
+- **Date resolved:** 2027-01-01
+
 ### BUG-022: A Stamp Hid Scanned Pages, and a Signature Conflict and a Cited Report Were Missed — FIXED
 - **Severity:** HIGH
 - **Status:** FIXED (recognition itself to be confirmed on the phone)

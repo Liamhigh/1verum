@@ -18,6 +18,16 @@ data class GenerationProgress(
 )
 
 /**
+ * An answer with fixed parts. [add] puts words in it, [write] is the model's own text up to a closing
+ * quotation mark or [maxTokens], where it ends in "…", and [choose] is the option the model picks, which is then added whole.
+ */
+interface AnswerForm {
+    fun add(text: String)
+    fun write(maxTokens: Int): String
+    fun choose(options: List<String>): Int
+}
+
+/**
  * A loaded on-device GGUF model (llama.cpp), lifecycle-managed on the Kotlin side.
  * Loading and generation are both blocking/synchronous — callers running this off the
  * main thread is their responsibility (see [Gemma3NativeReportWriter], [VerumViewModel]).
@@ -50,16 +60,46 @@ class LlamaModel private constructor(private var handle: Long, val name: String)
         return synchronized(generationLock) {
             if (closed.get()) return@synchronized ""
             try {
-                val byteCuts = cuts.filter { it in 1 until prompt.length }
-                    .map { prompt.substring(0, it).toByteArray(Charsets.UTF_8).size }
                 LlamaBridge.nativeGenerate(
-                    handle, prompt.toByteArray(Charsets.UTF_8), byteCuts.toIntArray(), maxTokens
+                    handle, prompt.toByteArray(Charsets.UTF_8), byteCuts(prompt, cuts), maxTokens
                 )?.toString(Charsets.UTF_8).orEmpty()
             } catch (_: Exception) {
                 ""
             }
         }
     }
+
+    /**
+     * As [complete], but the model fills in a form instead of writing freely: [fill] says what is
+     * fixed, what the model writes and what it picks. Null if the form could not be filled to its end.
+     */
+    fun <T> fill(prompt: String, maxTokens: Int, cuts: List<Int>, fill: (AnswerForm) -> T): T? = synchronized(generationLock) {
+        if (closed.get()) return@synchronized null
+        try {
+            if (!LlamaBridge.nativeBegin(handle, prompt.toByteArray(Charsets.UTF_8), byteCuts(prompt, cuts), maxTokens)) null
+            else fill(NativeForm(handle))
+        } catch (_: FormEnded) {
+            null
+        }
+    }
+
+    private class FormEnded : RuntimeException()
+
+    private class NativeForm(private val handle: Long) : AnswerForm {
+        override fun add(text: String) {
+            if (!LlamaBridge.nativeAdd(handle, text.toByteArray(Charsets.UTF_8))) throw FormEnded()
+        }
+
+        override fun write(maxTokens: Int): String =
+            (LlamaBridge.nativeWrite(handle, maxTokens) ?: throw FormEnded()).toString(Charsets.UTF_8)
+
+        override fun choose(options: List<String>): Int =
+            LlamaBridge.nativeChoose(handle, Array(options.size) { options[it].toByteArray(Charsets.UTF_8) })
+                .also { if (it < 0) throw FormEnded() }
+    }
+
+    private fun byteCuts(prompt: String, cuts: List<Int>): IntArray = cuts.filter { it in 1 until prompt.length }
+        .map { prompt.substring(0, it).toByteArray(Charsets.UTF_8).size }.toIntArray()
 
     /** How far the running completion is; safe to call from any thread. */
     fun progress(): GenerationProgress = synchronized(handleLock) {

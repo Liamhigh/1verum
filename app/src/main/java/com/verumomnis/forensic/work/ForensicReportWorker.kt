@@ -272,7 +272,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                 }
             }
             val runtime = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime
-            val aiRun = ReportAiRun(aiLimitMillis, setModelStopped = runtime::setStopped, progress = runtime::progress)
+            val aiRun = ReportAiRun(aiLimitMillis, setModelStopped = runtime::setStopped, progress = runtime::progress, readsOnly = runtime.fillsForms)
             // Report time is the time of THIS analysis, never the earlier seal time.
             val now = Instant.now()
             val pageSealReferences = com.verumomnis.forensic.seal.PresealedDocumentCheck.findPageSealReferences(
@@ -347,7 +347,8 @@ class ForensicReportWorker @JvmOverloads constructor(
             val caseStem = com.verumomnis.forensic.pdf.SealedOutputNames.sourceStem(sourceName)
             val findingsName = FindingsJsonEmitter.findingsFileName(caseStem, now)
             val findingsPath = File(vault.findings, findingsName).absolutePath
-            val writeWithAi = runtime.isAvailable() && aiRun.mayStart(com.verumomnis.forensic.engine.ai.AiStage.WRITING)
+            // The on-device AI picks out passages; the engine tells the story. In tests its own prose changed who paid whom.
+            val writeWithAi = runtime.isAvailable() && !runtime.fillsForms && aiRun.mayStart(com.verumomnis.forensic.engine.ai.AiStage.WRITING)
             if (writeWithAi) aiRun.starting(com.verumomnis.forensic.engine.ai.AiStage.WRITING, 0, 1)
             val unsigned = withAi(aiRun) { ReportGenerator.generate(
                 findings = scan.findings,

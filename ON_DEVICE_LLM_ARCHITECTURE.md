@@ -5,7 +5,7 @@
 - **System**: Verum Omnis Constitutional Forensic Platform
 - **Architecture**: Fifth Edition hybrid extraction, one shared on-device model
 - **Runtime**: llama.cpp `b11960` (`8642541b255bfb5dc39cd351a178be09013a55d6`)
-- **Updated**: 2026-12-31
+- **Updated**: 2027-01-01
 - **Authority**: `CONSTITUTION-v8.md`; the exact Constitution bytes are pinned by SHA-512
 
 This document describes the code as implemented. It does not invent device benchmarks or make a legal verdict part of AI output.
@@ -22,11 +22,29 @@ The on-device model is **optional and off by default** (founder's decision, 31 D
 
 A single loaded GGUF instance serves:
 
-1. Fifth Edition contradiction extraction and antithesis review;
-2. guided report narration over released findings;
-3. legal-chat explanations over sealed results.
+1. picking out the material passages of each sealed page (section 2a);
+2. legal-chat explanations over sealed results.
 
-There is no separate flagship communicator and no three-model download. `MainActivity` does not open a second native model. `VerumViewModel` owns and shares the model between extraction, narration, and chat.
+It does not compare pages, attack entries or write prose for a report. The engine's nine brains compare, and `RecordStory` tells the story of the record in the documents' own words.
+
+There is no separate flagship communicator and no three-model download. `MainActivity` does not open a second native model. `VerumViewModel` owns and shares the model between page reading and chat.
+
+### 2a. The form, and what the model is not asked (1 January 2027)
+
+`AnswerForms` and `Session::begin/add/write/choose` (`voinference_core.cpp`) have the model fill in a form. The app writes the fixed parts. Where a quotation belongs, only the next words of a passage that stands once on the page are open to it, so it cannot misquote. It gives each passage a label of a few words and names the speaker only if the name stands in the quotation. Its turn opens with the thought already closed, because both catalogue models otherwise think aloud until the answer's limit is used up and never answer.
+
+Tests on a desktop (four cores, greedy decoding, the app's own code and prompts, small samples):
+
+| Question | Result |
+|---|---|
+| Can these two statements both be true? 24 pairs, half of them conflicts | LFM3 1.7B: 12 right in each of three wordings (chance), and no better with 120 tokens to think. LFM2.5 8B, first 12 pairs only, answering at once: 3 to 6 right in three wordings. MiniCPM5 2B: 18 right with no false conflict in the best of three wordings, 12 in the other two |
+| Is this entry wrong? Three true entries and three false ones | LFM3 gave all six the same verdict |
+| What does this passage say, in your own words? | LFM3 made the buyer who pays into the seller who pays |
+| Which passages of this page are material? Six pages (three invented, three from a real record) | LFM3 picked two or three of the main passages on every page, each exact |
+| MiniCPM5 2B with the full governing text | Reads at under half the speed of LFM3 and found nothing on any of six questions |
+| MiniCPM5 15B (Q3_K_S) | Better at comparing pages, but 8.4 GB of memory, about 15 minutes to read its instructions and 3 to 8 minutes a question: too much for a phone with 12 GB |
+
+So `ConstitutionalAiModel.judges` is false for the on-device model, and the time goes to reading: about 30 seconds a page on that desktop, against nearly two minutes with the checks. A larger model for phones with 12 GB waits until one does better in this test within the memory a phone can spare. There is no fixed number of pages; the 30 minutes of `ReportAiRun` are the limit, so a faster phone reads more. These are desktop figures, not phone benchmarks.
 
 The legacy names `Gemma3Runtime`, `GemmaConstitutionalAiModel`, and `LlamaCppGemma3Runtime` remain compatibility seams; they do not require a Gemma artifact or impose a Gemma chat template on another model.
 
@@ -69,14 +87,14 @@ This is a support gate, not a promise of equal speed on every phone. Storage spa
 
 | Setting | Implementation |
 |---|---|
-| Context | 16,384 tokens |
+| Context | 24,576 tokens |
 | Native batch | Bounded to `min(nCtx, 512)` |
 | Native interface | JNI/CMake through llama.cpp |
 | llama.cpp pin | `b11960`, commit `8642541b255bfb5dc39cd351a178be09013a55d6` |
 | Source archive SHA-256 | `1688a167a8edd9499cdd0c19b8bd044f0fa184b466981977bbf2222d884953a4` |
 | Chat template | Generic embedded GGUF template; no model-specific Gemma template forced onto LFM3 |
 
-A bounded native batch does not make an oversized evidence bundle fit. Extraction remains page/window based, with a second pass over every unordered pair of distinct windows for cross-chunk/page/document comparisons. No pair cap is silently imposed; coverage gaps and unread comparisons stay visible. Large bundles can therefore require substantial on-device work.
+A bounded native batch does not make an oversized evidence bundle fit. Extraction remains page/window based. A model that `judges` gets a second pass over pairs of distinct windows; the on-device model does not (section 2a). No pair cap is silently imposed; coverage gaps and unread comparisons stay visible. Large bundles can therefore require substantial on-device work.
 
 ## 6. Fifth Edition processing order
 
@@ -87,13 +105,13 @@ Authenticate content-addressed original bytes and independently persisted page-t
         ↓
 AI reads the exact Constitution in full
         ↓
-AI reads each sealed window and every unordered pair of distinct windows
+AI reads each sealed window (and pairs of windows, if the model judges)
         ↓
 Deterministic Gate A relocates two distinct quotations uniquely
         ↓
 Independent structural inspection if tamper is alleged
         ↓
-AI antithesis attacks each survivor using both authenticated source contexts
+AI antithesis attacks each survivor (if the model judges; otherwise recorded as not run)
         ↓
 Append-only, source-bound human review and verified local legal references
         ↓

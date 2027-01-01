@@ -29,6 +29,12 @@ interface Gemma3Runtime {
      */
     fun generate(prompt: String, maxTokens: Int, cuts: List<Int>): String? = generate(prompt, maxTokens)
 
+    /** True when [fill] works. A runtime that cannot fill in a form is asked for free text instead. */
+    val fillsForms: Boolean get() = false
+
+    /** See [com.verumomnis.forensic.engine.llm.LlamaModel.fill]. */
+    fun <T> fill(prompt: String, maxTokens: Int, cuts: List<Int>, fill: (com.verumomnis.forensic.engine.llm.AnswerForm) -> T): T? = null
+
     /** How far the running generation is, or null when the runtime cannot say. */
     fun progress(): com.verumomnis.forensic.engine.llm.GenerationProgress? = null
 

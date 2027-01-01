@@ -21,6 +21,17 @@ class CitedRecordsTest {
         assertTrue(CitedRecords.notInBundle(mapOf(1 to cites), listOf("QX-BF-2031-0419.pdf")).isEmpty())
     }
 
+    @Test fun aShortCitationAndALongerNumberDoNotMakeItPresent() {
+        val body = "The offer was made in the spring.\nIt was not answered.\nNothing else was sent.\nThe buyer waited.\n"
+        fun missing(page: String, vararg own: String) = CitedRecords.notInBundle(mapOf(1 to page), own.toList()).map { it.reference }
+        assertEquals(listOf("QX-BF-2031-0419"), missing("See Report QX-BF-2031-0419."))
+        assertEquals(listOf("QX-BF-2031-0419"), missing("The offer is in Report No. QX-BF-2031-0419, and it was late."))
+        assertEquals(listOf("QX-BF-2031-0419"), missing("$body The same is said in the report\nQX-BF-2031-0419\n$body"))
+        assertEquals(listOf("QX-BF-2031-0419"), missing(cites, "QX-BF-2031-0419-ANNEXES.pdf"))
+        assertTrue(missing("Report No. QX-BF-2031-0419\n$body").isEmpty())
+        assertTrue(missing("Report No. QX-BF-2031-0419 Date: 4 March 2031\n$body").isEmpty())
+    }
+
     @Test fun aCaseNumberAShortLabelAndAStandardAreNotMissingDocuments() {
         assertTrue(CitedRecords.notInBundle(mapOf(1 to "See Case CCT999/31, letter AF3/AF4, certificate ISO-27001 and the judgment of 2031-05-19.")).isEmpty())
     }
@@ -28,7 +39,7 @@ class CitedRecordsTest {
     @Test fun pagesThatFollowOnAreGivenAsARange() {
         assertEquals("PDF page: 4, PDF page: 5, PDF page: 47 to PDF page: 226", V527ReportComposer.pageList(listOf(5, 4) + (47..226)))
         val scattered = V527ReportComposer.pageList((1..40).map { it * 2 } + (100..109))
-        assertTrue(scattered, scattered.endsWith("PDF page: 24 (plus 38 further page(s))"))
+        assertEquals((1..12).joinToString(", ") { "PDF page: ${it * 2}" } + " (plus 38 further page(s))", scattered)
     }
 
     @Test fun aSmudgeReadAsTwoOrThreeLettersIsNotACountry() {

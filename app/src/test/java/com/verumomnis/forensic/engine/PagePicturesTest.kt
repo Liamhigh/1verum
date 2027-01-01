@@ -165,23 +165,38 @@ class PagePicturesTest {
 
     @Test fun aStampInTheMiddleOfTheScanDoesNotCountAsItsWords() {
         val stamp = listOf("Registry of sealed exhibits, page", "Scan this square to check the seal", "REGISTRY", "Case 4711, part of the same bundle")
-        val placed = List(4) { i -> stamp.mapIndexed { n, text -> line("$text ${i + 1}", 0.3f, 0.2f + n * 0.2f) } }
-        assertEquals(listOf(1, 1, 1, 1), PdfPagePictures.toRead(List(4) { listOf(picture("scan$it", 0.1f).copy(top = 0f, bottom = 1f)) }, placed).map { it.size })
+        // Short words of the page's own at its edges, so that only its place shows that the stamp is one.
+        val placed = List(4) { i ->
+            val own = listOf("ab", "cd", "ef", "gh").map { it + "wxyz"[i] }
+            listOf(line(own[0], 0.1f, 0.02f), line(own[1], 0.1f, 0.05f)) + stamp.mapIndexed { n, text -> line("$text ${i + 1}", 0.3f, 0.2f + n * 0.2f) } +
+                listOf(line(own[2], 0.1f, 0.94f), line(own[3], 0.1f, 0.97f))
+        }
         val stamps = RepeatedLines.stamps(placed)
+        assertEquals(4, stamps.size)
         val layers = placed.map { page -> page.joinToString("\n") { it.text } }
+        assertEquals("abw\ncdw\nefw\nghw", RepeatedLines.of(layers, stamps).withoutRepeated(layers[0]))
+        assertEquals(listOf(1, 1, 1, 1), PdfPagePictures.toRead(List(4) { listOf(picture("scan$it", 0.1f).copy(top = 0f, bottom = 1f)) }, placed).map { it.size })
         val pages = extractPdfPages(layers, true, 30, 200, pictures = List(4) { listOf(picture("scan$it")) }, stamps = stamps) {
-            Ocr(4) { index, _ -> if (index == 3) "" else "The signed lease." }
+            Ocr(4) { index, _ -> if (index == 3) "REGISTRY 4\nScan this square to check the seal 4" else "The signed lease." }
         }.coverage.pages
         assertEquals(listOf(OCR, OCR, OCR, UNREAD), pages.map { it.status })
     }
 
     @Test fun aLongSealedScanDoesNotEndAtTheLimitForWholePages() {
         val seal = "VERUM OMNIS SEALED ORIGINAL | Seal: VO-AAAAAAAAAAAA | page"
-        val pages = extractPdfPages(List(6) { "$seal ${it + 1}/6" }, true, 30, 2, pictures = List(6) { listOf(picture("scan$it")) }) {
+        val scan = picture("scan").copy(top = 0f, bottom = 1f)
+        val pages = extractPdfPages(List(6) { "$seal ${it + 1}/6" }, true, 30, 2, pictures = List(6) { listOf(scan.copy(key = "scan$it")) }) {
             Ocr(6) { index, _ -> "Words of page $index." }
         }.coverage.pages
         assertTrue(pages.all { it.status == OCR })
         assertEquals("$seal 6/6\n\nWords of page 5.", pages.last().extractedText)
+    }
+
+    @Test fun anUnreadableTextLayerWithASmallPictureIsStillReadAsAWholePage() {
+        val whole = Ocr(1) { _, _ -> "The whole page." }
+        val page = extractPdfPages(listOf("\u0000".repeat(60)), true, 30, 200, pictures = listOf(listOf(picture("a")))) { whole }.coverage.pages.single()
+        assertEquals(listOf(0 to null), whole.calls)
+        assertEquals("The whole page.", page.extractedText)
     }
 
     @Test fun wordsThatMoveAboutAndCopiesOfOnePageAreNotAStamp() {
@@ -203,7 +218,7 @@ class PagePicturesTest {
         val chat = PictureArea(0.1f, 0.2f, 0.3f, 0.6f, 1080, 2400, "chat")
         val read = PdfPagePictures.toRead(listOf(listOf(page, print), listOf(page.copy(key = "other"), chat)), List(2) { emptyList() })
         assertEquals(listOf(listOf("page+print"), listOf("other", "chat")), read.map { p -> p.map { it.key } })
-        assertEquals(1800, read[0].single().pixelWidth)
+        assertEquals(1800 to 2588, read[0].single().let { it.pixelWidth to it.pixelHeight })
         assertEquals(1080, read[1].last().pixelWidth)
     }
 }

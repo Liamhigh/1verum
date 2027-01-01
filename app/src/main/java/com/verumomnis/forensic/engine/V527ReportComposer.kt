@@ -4,6 +4,7 @@ import com.verumomnis.forensic.core.V527Prompt
 import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionEngine
 import com.verumomnis.forensic.engine.ai.Finding
 import com.verumomnis.forensic.engine.ai.ConstitutionalExtractionResult
+import com.verumomnis.forensic.model.ContradictionClaim
 import com.verumomnis.forensic.model.ForensicFindings
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -65,6 +66,7 @@ data class V527ReportInput(
 /** Pure-JVM composer for AI Rules v5.2.7 (v3-4 aligned) report layout. */
 object V527ReportComposer {
     private const val MAX_ENGINE_PAIRS = 60
+    private const val MAX_CITED = 20
     private const val MAX_DATED = 250
     private val DASH_STRIP = charArrayOf('-', '–', '—')
     val finalLine: String get() = V527Prompt.CLOSING_LINE
@@ -177,8 +179,18 @@ object V527ReportComposer {
             if (reason == "PROMOTE" && b != null) promoted += f to reason else contextItems += f to reason
         }
 
-        // Pairs the engine found by its own rules, printed in section 04 when no AI entry stands there.
-        val enginePairs = if (manifestFindings.isEmpty()) input.legacyFindings?.contradictions.orEmpty().take(MAX_ENGINE_PAIRS) else emptyList()
+        // Pairs the engine found by its own rules. One that an AI entry already sets side by side is not printed twice.
+        fun plain(text: String) = text.lowercase().filter { it.isLetterOrDigit() }
+        fun alike(a: String, b: String) = plain(a).let { x -> plain(b).let { y -> x.isNotEmpty() && y.isNotEmpty() && (x in y || y in x) } }
+        val enginePairs = input.legacyFindings?.contradictions.orEmpty().filterNot { pair ->
+            manifestFindings.any { f ->
+                val a = f.candidate.sideA
+                val b = f.candidate.sideB ?: return@any false
+                fun stands(one: ContradictionClaim, other: ContradictionClaim) =
+                    a.page == one.page && b.page == other.page && alike(a.sourceText, one.text) && alike(b.sourceText, other.text)
+                stands(pair.claimA, pair.claimB) || stands(pair.claimB, pair.claimA)
+            }
+        }.take(MAX_ENGINE_PAIRS)
         val contextCount = contextItems.size + enginePairs.size
 
         blocks += V527Block.Paragraph("Quorum status summary: ${promoted.size} contradiction entry/entries promoted to [D]; $contextCount context or re-tiered entry/entries retained in [I] with reasons.")
@@ -219,7 +231,7 @@ object V527ReportComposer {
         // 04 Contradiction, omission & concealment
         blocks += V527Block.Heading("04", "Contradiction, Omission & Concealment Analysis")
         blocks += V527Block.Paragraph("Tags used: [D] documentary contradiction passing antithesis and quorum; [I] inference or context (quorum not met, antithesis or review not PASS, or single-source context); [E] extraction or integrity observation.")
-        if (input.legacyFindings != null && manifestFindings.isEmpty()) {
+        if (input.legacyFindings != null && (manifestFindings.isEmpty() || enginePairs.isNotEmpty())) {
             if (enginePairs.isNotEmpty()) {
                 blocks += V527Block.Paragraph("Deterministic nine-brain engine pairs below are held as [I] context for review because on-device AI antithesis review was not completed for them; none are deleted.")
                 enginePairs.forEachIndexed { idx, cc ->
@@ -302,10 +314,11 @@ object V527ReportComposer {
         blocks += V527Block.Heading("06", "Record Gaps & Missing Evidence — INDETERMINATE DUE TO CONCEALMENT")
         val concealmentItems = linkedSetOf<String>()
         manifest?.missingDocuments?.filter { it.isNotBlank() }?.forEach { concealmentItems += "${sanitizeProse(it).take(220)} (cited in the record; not in the bundle)" }
-        val citedOnly = CitedRecords.notInBundle(input.pageTexts, listOfNotNull(docTitle, input.outerSealId, input.sourceSealId, input.reportReference))
-            .filterNot { cited -> concealmentItems.any { cited.reference in it } }.take(20)
-            .map { "${it.kind} ${it.reference}, cited on ${pageList(it.pages)}; no page read from this file carries it as its own reference" }
+        val cited = CitedRecords.notInBundle(input.pageTexts, listOfNotNull(docTitle, input.outerSealId, input.sourceSealId, input.reportReference))
+            .filterNot { record -> concealmentItems.any { record.reference in it } }
+        val citedOnly = cited.take(MAX_CITED).map { "${it.kind} ${it.reference}, cited on ${pageList(it.pages)}; no page read from this file carries it as its own reference" }
         concealmentItems += citedOnly
+        if (cited.size > MAX_CITED) concealmentItems += "${cited.size - MAX_CITED} further cited record(s) that no page read carries: ${cited.drop(MAX_CITED).joinToString(", ") { it.reference }}"
         // The engine's own notes come back with the document's number in front; each is given once.
         val coverageNotes = (manifest?.coverageWarnings.orEmpty().map { shortTitle(it, docTitle).replace(Regex("^DOC\\d+ document: "), "") } + limitLines)
             .distinct().filterNot { it in auditLines }

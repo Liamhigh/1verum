@@ -315,10 +315,13 @@ internal class PdfPagePictures private constructor(
                 val inside = parts[index]
                 if (whole.lost || inside?.isEmpty() == true) whole
                 else inside?.let {
+                    // As many pixels for the whole as its sharpest part has for its own size.
+                    val sharper = it.maxOf { part -> maxOf(
+                        part.pixelWidth * (whole.right - whole.left) / (part.right - part.left) / whole.pixelWidth,
+                        part.pixelHeight * (whole.bottom - whole.top) / (part.bottom - part.top) / whole.pixelHeight
+                    ) }.coerceAtLeast(1f)
                     whole.copy(
-                        pixelWidth = maxOf(whole.pixelWidth, it.maxOf { part ->
-                            Math.round(part.pixelWidth * (whole.right - whole.left) / (part.right - part.left))
-                        }),
+                        pixelWidth = Math.round(whole.pixelWidth * sharper), pixelHeight = Math.round(whole.pixelHeight * sharper),
                         // The same faint page under other print is not the same picture.
                         key = (listOf(whole) + it).joinToString("+") { picture -> picture.key }
                     )

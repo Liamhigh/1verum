@@ -57,6 +57,8 @@ class SignatureConflictTest {
         assertNull(SignatureConflict.signedThing("The lease must be signed by both parties."))
         assertNull(SignatureConflict.signedThing("Was the lease signed by both parties?"))
         assertNull(SignatureConflict.signedThing("She claims the lease was signed by both parties."))
+        assertNotNull(SignatureConflict.signedThing("The lease was signed by both parties when they met and was not amended."))
+        assertNull(SignatureConflict.signedThing("No lease was signed by both parties."))
         assertNotNull(SignatureConflict.signedThing("The lease was duly signed by both parties."))
         assertNotNull(SignatureConflict.signedThing("Both parties signed the lease on 4 March 2019."))
         assertNull(SignatureConflict.missingThing("An agreement that was not signed by both parties may not bind them."))

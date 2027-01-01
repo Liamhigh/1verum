@@ -38,18 +38,27 @@ object SignatureConflict {
         val missing = all.mapNotNull { found -> said(found, missingThing(found.passage.text), NOT_SIGNED.any { it.containsMatchIn(found.passage.text) }) }
         if (missing.isEmpty()) return emptyList()
         val names = DeniedExistence.properNames(documents)
+        // Each dated passage is looked at once, however many statements there are.
+        val dated = HashMap<LocalDate, MutableList<Pair<Located, Set<String>>>>()
+        val wanted = signed.flatMap { it.dates }.toSet()
+        all.forEach { found ->
+            val dates = datesIn(found.passage.text).filter { it in wanted }
+            if (dates.isNotEmpty()) kinds(found.passage.text).let { kinds -> dates.forEach { dated.getOrPut(it) { mutableListOf() } += found to kinds } }
+        }
+        val missingByKind = HashMap<String, MutableList<Said>>()
+        missing.forEach { said -> said.thing.forEach { missingByKind.getOrPut(it) { mutableListOf() } += said } }
         val out = mutableListOf<Pair<Passage, Passage>>()
         val seen = HashSet<String>()
         for (claim in signed) {
             if (!seen.add(key(claim.located.passage.text))) continue
             // Whoever the record names beside the same document with the same date is a party to look for.
-            val people = all.filter { it === claim.located || claim.dates.isNotEmpty() && same(claim.thing, kinds(it.passage.text)) && datesIn(it.passage.text).any(claim.dates::contains) }
+            val people = (claim.dates.flatMap { dated[it].orEmpty() }.filter { same(claim.thing, it.second) }.map { it.first } + claim.located).distinct()
                 .flatMap { DeniedExistence.namesIn(it.passage.text, names) }.filterNot { name -> claim.thing.any { it.startsWith(name.take(5)) || name.startsWith(it) } }.toSet()
-            missing.filter { other ->
-                other.located !== claim.located && same(claim.thing, other.thing) &&
+            claim.thing.flatMap { missingByKind[it].orEmpty() }.distinct().filter { other ->
+                other.located !== claim.located &&
                     (claim.dates.isEmpty() || other.dates.isEmpty() || claim.dates.any(other.dates::contains)) &&
                     (claim.dates.any(other.dates::contains) || names(other.located.passage.text, people))
-            }.sortedByDescending { it.plain }.distinctBy { key(it.located.passage.text) }
+            }.sortedWith(compareByDescending<Said> { it.plain }.thenBy { it.located.passage.doc.evidenceId }.thenBy { it.located.passage.page }.thenBy { it.located.passage.line }).distinctBy { key(it.located.passage.text) }
                 .distinctBy { it.located.passage.doc.evidenceId to it.located.passage.page }.take(MAX_PER_STATEMENT)
                 .forEach { out += claim.located.passage to it.located.passage }
         }
@@ -58,15 +67,19 @@ object SignatureConflict {
 
     /** The name of the document said to be signed by its parties, or null. */
     internal fun signedThing(text: String): String? = stated(text) { sentence ->
-        if (TERM.containsMatchIn(sentence) || DeniedExistence.NEGATION.containsMatchIn(sentence)) null
-        else SIGNED.firstNotNullOfOrNull { it.find(sentence) }?.groupValues?.get(1)
+        SIGNED.firstNotNullOfOrNull { it.find(sentence) }?.takeUnless { m ->
+            upTo(sentence, m).let { TERM.containsMatchIn(it) || DeniedExistence.NEGATION.containsMatchIn(it) }
+        }?.groupValues?.get(1)
     }
 
     /** The name of the document said to lack a signature, or null. */
     internal fun missingThing(text: String): String? = stated(text) { sentence ->
-        if (TERM.containsMatchIn(sentence)) null
-        else (NOT_SIGNED.firstNotNullOfOrNull { it.find(sentence) } ?: UNSIGNED.find(sentence))?.groupValues?.get(1)
+        (NOT_SIGNED.firstNotNullOfOrNull { it.find(sentence) } ?: UNSIGNED.find(sentence))
+            ?.takeUnless { TERM.containsMatchIn(upTo(sentence, it)) }?.groupValues?.get(1)
     }
+
+    /** What is said after the signing ("when they met", "and was not amended") does not take it back. */
+    private fun upTo(sentence: String, match: MatchResult) = sentence.substring(0, match.range.last + 1)
 
     private fun stated(text: String, find: (String) -> String?): String? {
         if (text.trimEnd().endsWith("?")) return null

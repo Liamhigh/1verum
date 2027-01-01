@@ -119,8 +119,11 @@ internal object RecordStoryReport {
 
         val heard = findings?.audio?.filesAnalyzed ?: 0
         val seen = findings?.mediaExhibits.orEmpty().size
-        brain("B8 Recordings", if (heard + seen == 0) "no recording was examined for this report."
-            else listOfNotNull("$heard sound recording(s) were examined".takeIf { heard > 0 }, "$seen picture or video exhibit(s) came with this record".takeIf { seen > 0 }).joinToString("; ") + ".")
+        // The engine keeps no audio findings where a recording gave it nothing; its verdict still says that one was there.
+        val silent = heard == 0 && findings?.brainVerdicts?.get("B8-Audio")?.startsWith("N/A") == false
+        brain("B8 Recordings", if (heard + seen == 0 && !silent) "no recording was examined for this report."
+            else listOfNotNull("$heard sound recording(s) were examined".takeIf { heard > 0 },
+                "sound was examined; no words were read from it and no sign of tampering was returned".takeIf { silent }, "$seen picture or video exhibit(s) came with this record".takeIf { seen > 0 }).joinToString("; ") + ".")
         val warned = findings?.guardian?.violations.orEmpty().size
         val stopped = findings?.guardian?.hardStopRequired == true
         brain("B9 Check on the others", if (warned == 0 && !stopped) "raised no warning about this run. It makes no finding of its own."

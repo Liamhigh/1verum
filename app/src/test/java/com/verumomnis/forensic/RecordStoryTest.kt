@@ -1,5 +1,7 @@
 package com.verumomnis.forensic
 
+import com.verumomnis.forensic.engine.AudioEvidence
+import com.verumomnis.forensic.engine.NineBrainEngine
 import com.verumomnis.forensic.engine.RecordStory
 import com.verumomnis.forensic.engine.V527ReportComposer
 import com.verumomnis.forensic.engine.V527ReportInput
@@ -125,6 +127,16 @@ class RecordStoryTest {
         ).plainText
         assertTrue("B8 Recordings — 2 sound recording(s) were examined." in text)
         assertTrue("B9 Check on the others — raised 1 warning(s) about this run, with a stop." in text)
+    }
+
+    @Test
+    fun aRecordingThatGaveNothingIsNotSaidToBeMissing() {
+        fun text(audio: List<AudioEvidence>) = V527ReportComposer.build(
+            V527ReportInput(sourceName = "Bundle.pdf", sourceSha512 = "ab", sourceSizeBytes = 100L, totalPages = pages.size, pageTexts = pages,
+                legacyFindings = NineBrainEngine.analyze(emptyList(), audio, now = java.time.Instant.parse("2027-01-01T10:00:00Z")))
+        ).plainText
+        assertTrue("sound was examined; no words were read from it" in text(listOf(AudioEvidence(id = "A1", fileName = "note.m4a", sha512 = "cd"))))
+        assertTrue("B8 Recordings — no recording was examined for this report." in text(emptyList()))
     }
 
     @Test

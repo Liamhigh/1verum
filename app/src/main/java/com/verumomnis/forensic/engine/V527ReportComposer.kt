@@ -302,6 +302,10 @@ object V527ReportComposer {
         blocks += V527Block.Heading("06", "Record Gaps & Missing Evidence — INDETERMINATE DUE TO CONCEALMENT")
         val concealmentItems = linkedSetOf<String>()
         manifest?.missingDocuments?.filter { it.isNotBlank() }?.forEach { concealmentItems += "${sanitizeProse(it).take(220)} (cited in the record; not in the bundle)" }
+        val citedOnly = CitedRecords.notInBundle(input.pageTexts, listOfNotNull(docTitle, input.outerSealId, input.sourceSealId, input.reportReference))
+            .filterNot { cited -> concealmentItems.any { cited.reference in it } }.take(20)
+            .map { "${it.kind} ${it.reference}, cited on ${pageList(it.pages)}; no page read from this file carries it as its own reference" }
+        concealmentItems += citedOnly
         // The engine's own notes come back with the document's number in front; each is given once.
         val coverageNotes = (manifest?.coverageWarnings.orEmpty().map { shortTitle(it, docTitle).replace(Regex("^DOC\\d+ document: "), "") } + limitLines)
             .distinct().filterNot { it in auditLines }
@@ -335,6 +339,7 @@ object V527ReportComposer {
         val gaps = linkedSetOf<String>()
         gaps += "Native handset databases, original message export files, unedited image or video media files, and server-side metadata are not embedded in a flattened PDF bundle unless specifically attached."
         manifest?.missingDocuments?.forEach { gaps += "Referred-to but unsupplied document: ${sanitizeProse(it).take(180)}" }
+        citedOnly.forEach { gaps += "Referred-to but unsupplied document: $it" }
         if (input.unreadPageNumbers.isNotEmpty()) gaps += "Legible content on ${input.unreadPageNumbers.size} page(s) not recovered by text extraction (pages listed in section 06)."
         if (coverageNotes.isNotEmpty()) gaps += "What the limits of this reading, listed in section 06, may have left unseen."
         blocks += V527Block.Bullets(gaps.toList())
@@ -423,9 +428,7 @@ object V527ReportComposer {
             val sample = DatedPassages.cutAtWord(sanitizeProse(shortTitle(items.first().first.substringAfter(':', items.first().first), docTitle)), 320)
             val pagePart = when {
                 pages.isEmpty() -> "Source document: $docTitle"
-                pages.size == 1 -> "PDF page: ${pages.first()}"
-                pages.size <= 16 -> pages.joinToString(", ") { "PDF page: $it" }
-                else -> pages.take(12).joinToString(", ") { "PDF page: $it" } + " (plus ${pages.size - 12} further page(s))"
+                else -> pageList(pages)
             }
             val expert = when {
                 code.contains("OCR") || code.contains("FONT") -> "Forensic document examiner / PDF analyst to compare text layers and font objects against rendered page pixels and native source files"
@@ -437,6 +440,20 @@ object V527ReportComposer {
         return out.take(80)
     }
 
+    /** Pages that follow on from each other are given as their first and last page. */
+    internal fun pageList(pages: List<Int>): String {
+        val runs = mutableListOf<MutableList<Int>>()
+        pages.distinct().sorted().forEach { page ->
+            if (runs.lastOrNull()?.last() == page - 1) runs.last() += page else runs += mutableListOf(page)
+        }
+        val parts = runs.flatMap { run ->
+            if (run.size < 3) run.map { listOf(it) to "PDF page: $it" }
+            else listOf(run to "PDF page: ${run.first()} to PDF page: ${run.last()}")
+        }
+        if (parts.size <= 16) return parts.joinToString(", ") { it.second }
+        return parts.take(12).joinToString(", ") { it.second } + " (plus ${parts.drop(12).sumOf { it.first.size }} further page(s))"
+    }
+
     private fun formatFiBlock(id: String, raw: String): List<String> {
         val s = raw.cleanInline()
         val code = s.substringBefore(' ').ifBlank { "FI" }
@@ -444,8 +461,11 @@ object V527ReportComposer {
         val idxRec = body.lastIndexOf("Recommended examination:")
         val beforeExamination = if (idxRec >= 0) body.substring(0, idxRec) else body
         // The page list stands once, in the heading of the indicator.
-        val listed = Regex("""(?:\s*Source: .*?;)?\s*Pages: (PDF page: \d+(?:, PDF page: \d+)*(?: \(plus \d+ further page\(s\)\))?)\.?\s*$""").find(beforeExamination)
-        val pageLabel = listed?.groupValues?.get(1)
+        val listed = Regex("""(?:\s*Source: .*?;)?\s*Pages: (PDF page: \d+(?:(?:,| to) PDF page: \d+)*(?: \(plus \d+ further page\(s\)\))?)\.?\s*$""").find(beforeExamination)
+        val pageLabel = listed?.groupValues?.get(1)?.let { label ->
+            if (" to " in label || "(plus" in label) label
+            else pageList(Regex("""\d+""").findAll(label).mapNotNull { it.value.toIntOrNull() }.toList())
+        }
             ?: Regex("""PDF page: \d+(?:, PDF page: \d+)*""").find(body)?.value ?: "PDF page: Not stated in index"
         val observation = sanitizeProse(beforeExamination.substring(0, listed?.range?.first ?: beforeExamination.length).removePrefix("[E] — "))
             .trim().trimEnd('.', '—', '-')
@@ -505,8 +525,9 @@ object V527ReportComposer {
     private fun jurisdictionGuess(input: V527ReportInput): String = jurisdictionsNamed(input.pageTexts.values)
         .ifBlank { "Unspecified — jurisdiction mapping is screening only" }
 
-    private val UAE_WORDS = Regex("""\b(?:RAKEZ|UAE|Sharjah|Dubai|Emirates|dirhams?|AED)\b""", RegexOption.IGNORE_CASE)
-    private val SOUTH_AFRICA_WORDS = Regex("""\b(?:South Africa|SAPS|KwaZulu[- ]Natal|Western Cape|Gauteng)\b""", RegexOption.IGNORE_CASE)
+    /** Codes count only in capitals, and a currency only beside a sum: a smudge on a scan is often read as "aed" or "uae". */
+    private val UAE_WORDS = Regex("""\b(?:RAKEZ|UAE)\b|\bAED\s?\d|\d\s?AED\b|(?i:\b(?:Sharjah|Dubai|Emirates|dirhams?)\b)""")
+    private val SOUTH_AFRICA_WORDS = Regex("""\bSAPS\b|(?i:\b(?:South Africa|KwaZulu[- ]Natal|Western Cape|Gauteng)\b)""")
 
     /** The countries the record itself names, anywhere in it. */
     fun jurisdictionsNamed(pageTexts: Collection<String>): String = listOfNotNull(

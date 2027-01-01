@@ -11,7 +11,7 @@ object EvidenceTextQuality {
     /** Recognise our own stamp, not the underlying evidence. Never alter stored bytes. */
     fun isSealArtifact(text: String): Boolean {
         val value = comparisonKey(text.replace("\u0000", ""))
-        if (rx("""^(?:verum omnis sealed evidence|verify seal|private seal\s*--\s*free tier|sha-?512\s*(?:\(partial\))?\s*:.*|source:\s*.+\.pdf|page\s+\d+\s+of\s+\d+|\d+/\d+|seal:\s*vo-[a-z0-9]+.*|verumglobal\.foundation\s*\|.*)$""")
+        if (rx("""^(?:verum omnis sealed evidence|verify seal|private seal\s*[-–—]+\s*free tier(?:\s.*)?|verum omnis sealed original\b.*(?:verumglobal\.foundation|\bseal:\s*vo-).*|sha-?512\s*(?:\(partial\))?\s*:.*|source:\s*.+\.pdf(?:\s+page\s+\d+\s+of\s+\d+)?|page\s+\d+\s+of\s+\d+|\d+/\d+|seal:\s*vo-[a-z0-9]+.*|verumglobal\.foundation\s*\|.*)$""")
                 .matches(value)) return true
         if (value.startsWith("verum omnis seal |") &&
             rx("""\b(?:case-|seal-|sha-?512|[a-f0-9]{12,})""").containsMatchIn(value)) return true

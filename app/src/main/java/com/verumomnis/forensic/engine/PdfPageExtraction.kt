@@ -25,6 +25,8 @@ internal fun extractPdfPages(
     /** For each page, how many pictures [PdfPagePictures.toRead] left out. */
     picturesLeftOut: List<Int> = emptyList(),
     maxPictures: Int = PdfOcrExtractor.DEFAULT_MAX_PICTURES,
+    /** What [RepeatedLines.stamps] found laid over the pages. */
+    stamps: Set<String> = emptySet(),
     openOcr: () -> PdfOcrPages
 ): PdfExtractionResult {
     require(thinPageChars >= 0 && maxOcrPages >= 0 && maxPictures >= 0)
@@ -35,7 +37,7 @@ internal fun extractPdfPages(
     var count: Int? = if (pageCountKnown) layers.size else null
     val needsOcr = !pageCountKnown || layers.any { !EvidenceTextQuality.hasSubstantiveTextLayer(it, thinPageChars) } ||
         maxPictures > 0 && pictures.any { it.isNotEmpty() }
-    val repeated = RepeatedLines.of(layers)
+    val repeated = RepeatedLines.of(layers, stamps)
     if (needsOcr) {
         try {
             session = openOcr()
@@ -54,7 +56,8 @@ internal fun extractPdfPages(
             val layer = layers.getOrNull(index).orEmpty()
             var output = layer
             var attempted = false
-            val toRead = if (EvidenceTextQuality.hasSubstantiveTextLayer(layer, thinPageChars)) pictures.getOrNull(index).orEmpty() else emptyList()
+            // A page with only a stamp is read from its pictures too: the limit on whole pages is for pages without any text.
+            val toRead = if (layer.trim().length >= thinPageChars) pictures.getOrNull(index).orEmpty() else emptyList()
             var picturesRead = 0
             var pictureChars = 0
             var withoutWords = 0

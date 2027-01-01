@@ -187,6 +187,15 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-022: A Stamp Hid Scanned Pages, and a Signature Conflict and a Cited Report Were Missed — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (recognition itself to be confirmed on the phone)
+- **Description of the faults:** An older seal laid its words over the middle of every page of a scanned bundle. `RepeatedLines` looked only at the first and last lines of a page, so on pages without other typed text the stamp was taken for the words of the scan: twenty pages were not read and the report counted no unread page. The report also said that no contradiction was found where one passage called a document signed by the parties and others said it was never countersigned, and that no cited record was missing where the record relied on a report, by its number, that is not in the file. One indicator listed 180 page numbers one by one. In testing, a smudge read as "aed" or "uae" put the law of a second country in the report, and a long seal line under a page broke its sentences apart.
+- **Fix description:** Text at the same place on three or more different pages is a stamp, wherever on the page it stands, and does not count as the words of a picture. Copies of one page count once, so a page's own words are not a stamp. A page with nothing but a stamp is read from its picture and counts as read only if words came back. A scan stored as a faint page with sharper parts on top is rendered and read once, as sharply as its sharpest part. `SignatureConflict` pairs "signed by the parties" with "never countersigned" or "unsigned" where both speak of the same kind of document and share its date or a party; contract terms, questions, claims and conditions are left out. `CitedRecords` lists a document cited by its reference number that no page read carries as its own. Pages that follow on are given as a first and a last page. Country codes count only in capitals and a currency only beside a sum. The seal's own lines no longer count when the width of a page's text is measured.
+- **Rule for new code:** text standing on a picture is not proof that the picture was read; ask whether it is the picture's own text. A pair about a signature says that the passages differ, never that a signature is genuine or false.
+- **Tests:** `PagePicturesTest`, `SignatureConflictTest`, `CitedRecordsTest`, `DatedPassagesTest`
+- **Date resolved:** 2027-01-01
+
 ### BUG-021: Words in Pictures Were Not Read Where the Page Had a Typed Line — FIXED
 - **Severity:** HIGH
 - **Status:** FIXED (recognition itself to be confirmed on the phone)

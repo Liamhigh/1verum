@@ -55,6 +55,7 @@ object ContradictionExtractor {
         raw += explicitContradictions(documents, statements, now)
         raw += subjectContradictions(statements, now)
         raw += deniedExistence(documents, now)
+        raw += signatureConflicts(documents, now)
 
         // Deterministic de-duplication by claim text pair, then stable ordering by
         // severity (CRITICAL first) and re-number the IDs.
@@ -129,28 +130,43 @@ object ContradictionExtractor {
 
     private fun deniedExistence(documents: List<EvidenceDocument>, now: Instant): List<Contradiction> =
         DeniedExistence.pairs(documents).map { (denial, other) ->
-            fun claim(passage: DeniedExistence.Passage, type: StatementType) = ContradictionClaim(
-                text = passage.text, source = passage.doc.fileName, evidenceId = passage.doc.evidenceId,
-                page = passage.page, line = passage.line, sha512 = passage.doc.sha512, statementType = type
-            )
-            Contradiction(
-                contradictionId = "C-000",
-                brainSource = "B1-ContradictionBrain",
-                category = SubjectClassifier.subjectOf(denial.text).takeIf { it != ContradictionCategory.OTHER }
-                    ?: ContradictionCategory.CONTRACT_VALIDITY,
-                type = ContradictionType.DIRECT_NEGATION,
-                respondent = "Unidentified person",
-                claimA = claim(denial, StatementType.DENIAL),
-                claimB = claim(other, StatementType.CLAIM),
-                severity = Severity.HIGH,
-                description = "${denial.text} ↔ ${other.text}",
-                legalSignificance = "One passage says this did not exist and the other speaks of it as existing; this is an automated indicator, and the context requires human review.",
-                applicableLaw = emptyList(),
-                confidence = Confidence.HIGH,
-                patternIndicator = false,
-                timestamp = now.toString()
-            )
+            passagePair(denial, other,
+                SubjectClassifier.subjectOf(denial.text).takeIf { it != ContradictionCategory.OTHER } ?: ContradictionCategory.CONTRACT_VALIDITY,
+                "One passage says this did not exist and the other speaks of it as existing; this is an automated indicator, and the context requires human review.", now)
         }
+
+    // ---- "Signed by the parties" beside "never countersigned" ----
+
+    private fun signatureConflicts(documents: List<EvidenceDocument>, now: Instant): List<Contradiction> =
+        SignatureConflict.pairs(documents).map { (signed, missing) ->
+            passagePair(missing, signed, ContradictionCategory.SIGNATURE_STATUS,
+                "One passage says the parties signed this document and the other says a signature is missing; this is an automated indicator. Compare both with the document's own signature page and the signed original.", now)
+        }
+
+    private fun passagePair(
+        denial: DeniedExistence.Passage, other: DeniedExistence.Passage, category: ContradictionCategory, significance: String, now: Instant
+    ): Contradiction {
+        fun claim(passage: DeniedExistence.Passage, type: StatementType) = ContradictionClaim(
+            text = passage.text, source = passage.doc.fileName, evidenceId = passage.doc.evidenceId,
+            page = passage.page, line = passage.line, sha512 = passage.doc.sha512, statementType = type
+        )
+        return Contradiction(
+            contradictionId = "C-000",
+            brainSource = "B1-ContradictionBrain",
+            category = category,
+            type = ContradictionType.DIRECT_NEGATION,
+            respondent = "Unidentified person",
+            claimA = claim(denial, StatementType.DENIAL),
+            claimB = claim(other, StatementType.CLAIM),
+            severity = Severity.HIGH,
+            description = "${denial.text} ↔ ${other.text}",
+            legalSignificance = significance,
+            applicableLaw = emptyList(),
+            confidence = Confidence.HIGH,
+            patternIndicator = false,
+            timestamp = now.toString()
+        )
+    }
 
     // ---- Subject-based statement pairing ----
 

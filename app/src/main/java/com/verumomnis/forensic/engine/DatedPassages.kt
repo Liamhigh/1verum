@@ -69,7 +69,8 @@ object DatedPassages {
 
     /** Whole sentences with the line each starts on; a line that fills the page's width runs on into the next. */
     internal fun sentences(lines: List<String>): List<Pair<Int, String>> {
-        val width = lines.maxOfOrNull { it.length } ?: 0
+        // A long stamp under the page says nothing about how wide its text runs.
+        val width = lines.filterNot(EvidenceTextQuality::isSealArtifact).maxOfOrNull { it.length } ?: 0
         val out = mutableListOf<Pair<Int, String>>()
         var index = 0
         while (index < lines.size) {
@@ -99,14 +100,17 @@ object DatedPassages {
         return out.filter { it.second.isNotBlank() }
     }
 
-    private fun firstDate(text: String): Pair<LocalDate, String>? {
+    private fun firstDate(text: String): Pair<LocalDate, String>? = dated(text).firstOrNull()
+
+    /** Every date written out in [text]. */
+    internal fun datesIn(text: String): Set<LocalDate> = dated(text).map { it.first }.toSet()
+
+    private fun dated(text: String): Sequence<Pair<LocalDate, String>> {
         fun month(name: String) = MONTHS.indexOf(name.take(3).lowercase()) + 1
-        val candidates = listOfNotNull(
-            DAY_FIRST.find(text)?.let { m -> m to Triple(m.groupValues[3], month(m.groupValues[2]), m.groupValues[1]) },
-            MONTH_FIRST.find(text)?.let { m -> m to Triple(m.groupValues[3], month(m.groupValues[1]), m.groupValues[2]) },
-            ISO.find(text)?.let { m -> m to Triple(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3]) }
-        ).sortedBy { it.first.range.first }
-        return candidates.firstNotNullOfOrNull { (match, ymd) ->
+        val found = DAY_FIRST.findAll(text).map { m -> m to Triple(m.groupValues[3], month(m.groupValues[2]), m.groupValues[1]) } +
+            MONTH_FIRST.findAll(text).map { m -> m to Triple(m.groupValues[3], month(m.groupValues[1]), m.groupValues[2]) } +
+            ISO.findAll(text).map { m -> m to Triple(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3]) }
+        return found.sortedBy { it.first.range.first }.mapNotNull { (match, ymd) ->
             try {
                 LocalDate.of(ymd.first.toInt(), ymd.second, ymd.third.toInt()) to match.value
             } catch (notADate: DateTimeException) {

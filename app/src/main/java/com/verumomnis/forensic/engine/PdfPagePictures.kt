@@ -52,6 +52,10 @@ internal class PlacedLine(val text: String, private val places: FloatArray) {
     fun lettersOn(picture: PictureArea): Int =
         (0 until places.size / 2).count { picture.holds(places[2 * it], places[2 * it + 1]) }
 
+    /** Where the line begins, in hundredths of the page; null where places are not kept. */
+    val start: Pair<Int, Int>? get() =
+        if (places.size < 2) null else Math.round(places[0] * 100) to Math.round(places[1] * 100)
+
     fun withoutPlaces(): PlacedLine = PlacedLine(text, NONE)
 
     private companion object { val NONE = FloatArray(0) }
@@ -220,6 +224,9 @@ internal class PdfPagePictures private constructor(
         /** Letters standing on a picture that show its words are in the text layer already. */
         private const val COVERED_LETTERS = 40
         private const val EVERYWHERE_PAGES = 4
+        private const val PART_INSIDE = 0.95f
+        /** Pixels over the height of the whole: about what one rendered view can show. */
+        private const val FINEST_PART = 3300f
         private const val LOST = "lost"
 
         /** In the order drawn. A page that cannot be followed to its end is marked where it holds a picture. */
@@ -269,7 +276,7 @@ internal class PdfPagePictures private constructor(
             val pagesWith = HashMap<String, Int>()
             pictures.forEach { page -> page.map { it.key }.distinct().forEach { pagesWith.merge(it, 1, Int::plus) } }
             val everywhere = pagesWith.filterValues { it >= EVERYWHERE_PAGES && it * 10 >= pictures.size }.keys
-            val repeated = RepeatedLines.of(lines.map { page -> page.joinToString("\n") { it.text } })
+            val repeated = RepeatedLines.of(lines.map { page -> page.joinToString("\n") { it.text } }, RepeatedLines.stamps(lines))
             val own = pictures.indices.map { index ->
                 lines.getOrNull(index).orEmpty().filterNot { repeated.contains(it.text) || EvidenceTextQuality.isSealArtifact(it.text) }
             }
@@ -282,9 +289,39 @@ internal class PdfPagePictures private constructor(
                 }.map { it.key }
             }.toSet()
             return pictures.mapIndexed { index, page ->
-                page.filter { picture ->
+                withoutParts(page.filter { picture ->
                     picture.lost || picture.pixelWidth >= MIN_PIXELS && picture.pixelHeight >= MIN_PIXELS &&
                         picture.share >= MIN_SHARE && picture.key !in backgrounds && !covered(index, picture)
+                })
+            }
+        }
+
+        /**
+         * A scan is often stored as a faint page with its print as sharper pictures on top. Rendering the
+         * page shows them all, so it is read once, as sharply as its sharpest part. A part too fine
+         * for one view of the page, such as a chat screenshot, is still read by itself.
+         */
+        private fun withoutParts(page: List<PictureArea>): List<PictureArea> {
+            val parts = LinkedHashMap<Int, MutableList<PictureArea>>()
+            page.indices.filterNot { page[it].lost }.sortedByDescending { page[it].share }.forEach { index ->
+                val part = page[index]
+                val whole = parts.keys.firstOrNull { page[it].let { whole ->
+                    part.overlap(whole) >= PART_INSIDE && !part.isLong &&
+                        part.pixelHeight * (whole.bottom - whole.top) / (part.bottom - part.top) <= FINEST_PART
+                } }
+                if (whole == null) parts[index] = mutableListOf() else parts.getValue(whole) += part
+            }
+            return page.mapIndexedNotNull { index, whole ->
+                val inside = parts[index]
+                if (whole.lost || inside?.isEmpty() == true) whole
+                else inside?.let {
+                    whole.copy(
+                        pixelWidth = maxOf(whole.pixelWidth, it.maxOf { part ->
+                            Math.round(part.pixelWidth * (whole.right - whole.left) / (part.right - part.left))
+                        }),
+                        // The same faint page under other print is not the same picture.
+                        key = (listOf(whole) + it).joinToString("+") { picture -> picture.key }
+                    )
                 }
             }
         }

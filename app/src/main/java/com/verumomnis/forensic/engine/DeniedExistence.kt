@@ -9,7 +9,7 @@ object DeniedExistence {
     /** [line] is one-based, as in every other source anchor. */
     data class Passage(val doc: EvidenceDocument, val page: Int, val line: Int, val text: String)
 
-    private const val WORD = """[\p{L}][\p{L}'’-]*"""
+    internal const val WORD = """[\p{L}][\p{L}'’-]*"""
     private const val THING = """((?:$WORD\s+){0,4}?$WORD)"""
     private val DENIALS = listOf(
         Regex("""\bno\s+$THING\s+(?:has\s+|have\s+|had\s+)?(?:ever\s+)?(?:existed|exists|exist)\b""", RegexOption.IGNORE_CASE),
@@ -19,14 +19,14 @@ object DeniedExistence {
     )
 
     /** Words that do not say which thing is meant. */
-    private val GENERAL = setOf(
+    internal val GENERAL = setOf(
         "agreement", "agreements", "contract", "contracts", "arrangement", "arrangements", "such", "other", "formal", "written",
         "signed", "valid", "binding", "verbal", "evidence", "proof", "record", "reason", "doubt", "indication", "need", "point",
         "further", "issue", "problem", "question", "thing", "things", "kind", "type", "form", "between", "whatsoever", "single"
     )
-    private val NEGATION = Regex("""\b(?:no|not|never|none|without|nor|neither|cannot|\w+n['’]t)\b""", RegexOption.IGNORE_CASE)
+    internal val NEGATION = Regex("""\b(?:no|not|never|none|without|nor|neither|cannot|\w+n['’]t)\b""", RegexOption.IGNORE_CASE)
     /** Reported, disputed, wished for or conditional: not a passage that treats the thing as real. */
-    private val NOT_STATED_AS_FACT = Regex(
+    internal val NOT_STATED_AS_FACT = Regex(
         """\b(?:claim(?:s|ed|ing)?|alleg\w+|den(?:y|ies|ied|ying)|disput\w+|false|if|whether|would|could|should|might|may|propos\w+|suggest\w+|request\w*|want(?:s|ed)?|discuss\w*|negotiat\w+|absent|missing|lack(?:s|ed|ing)?)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -39,11 +39,11 @@ object DeniedExistence {
         "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
         "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
     )
-    private val LETTERS = Regex("""[\p{L}]{3,}""")
+    internal val LETTERS = Regex("""[\p{L}]{3,}""")
     private val ADDRESS = Regex("""\S*(?:@|://|www\.)\S*""")
     private const val MAX_PER_DENIAL = 3
 
-    private class Located(val passage: Passage, val around: String)
+    internal class Located(val passage: Passage, val around: String)
 
     fun pairs(documents: List<EvidenceDocument>): List<Pair<Passage, Passage>> {
         val all = documents.flatMap(::passages)
@@ -100,7 +100,7 @@ object DeniedExistence {
         return LETTERS.findAll(sentence.lowercase()).any { it.value.startsWith(stem) }
     }
 
-    private fun passages(doc: EvidenceDocument): List<Located> {
+    internal fun passages(doc: EvidenceDocument): List<Located> {
         val pages = doc.extractionCoverage?.pages.orEmpty().mapNotNull { page -> page.extractedText?.let { page.page to it } }
             .ifEmpty { listOf(0 to doc.text) }
         return pages.flatMap { (page, text) ->
@@ -121,10 +121,12 @@ object DeniedExistence {
     }
 
     /** A word is taken for a name where the record writes it with a capital more often than without. */
-    private fun properNames(documents: List<EvidenceDocument>): Set<String> {
+    internal fun properNames(documents: List<EvidenceDocument>): Set<String> {
         val balance = HashMap<String, Int>()
+        // A stamp that prints a file's name on every page would outvote the way the record writes the name.
+        fun words(text: String) = text.lineSequence().filterNot(EvidenceTextQuality::isSealArtifact).joinToString("\n").replace(ADDRESS, " ")
         documents.forEach { doc ->
-            LETTERS.findAll(doc.text.replace(ADDRESS, " ")).forEach { m ->
+            LETTERS.findAll(words(doc.text)).forEach { m ->
                 // A heading in capitals says nothing about how the word is written elsewhere.
                 if (!m.value.all(Char::isUpperCase)) balance.merge(m.value.lowercase(), if (m.value[0].isUpperCase()) 1 else -1, Int::plus)
             }
@@ -132,7 +134,7 @@ object DeniedExistence {
         return balance.filter { it.value > 0 && it.key !in CALENDAR }.keys
     }
 
-    private fun namesIn(text: String, names: Set<String>): Set<String> =
+    internal fun namesIn(text: String, names: Set<String>): Set<String> =
         LETTERS.findAll(text.replace(ADDRESS, " ")).map { it.value }
             .filter { it[0].isUpperCase() }.map { it.lowercase() }.filter { it in names }.toSet()
 

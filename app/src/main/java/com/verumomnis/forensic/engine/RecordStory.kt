@@ -21,7 +21,9 @@ object RecordStory {
         /** Printed mail: one message or a thread of them. */
         val mail: Boolean,
         /** An earlier part with the same heading and nearly the same words. */
-        val sameWordsAs: Part? = null
+        val sameWordsAs: Part? = null,
+        /** In a second copy [passages] holds only what the first does not; this many more were found. */
+        val moreChanges: Int = 0
     )
 
     data class Message(val page: Int, val from: String, val to: String, val sent: String, val subject: String, val opens: String)
@@ -30,6 +32,8 @@ object RecordStory {
 
     private const val MOST_PASSAGES = 260
     private const val PASSAGE_CHARS = 360
+    private const val ALL_PASSAGES = 10_000
+    private const val MOST_CHANGES = 12
 
     /** What kind of document a heading names. It only finds where a document begins; it decides nothing about it. */
     private val DOCUMENT_NOUN = Regex(
@@ -91,7 +95,8 @@ object RecordStory {
                 current == null -> true
                 opens != null && opens.mail -> !current.mail || opens.key.isNotEmpty() && opens.key != current.key
                 // A cover sheet is followed by the same heading on the page after it.
-                opens != null -> opens.key !in linesAtTop &&
+                // After a signed or closed last page the same heading is a second document under that name.
+                opens != null -> (signed || closed) && !current.mail && opens.key.isNotEmpty() || opens.key !in linesAtTop &&
                     !(current.page == page - 1 && current.key.isNotEmpty() && (current.key in opens.key || opens.key in current.key))
                 // After a signed last page a page that does not carry on with a clause or a sentence is another
                 // document, unless it is one more page of signatures.
@@ -108,15 +113,23 @@ object RecordStory {
             closed = own.any(FAREWELL::containsMatchIn)
         }
         val parts = mutableListOf<Part>()
+        val wordsOf = mutableMapOf<Part, Set<String>>()
         val most = (MOST_PASSAGES / starts.size).coerceIn(2, 8)
         starts.forEachIndexed { index, start ->
             val last = starts.getOrNull(index + 1)?.let { next -> pages.keys.last { it < next.page } } ?: pages.keys.last()
             val inside = pages.filterKeys { it in start.page..last }
             val part = describe(start, last, inside, if (start.mail) minOf(most, 4) else most)
-            parts += part.copy(sameWordsAs = parts.firstOrNull { earlier ->
+            val words = words(inside)
+            val copied = parts.firstOrNull { earlier ->
                 earlier.sameWordsAs == null && plain(earlier.title) == plain(part.title) && (part.title.isNotEmpty() || earlier.opening == part.opening) &&
-                    alike(pages.filterKeys { it in earlier.firstPage..earlier.lastPage }, inside)
-            })
+                    alike(wordsOf.getValue(earlier), words)
+            }
+            // A second copy is where a changed sum or date would be: what does not stand in the first is given.
+            parts += if (copied == null) part else plain(pages.filterKeys { it in copied.firstPage..copied.lastPage }.values.flatten().joinToString(" ")).let { first ->
+                val changed = describe(start, last, inside, ALL_PASSAGES).passages.filterNot { plain(it.text.removeSuffix("…")) in first }
+                part.copy(sameWordsAs = copied, passages = changed.take(MOST_CHANGES), moreChanges = (changed.size - MOST_CHANGES).coerceAtLeast(0))
+            }
+            wordsOf[parts.last()] = words
         }
         return parts
     }
@@ -209,13 +222,12 @@ object RecordStory {
         }.take(4).map { Passage(page, it) }
     }
 
-    private fun alike(a: Map<Int, List<String>>, b: Map<Int, List<String>>): Boolean {
-        fun words(pages: Map<Int, List<String>>) = pages.values.flatten().flatMap { it.lowercase().split(rx("[^\\p{L}\\p{N}]+")) }.filter { it.length > 3 }.toSet()
-        val one = words(a)
-        val two = words(b)
-        val smaller = minOf(one.size, two.size)
-        return smaller > 40 && one.count { it in two } >= smaller * 0.8
-    }
+    private fun words(pages: Map<Int, List<String>>) =
+        pages.values.flatten().flatMap { it.lowercase().split(rx("[^\\p{L}\\p{N}]+")) }.filter { it.length > 3 }.toSet()
+
+    /** Measured against the longer one, so a short document is no copy of a long one that holds its words. */
+    private fun alike(one: Set<String>, two: Set<String>): Boolean =
+        minOf(one.size, two.size) > 40 && one.count { it in two } >= maxOf(one.size, two.size) * 0.7
 
     /** Every message whose header stands in the record, as it is printed there. */
     fun messages(pageTexts: Map<Int, String>): List<Message> {
@@ -240,7 +252,7 @@ object RecordStory {
                     page, from.trim(), fields["to"].orEmpty(), (fields["sent"] ?: fields["date"]).orEmpty(),
                     fields["subject"]?.ifBlank { null } ?: above, DatedPassages.cutAtWord(opens, 180)
                 )
-                found.putIfAbsent(plain(message.from + message.sent + message.subject), message)
+                found.putIfAbsent(plain(message.from + message.sent + message.subject) + "|" + plain(opens).take(40), message)
             }
         }
         return found.values.toList()

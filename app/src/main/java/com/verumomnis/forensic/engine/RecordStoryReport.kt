@@ -46,7 +46,9 @@ internal object RecordStoryReport {
             val earlier = part.sameWordsAs
             val heading = part.title.ifEmpty { part.opening }
             if (earlier != null) {
-                lines += "\"$heading\" — another copy: nearly all its words also stand in document ${parts.indexOf(earlier) + 1} (${span(earlier)})"
+                lines += "\"$heading\" — another copy: most of its words also stand in document ${parts.indexOf(earlier) + 1} (${span(earlier)})"
+                lines += part.passages.map { "Not read in that copy, which may be a difference in the document or in the reading: ${quoted(it)}" }
+                if (part.moreChanges > 0) lines += "${part.moreChanges} further passage(s) of this copy were not read in the other one. Lay the two side by side."
             } else {
                 if (part.title.isNotEmpty()) lines += (if (part.mail) "Subject: " else "Headed: ") + "\"${part.title}\""
                 if (part.parties.isNotEmpty()) lines += "Between: " + part.parties.joinToString("; ") { "\"${it.text}\"" } + " (PDF page: ${part.parties.first().page})"
@@ -74,10 +76,10 @@ internal object RecordStoryReport {
             if (quotes.isNotEmpty()) add(V527Block.Bullets(quotes, verbatim = true))
         }
         add(V527Block.Heading("02B", "The Nine-Brain Reading"))
-        add(V527Block.Paragraph("What each brain looked for in the record and what it returned. A brain that found nothing says so."))
+        add(V527Block.Paragraph("What each brain looked for in the record and what it returned. A brain that found nothing says so. That is what the check returned on the text that was read; it is not a statement that the record holds nothing."))
 
         val pairs = findings?.contradictions.orEmpty().size
-        brain("B1 Contradictions", if (pairs == 0) "no two passages that the engine's own rules set against each other were found. Entries an AI read, if one ran, are in section 04."
+        brain("B1 Contradictions", if (pairs == 0) "no two passages that the engine's own rules set against each other were found. Passages an AI picked out, if one ran, are in section 02C."
             else "$pairs pair(s) of passages that do not sit together. Each is given in section 04 with both quotations.")
 
         val undated = parts.flatMap { it.signing }.filter(RecordStory::hasNoDay).map { it.page }
@@ -115,9 +117,14 @@ internal object RecordStoryReport {
             else "${laws.size} law(s) that the record itself names, as it names them. Whether each is current and applies has not been checked here. Provisions for screening are in section 07.",
             laws.map { "\"${it.name}\" (${V527ReportComposer.pageList(it.pages)})" })
 
-        val sound = (findings?.mediaExhibits.orEmpty().size).takeIf { it > 0 }
-        brain("B8 Recordings", if (sound == null) "no recording is in this record." else "$sound recording(s) or media exhibit(s) came with this record.")
-        brain("B9 Check on the others", "compared what the other eight returned. It reports no finding of its own.")
+        val heard = findings?.audio?.filesAnalyzed ?: 0
+        val seen = findings?.mediaExhibits.orEmpty().size
+        brain("B8 Recordings", if (heard + seen == 0) "no recording was examined for this report."
+            else listOfNotNull("$heard sound recording(s) were examined".takeIf { heard > 0 }, "$seen picture or video exhibit(s) came with this record".takeIf { seen > 0 }).joinToString("; ") + ".")
+        val warned = findings?.guardian?.violations.orEmpty().size
+        val stopped = findings?.guardian?.hardStopRequired == true
+        brain("B9 Check on the others", if (warned == 0 && !stopped) "raised no warning about this run. It makes no finding of its own."
+            else "raised $warned warning(s) about this run" + (if (stopped) ", with a stop" else "") + ". It makes no finding of its own.")
     }
 
     private fun day(date: java.time.LocalDate) = date.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH))

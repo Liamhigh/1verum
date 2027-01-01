@@ -27,7 +27,7 @@ A single loaded GGUF instance serves:
 
 It does not compare pages, attack entries or write prose for a report. The engine's nine brains compare, and `RecordStory` tells the story of the record in the documents' own words.
 
-There is no separate flagship communicator and no three-model download. `MainActivity` does not open a second native model. `VerumViewModel` owns and shares the model between extraction, narration, and chat.
+There is no separate flagship communicator and no three-model download. `MainActivity` does not open a second native model. `VerumViewModel` owns and shares the model between page reading and chat.
 
 ### 2a. The form, and what the model is not asked (1 January 2027)
 

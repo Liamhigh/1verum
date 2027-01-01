@@ -86,6 +86,7 @@ class AnswerFormsTest {
         val found = result.manifest.findings.map { it.candidate }
         assertEquals(listOf(1, 1, 1, 2, 2), found.map { it.sideA.page })
         found.forEach { assertTrue(it.sideA.sourceText in listOf(agreement, letter)[it.sideA.page - 1]) }
+        assertEquals("each has its own number", 5, found.map { it.id }.toSet().size)
         assertEquals("Orla Brandt", found[0].actorA)
         assertEquals("the name does not stand in the second quotation", AnswerForms.NOT_STATED, found[1].actorA)
         assertTrue("nothing is added to the words of the page", found.all { it.propositionVerified && it.contradiction == it.sideA.sourceText.replace(Regex("\\s+"), " ") })

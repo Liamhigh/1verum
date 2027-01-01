@@ -207,7 +207,7 @@ fun VaultRedesignScreen(
                     )
                 }
             }
-            items(filtered, key = { it.id }) { set ->
+            items(filtered, key = { "set:" + it.id }) { set ->
                 ScanSetRow(
                     set = set,
                     expanded = expanded == set.id,

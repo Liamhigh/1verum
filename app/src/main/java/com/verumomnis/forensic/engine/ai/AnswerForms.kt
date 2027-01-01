@@ -52,7 +52,7 @@ internal class AnswerForms(private val form: AnswerForm) {
             add("\",\"kind\":\"")
             val kind = KINDS[choose(KINDS.map { "$it\"}" })]
             found += RawCandidate(
-                id = "C${found.size + 1}", title = title.ifEmpty { spaced(quote).take(80) }, classification = "D",
+                id = "P${request.window.page}-${request.window.startOffset}-${found.size + 1}", title = title.ifEmpty { spaced(quote).take(80) }, classification = "D",
                 sideA = RawSide(actor, Anchor(request.document.id, request.window.page, quote)),
                 contradiction = spaced(quote), track = request.document.track, entryType = kind
             )

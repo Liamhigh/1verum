@@ -4,6 +4,7 @@ import com.verumomnis.forensic.engine.RecordStory
 import com.verumomnis.forensic.engine.V527ReportComposer
 import com.verumomnis.forensic.engine.V527ReportInput
 import com.verumomnis.forensic.engine.V527ReportVerifier
+import com.verumomnis.forensic.model.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,6 +83,51 @@ class RecordStoryTest {
     }
 
     @Test
+    fun aSecondCopyIsToldWithWhatIsDifferentInIt() {
+        val changed = agreement.map { it.replace("R 2 000 000.00", "R 3 000 000.00") }
+        val both = (agreement + lease + changed).map { it.trimIndent() }.mapIndexed { i, text -> i + 1 to text }.toMap()
+        val copy = RecordStory.parts(both).last()
+        assertEquals(1, copy.sameWordsAs?.firstPage)
+        assertEquals(1, copy.passages.size)
+        assertTrue("R 3 000 000.00" in copy.passages.single().text && copy.passages.single().page == 5)
+        // A short document is no copy of a long one that holds its words.
+        val short = agreement + lease + agreement[1].lines().take(4).joinToString("\n", "MEMORANDUM OF UNDERSTANDING\n(in respect of the Tern Harbour Garage)\n") { it.trim() }
+        assertTrue(RecordStory.parts(short.map { it.trimIndent() }.mapIndexed { i, text -> i + 1 to text }.toMap()).all { it.sameWordsAs == null })
+    }
+
+    @Test
+    fun twoLettersUnderOneHeadingAreTwoDocuments() {
+        val letters = mapOf(
+            1 to "NOTICE OF MEETING\nThe members shall meet on 4 March 2031 at the hall in Port Lyle to approve the accounts.\nYours faithfully\nM Vane",
+            2 to "NOTICE OF MEETING\nThe members shall meet on 9 June 2031 at the hall in Port Lyle to choose a new chair.\nYours faithfully\nM Vane"
+        )
+        assertEquals(listOf(1, 2), RecordStory.parts(letters).map { it.firstPage })
+    }
+
+    @Test
+    fun twoMessagesOfOneDayAreTwoAndOneMessagePrintedTwiceIsOne() {
+        fun message(words: String) = "From: Orla Brandt <orla@brandt.example>\nTo: Marek Vane <marek@tern.example>\nDate: 6 January 2026\nSubject: Rent\n$words"
+        val first = message("The rent was raised without a word to me.")
+        val found = RecordStory.messages(mapOf(1 to first, 2 to message("I have now paid it under protest."), 3 to first))
+        assertEquals(listOf(1, 2), found.map { it.page })
+    }
+
+    @Test
+    fun recordingsAndWarningsAreReportedAsTheyWere() {
+        val findings = ForensicFindings(
+            documentsAnalyzed = 1, evidenceAtoms = emptyList(), contradictions = emptyList(), timeline = emptyList(),
+            legalMappings = emptyList(), jurisdiction = "", brainVerdicts = emptyMap(),
+            audio = AudioAnalysis(2, true, 1, emptyList(), emptyList(), emptyList(), "Good morning."),
+            guardian = GuardianAssessment(violations = listOf(GuardianViolation(GuardianViolationType.COERCION_ATTEMPT, Severity.HIGH, "A test")), hardStopRequired = true)
+        )
+        val text = V527ReportComposer.build(
+            V527ReportInput(sourceName = "Bundle.pdf", sourceSha512 = "ab", sourceSizeBytes = 100L, totalPages = pages.size, pageTexts = pages, legacyFindings = findings)
+        ).plainText
+        assertTrue("B8 Recordings — 2 sound recording(s) were examined." in text)
+        assertTrue("B9 Check on the others — raised 1 warning(s) about this run, with a stop." in text)
+    }
+
+    @Test
     fun theLetterThatEndsTheAgreementIsToldWithItsBlankSignature() {
         val letter = RecordStory.parts(pages)[2]
         val said = letter.passages.map { it.text }
@@ -105,7 +151,7 @@ class RecordStoryTest {
     fun everyBrainReturnsSomethingOrSaysThatItFoundNothing() {
         val text = report()
         (1..9).forEach { n -> assertEquals("B$n", 1, text.lines().count { it.startsWith("B$n ") }) }
-        assertTrue(text.contains("B8 Recordings — no recording is in this record."))
+        assertTrue(text.contains("B8 Recordings — no recording was examined for this report."))
         assertTrue(text.contains("From: \"Orla Brandt <orla@brandt.example>\"; To: \"Marek Vane <marek@tern.example>\"; Sent: \"Tue, 06 Jan 2026 at 09:14\"; Subject: \"Rent from January\""))
         assertTrue(text.contains("• R18 940.96 — "))
         assertFalse("a road is not a sum of money", text.contains("• R61 — "))

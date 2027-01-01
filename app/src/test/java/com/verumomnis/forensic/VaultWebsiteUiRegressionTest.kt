@@ -100,6 +100,15 @@ class VaultWebsiteUiRegressionTest {
     }
 
     @Test
+    fun aFileNamedLikeAPartOfTheScreenIsListed() {
+        compose.setContent {
+            VerumOmnisTheme { VaultRedesignScreen(listOf("search", "filters", "empty-vault").map { makeSet(it, 1).copy(id = it) }, {}, {}, {}, {}) }
+        }
+        scrollTo("Empty Vault")
+        compose.onNodeWithText("Empty Vault").assertIsDisplayed()
+    }
+
+    @Test
     fun aSearchThatFindsNothingSaysSoAndLeadsBack() {
         compose.setContent {
             VerumOmnisTheme { VaultRedesignScreen(listOf(makeSet("one.pdf", 1)), {}, {}, {}, {}) }

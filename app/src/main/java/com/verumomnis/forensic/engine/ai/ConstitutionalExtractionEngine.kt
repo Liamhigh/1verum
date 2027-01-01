@@ -152,7 +152,8 @@ object ConstitutionalExtractionEngine {
         askModel(if (aiRun.limited) selectedSingles else selectedInPageOrder, AiStage.READING, model, aiRun)
         val orderedSingles = selectedInPageOrder.filter { it.batch != null }
         val allPairs = mutableListOf<Pair<ExtractionWork, ExtractionWork>>()
-        for (left in orderedSingles.indices) {
+        // Not even listed for a model that compares nothing: for a long file the list alone is very large.
+        if (model.judges) for (left in orderedSingles.indices) {
             for (right in left + 1 until orderedSingles.size) {
                 val first = orderedSingles[left].request
                 val second = orderedSingles[right].request
@@ -168,7 +169,7 @@ object ConstitutionalExtractionEngine {
         ))
         val pairBudget = maxPairedComparisons.coerceAtLeast(0)
         val chosenPairs = if (!model.judges) {
-            if (orderedPairs.isNotEmpty()) warnings += "The on-device AI read each page on its own. Pages were compared with each other " +
+            if (orderedSingles.size > 1) warnings += "The on-device AI read each page on its own. Pages were compared with each other " +
                 "by the engine's own checks (the nine brains), not by the AI."
             emptyList()
         } else if (orderedPairs.size > pairBudget) {

@@ -97,7 +97,7 @@ class ForensicScanWorker(context: Context, params: WorkerParameters) : Coroutine
             caseName = caseName,
             selectedVenueCode = inputData.getString(INPUT_JURISDICTION),
             constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(applicationContext),
-            aiRun = ReportAiRun(progress = { com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.progress() })
+            aiRun = ReportAiRun(progress = { com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.progress() }, readsOnly = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.fillsForms)
         )
 
         setProgress(progress("Report", "Generating sealed forensic report", 75))

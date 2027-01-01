@@ -44,6 +44,14 @@ std::string toStd(JNIEnv * env, jbyteArray bytes) {
     return text;
 }
 
+jbyteArray toBytes(JNIEnv * env, const std::string & text) {
+    jbyteArray result = env->NewByteArray(static_cast<jsize>(text.size()));
+    if (result != nullptr) {
+        env->SetByteArrayRegion(result, 0, static_cast<jsize>(text.size()), reinterpret_cast<const jbyte *>(text.data()));
+    }
+    return result;
+}
+
 vo::Session * session(jlong handle) { return reinterpret_cast<vo::Session *>(handle); }
 
 } // namespace
@@ -73,11 +81,45 @@ Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeGenerate(
         LOGE("Generation gave nothing: %s", out.c_str());
         return nullptr;
     }
-    jbyteArray result = env->NewByteArray(static_cast<jsize>(out.size()));
-    if (result != nullptr) {
-        env->SetByteArrayRegion(result, 0, static_cast<jsize>(out.size()), reinterpret_cast<const jbyte *>(out.data()));
+    return toBytes(env, out);
+}
+
+/** Reads the prompt for a form that the calls below fill in; see Session::begin. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeBegin(
+        JNIEnv * env, jobject /*thiz*/, jlong handle, jbyteArray jPrompt, jintArray jCuts, jint maxTokens) {
+    if (handle == 0) return JNI_FALSE;
+    std::vector<jint> raw(static_cast<size_t>(env->GetArrayLength(jCuts)));
+    env->GetIntArrayRegion(jCuts, 0, static_cast<jsize>(raw.size()), raw.data());
+    std::string error;
+    const bool ok = session(handle)->begin(toStd(env, jPrompt), std::vector<size_t>(raw.begin(), raw.end()), maxTokens, error);
+    if (!ok) LOGE("The form could not be begun: %s", error.c_str());
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeAdd(JNIEnv * env, jobject /*thiz*/, jlong handle, jbyteArray jText) {
+    return handle != 0 && session(handle)->add(toStd(env, jText)) ? JNI_TRUE : JNI_FALSE;
+}
+
+/** What the model wrote, as UTF-8 bytes, or null when nothing more can come. */
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeWrite(JNIEnv * env, jobject /*thiz*/, jlong handle, jint maxTokens) {
+    std::string out;
+    if (handle == 0 || !session(handle)->write(maxTokens, out)) return nullptr;
+    return toBytes(env, out);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeChoose(JNIEnv * env, jobject /*thiz*/, jlong handle, jobjectArray jOptions) {
+    if (handle == 0) return -1;
+    std::vector<std::string> options;
+    for (jsize i = 0; i < env->GetArrayLength(jOptions); i++) {
+        auto option = static_cast<jbyteArray>(env->GetObjectArrayElement(jOptions, i));
+        options.push_back(toStd(env, option));
+        env->DeleteLocalRef(option);
     }
-    return result;
+    return session(handle)->choose(options);
 }
 
 /** See GenerationProgress: the first four are of the running call, the rest since the model was loaded. */

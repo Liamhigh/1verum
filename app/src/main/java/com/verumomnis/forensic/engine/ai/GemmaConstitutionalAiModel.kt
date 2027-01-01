@@ -12,6 +12,13 @@ class GemmaConstitutionalAiModel(
 ) : ConstitutionalAiModel {
     override val modelId: String = runtime.modelName
 
+    /**
+     * The on-device model reads and quotes a page well. Whether two statements can both be true, or
+     * whether an entry of its own is wrong, it cannot tell (ON_DEVICE_LLM_ARCHITECTURE.md has the
+     * test), so it is not asked.
+     */
+    override val judges: Boolean get() = !runtime.fillsForms
+
     private val json = Json {
         ignoreUnknownKeys = false
         isLenient = false
@@ -23,7 +30,17 @@ class GemmaConstitutionalAiModel(
         val governing = governingText(request)
         val method = methodText(request)
         val prompt = governing + method + buildSourceText(request)
-        val response = runtime.generate(prompt, ANSWER_TOKENS, listOf(governing.length, governing.length + method.length))
+        val cuts = listOf(governing.length, governing.length + method.length)
+        if (runtime.fillsForms) {
+            if (request.comparisonWindow != null) return ModelExtractionBatch(failure = "MODEL_DOES_NOT_COMPARE_PAGES")
+            var answer = ""
+            val entries = runtime.fill(prompt, ANSWER_TOKENS, cuts) { form ->
+                val forms = AnswerForms(form)
+                forms.findings(request).also { answer = forms.transcript }
+            } ?: return ModelExtractionBatch(failure = "MODEL_RETURNED_NO_RESPONSE")
+            return ModelExtractionBatch(candidates = entries, rawResponseSha512 = Sha512.hash(answer))
+        }
+        val response = runtime.generate(prompt, ANSWER_TOKENS, cuts)
             ?: return ModelExtractionBatch(failure = "MODEL_RETURNED_NO_RESPONSE")
         val responseHash = Sha512.hash(response)
         if (response.isBlank()) return ModelExtractionBatch(rawResponseSha512 = responseHash, failure = "EMPTY_MODEL_RESPONSE")
@@ -52,6 +69,11 @@ class GemmaConstitutionalAiModel(
             verdict = "INSUFFICIENT",
             reasons = listOf("No AI model was available for the antithesis pass."),
             failure = "NO_AI_MODEL"
+        )
+        if (!judges) return AntithesisResult(
+            verdict = "INSUFFICIENT",
+            reasons = listOf("The on-device AI reads and quotes; it is not asked to judge."),
+            failure = "ANTITHESIS_NOT_RUN"
         )
         val secondDocument = request.comparisonDocument
         val secondWindow = request.comparisonWindow
@@ -132,9 +154,20 @@ class GemmaConstitutionalAiModel(
         appendLine("classification: D for direct documentary content, I for clearly labelled inference, E for extraction/integrity observation.")
         appendLine("Legal proposals are unverified leads only. Never include structuralProof. Never invent a quotation, speaker, account, page, or statute.")
         append(com.verumomnis.forensic.core.V527Prompt.extractionRulesBlock())
+        // The app writes the shape of the answer and the AI fills it in, so it is only told what goes where.
+        if (runtime.fillsForms) appendLine("THE ANSWER: you are given one sealed page. Answer in JSON with the most material passages of that page first, at most three: statements, communications, contract provisions, dated events, amounts and roles. For each: a short title that says what it is about; the quote, one sentence exactly as it stands on the page; who says or does it, by the name that stands in the quote; and its kind, FINDING or BACKGROUND_CLAUSE. Leave a field empty where the page does not say. If nothing on the page is material, return an empty candidates array.")
     }
 
     private fun buildSourceText(request: ExtractionRequest): String = buildString {
+        if (runtime.fillsForms) {
+            appendLine("LEGAL TRACK: ${request.document.track}. Use only this page, and no memory, as evidence.")
+            appendLine("Document: ${request.document.id} | ${request.document.title} | page ${request.window.page}")
+            appendLine("BEGIN SEALED SOURCE")
+            appendLine(request.window.text)
+            appendLine("END SEALED SOURCE")
+            append("Give the three most material passages of this page, or fewer if it has fewer.")
+            return@buildString
+        }
         val secondDocument = request.comparisonDocument
         val secondWindow = request.comparisonWindow
         appendLine("LEGAL TRACK: ${request.document.track} — extract only ${request.document.track}-track material; never borrow content across civil and criminal tracks.")

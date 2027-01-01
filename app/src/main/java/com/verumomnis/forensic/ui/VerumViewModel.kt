@@ -3546,7 +3546,8 @@ class VerumViewModel(
             selectedVenueCode = _state.value.selectedVenueCode,
             constitution = com.verumomnis.forensic.core.AndroidConstitutionV8.load(getApplication()),
             aiRun = com.verumomnis.forensic.work.ReportAiRun(
-                progress = { com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.progress() }
+                progress = { com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.progress() },
+                readsOnly = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.fillsForms
             )
         )
         val findingsJsonName = FindingsJsonEmitter.findingsFileName(caseName, now)
@@ -3665,9 +3666,10 @@ class VerumViewModel(
         // in there too, rather than being re-inlined here.
         val research = _state.value.researchFindings
         val narrativeWriter = com.verumomnis.forensic.engine.NarrativeWriterSelector.select(
-            reportWriterModel = reportWriterModel,
+            // As in ForensicReportWorker: the engine tells the story, never the small model's own prose.
+            reportWriterModel = null,
             hasResearch = research != null,
-            gemma3RuntimeAvailable = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.isAvailable()
+            gemma3RuntimeAvailable = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.let { it.isAvailable() && !it.fillsForms }
         )
 
         val report = ReportGenerator.generate(

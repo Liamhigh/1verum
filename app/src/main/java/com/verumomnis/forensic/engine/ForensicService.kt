@@ -247,7 +247,8 @@ object ForensicService {
             track = track,
             corpusSealId = seal.shortcode,
             maxPairedComparisons = maxAiPairedWindows,
-            maxSingleExtractions = maxAiSingleWindows,
+            // Where the AI has a time limit, that alone says how many pages it reads: a faster phone reads more.
+            maxSingleExtractions = if (aiRun.limited) Int.MAX_VALUE else maxAiSingleWindows,
             preparedAt = now,
             sealedAt = now,
             extraGapsByDoc = trackedDocuments.associate { it.evidenceId to it.visualForensicSummary + listOfNotNull(chosenTrack.note.takeIf { _ -> it === trackedDocuments.first() }) },

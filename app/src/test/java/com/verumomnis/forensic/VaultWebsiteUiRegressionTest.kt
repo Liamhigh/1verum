@@ -4,6 +4,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.verumomnis.forensic.ui.ScanSet
+import com.verumomnis.forensic.ui.VAULT_LIST_TAG
 import com.verumomnis.forensic.ui.VaultArtifact
 import com.verumomnis.forensic.ui.VaultFolder
 import com.verumomnis.forensic.ui.VaultRedesignScreen
@@ -47,8 +48,10 @@ class VaultWebsiteUiRegressionTest {
         )
     }
 
+    private fun scrollTo(text: String) = compose.onNodeWithTag(VAULT_LIST_TAG).performScrollToNode(hasText(text))
+
     @Test
-    fun listFillsViewportAndBottomActionsAreNotOverlayFab() {
+    fun everythingScrollsTogetherAndNothingIsFixedOverTheFiles() {
         val sets = (1..8).map { makeSet("case_document_number_$it.pdf", 2) }
         var opened = false
         var newDoc = false
@@ -64,13 +67,47 @@ class VaultWebsiteUiRegressionTest {
             }
         }
         compose.onAllNodesWithText("Open document")[0].assertIsDisplayed()
-        compose.onNodeWithText("SEAL DOCUMENT").assertIsDisplayed()
-        compose.onNodeWithText("Empty Vault").assertIsDisplayed()
-        compose.onNodeWithText("SEAL DOCUMENT").performClick()
+        compose.onNodeWithText("Seal document").assertIsDisplayed().performClick()
         assertTrue(newDoc)
         compose.onAllNodesWithText("Open document")[0].performClick()
         assertTrue(opened)
         compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/vault-website-parity.png")
+        scrollTo("Empty Vault")
+        // At the end of the list the search and the filters have moved away with the rest.
+        compose.onNodeWithText("Empty Vault").assertIsDisplayed()
+        compose.onNodeWithText("Search the vault").assertDoesNotExist()
+        compose.onNodeWithText("Seal document").assertDoesNotExist()
+    }
+
+    /** A phone set to large text showed half of one file between the search and the buttons. */
+    @Test
+    @Config(sdk = [33], qualifiers = "w360dp-h700dp-mdpi")
+    fun withLargeTextTheFirstFileIsWhollyOnTheScreen() {
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(1f, 2f)
+            ) {
+                VerumOmnisTheme {
+                    VaultRedesignScreen((1..4).map { makeSet("property-statement-$it.pdf", 2) }, {}, {}, {}, {})
+                }
+            }
+        }
+        compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/vault-large-text.png")
+        compose.onNodeWithText("property-statement-1.pdf").assertIsDisplayed()
+        compose.onAllNodesWithText("Open document")[0].assertIsDisplayed()
+        val search = compose.onNodeWithContentDescription("Search name, type or seal reference").getUnclippedBoundsInRoot()
+        assertTrue("the search is one line", (search.bottom - search.top).value < 70f)
+    }
+
+    @Test
+    fun aSearchThatFindsNothingSaysSoAndLeadsBack() {
+        compose.setContent {
+            VerumOmnisTheme { VaultRedesignScreen(listOf(makeSet("one.pdf", 1)), {}, {}, {}, {}) }
+        }
+        compose.onNodeWithContentDescription("Search name, type or seal reference").performTextInput("zzz")
+        compose.onNodeWithText("Nothing found").assertIsDisplayed()
+        compose.onNodeWithText("View all documents").performClick()
+        compose.onNodeWithText("one.pdf").assertIsDisplayed()
     }
 
     @Test
@@ -85,7 +122,6 @@ class VaultWebsiteUiRegressionTest {
         compose.onNodeWithText("Hide files").assertIsDisplayed()
         compose.onNodeWithText("Full source SHA-512: ${set.sourceSha512}").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Case ID: ${set.id}").assertIsDisplayed()
-        compose.onNodeWithText("SEAL DOCUMENT").assertIsDisplayed()
     }
 
     @Test
@@ -95,6 +131,7 @@ class VaultWebsiteUiRegressionTest {
                 VaultRedesignScreen(listOf(makeSet("one.pdf", 1)), {}, {}, {}, {})
             }
         }
+        scrollTo("Empty Vault")
         compose.onNodeWithText("Empty Vault").performClick()
         compose.onNodeWithText("Empty the vault?").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertIsDisplayed()

@@ -1,6 +1,5 @@
 package com.verumomnis.forensic.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,9 +36,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,9 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,13 +97,13 @@ private fun ScanSet.matches(filter: VaultFilter): Boolean = when (filter) {
     VaultFilter.ARCHIVED_CHATS -> false
 }
 
+/** The one scrolling list of the vault, for tests. */
+internal const val VAULT_LIST_TAG = "vault-list"
+
 /**
- * Evidence Vault aligned with the verumglobal.foundation vault surface.
- *
- * The document list occupies nearly the whole viewport: compact header, one
- * horizontally scrolling filter row, compact search, full-height LazyColumn and a
- * fixed bottom action bar OUTSIDE the scroll container (no overlay FAB, no
- * multi-row chip block squeezing the list into a tiny gap).
+ * The Evidence Vault. Everything, the search and the filters included, is one list that scrolls
+ * together, so the files have the whole screen at every text size. Nothing is fixed above or
+ * below it: with large text, fixed bars left a small window to move the files in (1 January 2027).
  */
 @Composable
 fun VaultRedesignScreen(
@@ -151,173 +153,89 @@ fun VaultRedesignScreen(
     val emptyVaultCardShowsSealButton = sets.isEmpty() && archivedChats.isEmpty() &&
         filtered.isEmpty() && (!showChatsInList || filteredChats.isEmpty())
 
+    val nothingToShow = filtered.isEmpty() && (!showChatsInList || filteredChats.isEmpty())
+
     Box(modifier = Modifier.fillMaxSize().background(VoBackground)) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            VaultHeader(count = sets.size + archivedChats.size)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VaultFilter.entries.forEach { f ->
-                    FolderChip(
-                        label = f.label,
-                        count = counts[f] ?: 0,
-                        selected = f == filter,
-                        onClick = { filter = f }
-                    )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag(VAULT_LIST_TAG),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "search") { VaultSearch(query, onQueryChange = { query = it }) }
+            item(key = "filters") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // The empty-vault card already offers "Seal your first document"; it is not offered twice.
+                    if (!emptyVaultCardShowsSealButton) SealChip(onNewDocument)
+                    VaultFilter.entries.forEach { f ->
+                        FolderChip(
+                            label = f.label,
+                            count = counts[f] ?: 0,
+                            selected = f == filter,
+                            onClick = { filter = f }
+                        )
+                    }
                 }
             }
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
-                    .heightIn(min = 52.dp),
-                singleLine = true,
-                placeholder = { Text("Search name, type or seal reference", color = VoTextMuted, fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = VoAccentBlue) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = VoHeading,
-                    unfocusedTextColor = VoHeading,
-                    focusedBorderColor = VoGold,
-                    unfocusedBorderColor = VoPanelBorder,
-                    cursorColor = VoGold,
-                    focusedContainerColor = VoPanel,
-                    unfocusedContainerColor = VoPanel
-                ),
-                shape = RoundedCornerShape(12.dp)
-            )
-            if (reportPdfError.isNotBlank()) {
+            if (reportPdfError.isNotBlank()) item(key = "report-error") {
                 Text(
                     reportPdfError,
                     color = VoRedText,
                     fontFamily = SourceSans,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
-
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (filtered.isEmpty() && (!showChatsInList || filteredChats.isEmpty())) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(VoPanel)
-                                .border(1.dp, VoPanelBorder, RoundedCornerShape(16.dp))
-                                .padding(horizontal = 20.dp, vertical = 22.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(Icons.Filled.Folder, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(30.dp))
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                if (sets.isEmpty()) "Your vault is ready" else "Nothing in ${filter.label.lowercase()} yet",
-                                color = VoHeading,
-                                fontFamily = Cormorant,
-                                fontSize = 23.sp,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                if (sets.isEmpty()) "Seal a document to start building your protected case file."
-                                else "Choose another filter, or return to all bundles.",
-                                color = VoTextBody,
-                                fontFamily = SourceSans,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            if (sets.isEmpty()) {
-                                VerumPrimaryButton(
-                                    label = "Seal your first document",
-                                    onClick = onNewDocument,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            } else {
-                                TextButton(onClick = { filter = VaultFilter.ALL }) {
-                                    Text("View all documents", color = VoAccentBlue, fontSize = 13.sp)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (showChatsInList) {
-                            items(filteredChats, key = { "chat:" + it.sessionId }) { session ->
-                                ArchivedChatVaultRow(
-                                    session = session,
-                                    onOpenReadOnly = { viewingArchivedChat = session },
-                                    onShareSealedPdf = { onShareArchivedChatPdf(session) }
-                                )
-                            }
-                        }
-                        items(filtered, key = { it.id }) { set ->
-                            ScanSetRow(
-                                set = set,
-                                expanded = expanded == set.id,
-                                onToggle = { expanded = if (expanded == set.id) null else set.id },
-                                onOpenArtifact = onOpenArtifact,
-                                onShareArtifact = onShareArtifact,
-                                onDelete = { onDeleteSet(set) },
-                                onRetryReportPdf = onRetryReportPdf,
-                                reportPdfGenerating = reportPdfGenerating
-                            )
-                        }
+            if (nothingToShow) item(key = "empty") {
+                EmptyVaultCard(
+                    vaultIsEmpty = sets.isEmpty(),
+                    filter = filter,
+                    onSeal = onNewDocument,
+                    onShowAll = { filter = VaultFilter.ALL; query = "" }
+                )
+            }
+            if (showChatsInList) {
+                items(filteredChats, key = { "chat:" + it.sessionId }) { session ->
+                    ArchivedChatVaultRow(
+                        session = session,
+                        onOpenReadOnly = { viewingArchivedChat = session },
+                        onShareSealedPdf = { onShareArchivedChatPdf(session) }
+                    )
+                }
+            }
+            items(filtered, key = { it.id }) { set ->
+                ScanSetRow(
+                    set = set,
+                    expanded = expanded == set.id,
+                    onToggle = { expanded = if (expanded == set.id) null else set.id },
+                    onOpenArtifact = onOpenArtifact,
+                    onShareArtifact = onShareArtifact,
+                    onDelete = { onDeleteSet(set) },
+                    onRetryReportPdf = onRetryReportPdf,
+                    reportPdfGenerating = reportPdfGenerating
+                )
+            }
+            // Deleting everything is rare and cannot be undone: it stands after the last file, out of the thumb's way.
+            if (sets.isNotEmpty()) item(key = "empty-vault") {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { confirmEmpty = true }) {
+                        Text("Empty Vault", color = VoRedText, fontFamily = SourceSans, fontSize = 13.sp, lineHeight = 18.sp)
                     }
                 }
             }
+        }
 
-            viewingArchivedChat?.let { session ->
-                ArchivedChatViewerDialog(
-                    session = session,
-                    onDismiss = { viewingArchivedChat = null },
-                    onOpenSealedPdf = { onOpenArchivedChatPdf(session) },
-                    onShareSealedPdf = { onShareArchivedChatPdf(session) }
-                )
-            }
-
-            // Fixed bottom action bar outside LazyColumn: never covers documents and never steals list height.
-            if (!emptyVaultCardShowsSealButton) Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(VoBackground)
-                    .border(0.dp, Color.Transparent, RoundedCornerShape(0.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VerumPrimaryButton(
-                    label = "Seal document",
-                    onClick = onNewDocument,
-                    modifier = Modifier.weight(1f)
-                )
-                if (sets.isNotEmpty()) {
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = { confirmEmpty = true },
-                        modifier = Modifier.heightIn(min = 46.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, VoRed.copy(alpha = 0.65f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VoRedText),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text("Empty Vault", color = VoRedText, fontFamily = JetBrainsMono, fontSize = 12.sp)
-                    }
-                }
-            }
+        viewingArchivedChat?.let { session ->
+            ArchivedChatViewerDialog(
+                session = session,
+                onDismiss = { viewingArchivedChat = null },
+                onOpenSealedPdf = { onOpenArchivedChatPdf(session) },
+                onShareSealedPdf = { onShareArchivedChatPdf(session) }
+            )
         }
 
         if (confirmEmpty) {
@@ -329,16 +247,98 @@ fun VaultRedesignScreen(
     }
 }
 
+/** One line at every text size: a hint that wraps would push the files off a small screen. */
 @Composable
-private fun VaultHeader(count: Int) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // The TopBar already carries the Verum Omnis banner; no second logo here.
-            Spacer(Modifier.weight(1f))
-            Text("$count BUNDLES", fontFamily = JetBrainsMono, fontSize = 10.sp, letterSpacing = 1.2.sp, color = VoAccentBlue)
+private fun VaultSearch(query: String, onQueryChange: (String) -> Unit) {
+    val style = TextStyle(fontFamily = SourceSans, fontSize = 14.sp, lineHeight = 18.sp, color = VoHeading)
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = style,
+        cursorBrush = SolidColor(VoGold),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search name, type or seal reference" },
+        decorationBox = { field ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(VoPanel)
+                    .border(1.dp, VoPanelBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Search, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text("Search the vault", style = style.copy(color = VoTextMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    field()
+                }
+            }
         }
-        Spacer(Modifier.height(4.dp))
-        Text("Evidence Vault", fontFamily = Cormorant, fontSize = 28.sp, fontWeight = FontWeight.Medium, color = VoHeading)
+    )
+}
+
+@Composable
+private fun SealChip(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(VoGold)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Seal document", color = VoBackground, fontFamily = SourceSans, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun EmptyVaultCard(vaultIsEmpty: Boolean, filter: VaultFilter, onSeal: () -> Unit, onShowAll: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(VoPanel)
+            .border(1.dp, VoPanelBorder, RoundedCornerShape(16.dp))
+            .padding(horizontal = 20.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Filled.Folder, contentDescription = null, tint = VoAccentBlue, modifier = Modifier.size(30.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(
+            when {
+                vaultIsEmpty -> "Your vault is ready"
+                filter == VaultFilter.ALL -> "Nothing found"
+                else -> "Nothing in ${filter.label.lowercase()} yet"
+            },
+            color = VoHeading,
+            fontFamily = Cormorant,
+            fontSize = 23.sp,
+            lineHeight = 27.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (vaultIsEmpty) "Seal a document to start building your protected case file."
+            else "Choose another filter, or return to all bundles.",
+            color = VoTextBody,
+            fontFamily = SourceSans,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(14.dp))
+        if (vaultIsEmpty) {
+            VerumPrimaryButton(label = "Seal your first document", onClick = onSeal, modifier = Modifier.fillMaxWidth())
+        } else {
+            TextButton(onClick = onShowAll) {
+                Text("View all documents", color = VoAccentBlue, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+        }
     }
 }
 
@@ -350,12 +350,13 @@ private fun FolderChip(label: String, count: Int, selected: Boolean, onClick: ()
             .background(if (selected) VoGold.copy(alpha = 0.15f) else VoPanel)
             .border(1.dp, if (selected) VoGold else VoPanelBorder, RoundedCornerShape(20.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = if (selected) VoGold else VoTextBody, fontFamily = SourceSans, fontSize = 12.sp)
+        Text(label, color = if (selected) VoGold else VoTextBody, fontFamily = SourceSans, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1)
         Spacer(Modifier.width(5.dp))
-        Text(count.toString(), fontFamily = JetBrainsMono, color = if (selected) VoGold else VoTextMuted, fontSize = 11.sp)
+        Text(count.toString(), fontFamily = JetBrainsMono, color = if (selected) VoGold else VoTextMuted, fontSize = 11.sp, lineHeight = 15.sp)
     }
 }
 
@@ -425,9 +426,9 @@ private fun ScanSetRow(
                         },
                         color = VoHeading,
                         fontFamily = Cormorant,
-                        fontSize = 19.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Medium,
-                        lineHeight = 23.sp,
+                        lineHeight = 21.sp,
                         softWrap = true
                     )
                     Text(
@@ -435,6 +436,7 @@ private fun ScanSetRow(
                         color = VoTextMuted,
                         fontFamily = SourceSans,
                         fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -467,7 +469,7 @@ private fun ScanSetRow(
                     colors = ButtonDefaults.buttonColors(containerColor = VoGold, contentColor = VoBackground),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text("Open document", fontFamily = JetBrainsMono, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text("Open document", fontFamily = SourceSans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 16.sp, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.width(6.dp))
                 TextButton(
@@ -477,9 +479,10 @@ private fun ScanSetRow(
                     Text(
                         if (expanded) "Hide files" else "All files (${set.artifacts.size})",
                         color = VoAccentBlue,
-                        fontFamily = JetBrainsMono,
-                        fontSize = 11.sp,
-                        maxLines = 1
+                        fontFamily = SourceSans,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -645,10 +648,11 @@ private fun Chip(label: String) {
         color = VoGold,
         fontFamily = JetBrainsMono,
         fontSize = 10.sp,
+        lineHeight = 13.sp,
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(VoGold.copy(alpha = 0.12f))
-            .border(1.dp, VoGold.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            .border(1.dp, VoGold.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
             .padding(horizontal = 8.dp, vertical = 3.dp)
     )
 }
@@ -683,6 +687,7 @@ private fun ArchivedChatVaultRow(
                 color = VoGold,
                 fontFamily = JetBrainsMono,
                 fontSize = 10.sp,
+                lineHeight = 14.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(3.dp))
@@ -691,6 +696,7 @@ private fun ArchivedChatVaultRow(
                 color = VoHeading,
                 fontFamily = Cormorant,
                 fontSize = 18.sp,
+                lineHeight = 22.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -700,7 +706,8 @@ private fun ArchivedChatVaultRow(
                 "Seal " + session.sealId + " · " + session.archivedAtSast + " · " + session.messageCount + " message(s)",
                 color = VoTextMuted,
                 fontFamily = SourceSans,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                lineHeight = 15.sp
             )
         }
         IconButton(onClick = onShareSealedPdf) {

@@ -22,7 +22,9 @@ class ReportAiRun(
     private val limitMillis: Long = LIMIT_MILLIS,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val setModelStopped: (Boolean) -> Unit = {},
-    private val progress: () -> GenerationProgress? = { null }
+    private val progress: () -> GenerationProgress? = { null },
+    /** The AI reads and neither compares, checks nor writes, so all the time goes to reading. */
+    private val readsOnly: Boolean = false
 ) : AiRunControl {
     private enum class End { NONE, TIME, INSTRUCTIONS, USER, ABANDONED }
 
@@ -44,6 +46,13 @@ class ReportAiRun(
 
     /** Time spent on this report's own pages. */
     private fun elapsed() = startedAt?.let { (clock() - it - onInstructions()).coerceAtLeast(0L) } ?: 0L
+
+    private fun share(stage: AiStage): Int = if (readsOnly) 100 else when (stage) {
+        AiStage.READING -> 55
+        AiStage.COMPARING -> 70
+        AiStage.CHECKING -> 85
+        AiStage.WRITING -> 100
+    }
 
     override fun mayStart(stage: AiStage): Boolean {
         if (startedAt == null) {
@@ -150,13 +159,6 @@ class ReportAiRun(
         /** Only the first report on a phone needs any of this. */
         const val INSTRUCTIONS_LIMIT_MILLIS = 60 * 60_000L
         const val LIMIT_MILLIS = 30 * 60_000L
-
-        private fun share(stage: AiStage): Int = when (stage) {
-            AiStage.READING -> 55
-            AiStage.COMPARING -> 70
-            AiStage.CHECKING -> 85
-            AiStage.WRITING -> 100
-        }
 
         private val running = ConcurrentHashMap<UUID, ReportAiRun>()
 

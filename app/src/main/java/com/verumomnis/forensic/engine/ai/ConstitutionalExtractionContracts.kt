@@ -187,6 +187,12 @@ data class ReviewResult(
 
 interface ConstitutionalAiModel {
     val modelId: String
+
+    /**
+     * False: the model reads and quotes single pages and is asked for no judgement. It compares no
+     * pages and does not [attack] what it found; the engine's own checks do the comparing.
+     */
+    val judges: Boolean get() = true
     fun extract(request: ExtractionRequest): ModelExtractionBatch
     fun attack(candidate: Candidate, request: ExtractionRequest): AntithesisResult
 }

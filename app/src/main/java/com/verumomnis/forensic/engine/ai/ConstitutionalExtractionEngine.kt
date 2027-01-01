@@ -167,7 +167,11 @@ object ConstitutionalExtractionEngine {
             { pair -> pair.second.request.window.page }
         ))
         val pairBudget = maxPairedComparisons.coerceAtLeast(0)
-        val chosenPairs = if (orderedPairs.size > pairBudget) {
+        val chosenPairs = if (!model.judges) {
+            if (orderedPairs.isNotEmpty()) warnings += "The on-device AI read each page on its own. Pages were compared with each other " +
+                "by the engine's own checks (the nine brains), not by the AI."
+            emptyList()
+        } else if (orderedPairs.size > pairBudget) {
             if (!noModel) warnings += "Paired comparison budget reached: $pairBudget of ${orderedPairs.size} eligible same-track " +
                 "window pairs were compared on device in this pass; uncompared pairs are disclosed here rather than dropped silently."
             orderedPairs.take(pairBudget)
@@ -248,7 +252,7 @@ object ConstitutionalExtractionEngine {
 
         // Contradictions are checked first: one the AI has not checked is held in the [I] register.
         val attacks = arrayOfNulls<AntithesisResult>(survivors.size)
-        survivors.indices.sortedBy { if (survivors[it].sideB != null) 0 else 1 }.forEachIndexed { done, index ->
+        (if (model.judges) survivors.indices.sortedBy { if (survivors[it].sideB != null) 0 else 1 } else emptyList()).forEachIndexed { done, index ->
             val candidate = survivors[index]
             if (!aiRun.mayStart(AiStage.CHECKING)) return@forEachIndexed
             aiRun.starting(AiStage.CHECKING, done, survivors.size, candidate.sideA.page)
@@ -282,7 +286,11 @@ object ConstitutionalExtractionEngine {
             val sideB = candidate.sideB
             val antithesis = attacks[index] ?: AntithesisResult(
                 verdict = "INSUFFICIENT",
-                reasons = listOf("The AI did not get to check this entry against its source. ${aiRun.endReason()}"),
+                reasons = listOf(
+                    if (model.judges) "The AI did not get to check this entry against its source. ${aiRun.endReason()}"
+                    else "The quotation was matched with the sealed page, character for character. Its label is the on-device AI's: " +
+                        "that AI is not asked to check itself."
+                ),
                 failure = "ANTITHESIS_NOT_RUN"
             )
             if (antithesis.rawResponseSha512.isNotBlank()) responseHashes += antithesis.rawResponseSha512

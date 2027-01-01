@@ -83,6 +83,26 @@ int main(int argc, char ** argv) {
     s->generate(prompts[4], cuts, 48, again);
     check(again == fresh, "after a stop the next answer is the same as from a fresh model");
 
+    // A filled-in form: fixed words, free words and a choice, the same from kept memory as from a fresh model.
+    const std::vector<std::string> options{"page 5 word 0", "page 5 word 5", "page 5 word 10 and more"};
+    auto form = [&](vo::Session & one, int & picked) {
+        std::string none, words;
+        bool ok = one.begin(prompts[4], cuts, 64, none) && one.add("{\"title\":\"") && one.write(6, words) && one.add("\",\"quote\":\"");
+        picked = ok ? one.choose(options) : -1;
+        ok = ok && one.add("\"}");
+        return ok ? words : std::string("failed");
+    };
+    int pickedKept = -1, pickedAgain = -1, pickedFresh = -1;
+    const std::string formKept = form(*kept, pickedKept), formAgain = form(*kept, pickedAgain);
+    const std::string formFresh = form(*open(), pickedFresh);
+    check(formKept != "failed" && formKept == formAgain && formKept == formFresh, "a form is filled the same every time");
+    check(pickedKept >= 0 && pickedKept == pickedAgain && pickedKept == pickedFresh, "and the same option is picked");
+    kept->generate(prompts[4], cuts, 48, again);
+    check(again == fresh, "an answer after a form is the same as from a fresh model");
+    kept->stop(true);
+    check(form(*kept, pickedKept) == "failed", "a stopped form says so");
+    kept->stop(false);
+
     // Saved on disk: a new start of the app reads only the page.
     const std::string keep = argc > 2 ? argv[2] : "core_test.memory";
     auto forgetFile = [&] { std::remove(keep.c_str()); std::remove((keep + ".index").c_str()); };

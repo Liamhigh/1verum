@@ -8,6 +8,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
@@ -162,6 +165,7 @@ class FontScaleAccessibilityUiTest {
         compose.onNodeWithText("Case ID: ${set.id}").fetchSemanticsNode()
         compose.onNodeWithText("Full source SHA-512: $hash").performScrollTo()
         compose.onRoot().captureRoboImage("${System.getProperty("java.io.tmpdir")}/verum-build-1verum/app/screenshots/font-scale-vault-130.png")
+        compose.onNodeWithTag(com.verumomnis.forensic.ui.VAULT_LIST_TAG).performScrollToNode(hasText("Empty Vault"))
         compose.onNodeWithText("Empty Vault").performClick()
         compose.onNodeWithText("Empty the vault?").fetchSemanticsNode()
         compose.onNodeWithText("Delete All").fetchSemanticsNode()

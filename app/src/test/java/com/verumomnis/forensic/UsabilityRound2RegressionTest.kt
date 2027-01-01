@@ -98,7 +98,7 @@ class UsabilityRound2RegressionTest {
         compose.waitForIdle()
         compose.onNodeWithText("Seal your first document", ignoreCase = true).assertIsDisplayed()
         // The pinned bottom "SEAL DOCUMENT" button is gone on an empty vault.
-        compose.onAllNodesWithText("SEAL DOCUMENT").assertCountEquals(0)
+        compose.onAllNodesWithText("Seal document", ignoreCase = true).assertCountEquals(0)
         // Only the TopBar banner remains.
         compose.onAllNodesWithContentDescription("VERUM OMNIS").assertCountEquals(1)
     }

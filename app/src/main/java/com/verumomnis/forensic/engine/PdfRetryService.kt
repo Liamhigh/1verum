@@ -185,7 +185,8 @@ class PdfRetryService(
             }.getOrNull()
         )), now = now, vault = vault, caseName = caseName, constitution = constitution,
             aiRun = com.verumomnis.forensic.work.ReportAiRun(
-                progress = { com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.progress() }
+                progress = { com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.progress() },
+                readsOnly = com.verumomnis.forensic.llm.Gemma3RuntimeProvider.runtime.fillsForms
             ))
         val findingsName = "ocr_retry_${attempt.id}_findings.json"
         val findingsFile = vault.storeFindingUnique(findingsName, FindingsJsonEmitter.emit(

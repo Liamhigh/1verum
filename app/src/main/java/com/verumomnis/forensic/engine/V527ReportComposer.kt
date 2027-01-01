@@ -150,12 +150,20 @@ object V527ReportComposer {
         val (limitLines, auditLines) = input.b2SummaryLines.map { shortTitle(it, docTitle) }.distinct().partition { "cap " in it }
         if (auditLines.isNotEmpty()) blocks += V527Block.Bullets(auditLines.take(14))
 
+        // The story of the record, by its own documents, and what each brain returned
+        val parts = RecordStory.parts(input.pageTexts)
+        if (parts.isNotEmpty()) blocks += RecordStoryReport.blocks(parts, input)
+
+        // What the AI read on single pages backs up the story. It is no contradiction, so it has no place in section 04.
+        val (readings, paired) = manifest?.findings.orEmpty().partition { it.candidate.sideB == null && it.candidate.classification != "E" }
+        if (readings.isNotEmpty()) blocks += RecordStoryReport.readings(readings.map { it.candidate }, ::sanitizeProse)
+
         // 03 Quorum, identity & chronology
         blocks += V527Block.Heading("03", "Corroboration Quorum, Chronology & Who Knew What When")
         blocks += V527Block.Paragraph(
             "Under v5.2.7 Principle 3, a contradiction is tagged [D] only where the documentary checks align (exact quote presence on the cited page, two separate passages, which may stand on one page or on two, the antithesis sentence and a completed antithesis review). Human review belongs to the release step. Items that do not meet these checks are kept as [I] context with reasons."
         )
-        val manifestFindings = manifest?.findings.orEmpty()
+        val manifestFindings = paired
         val promoted = mutableListOf<Pair<Finding, String>>()
         val heldContext = mutableListOf<Pair<Finding, String>>()
 
@@ -196,12 +204,7 @@ object V527ReportComposer {
         blocks += V527Block.Paragraph("Quorum status summary: ${promoted.size} contradiction entry/entries promoted to [D]; $contextCount context or re-tiered entry/entries retained in [I] with reasons.")
         val chronology = manifest?.chronology.orEmpty()
         if (chronology.isNotEmpty()) {
-            blocks += V527Block.Paragraph("Chronology (dated events in record order, each anchored):")
-            blocks += V527Block.Bullets(chronology.take(60).map { e ->
-                val dTitle = docTitle
-                val dt = e.dateText.cleanInline().ifBlank { "Not stated on PDF page: ${e.page}" }
-                "$dt — ${e.actor.cleanInline().ifBlank { "Not stated" }}: \"${e.quote.cleanInline()}\" (${dTitle}, PDF page: ${e.page})"
-            })
+            blocks += V527Block.Paragraph("Dated events the AI read, in record order. Each quotation was confirmed on its page:")
             blocks += V527Block.Table(
                 headers = listOf("Date", "Person", "What they said or knew [I]", "Anchor"),
                 rows = chronology.take(60).map { e ->
@@ -214,18 +217,18 @@ object V527ReportComposer {
                 },
                 weights = listOf(0.18f, 0.2f, 0.42f, 0.2f)
             )
-        } else {
-            val dated = DatedPassages.from(input.pageTexts)
-            if (dated.isNotEmpty()) {
-                val day = DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH)
-                blocks += V527Block.Paragraph("Chronology: what the record says under each date, in date order. Words in quotation marks are the document's own. Each entry gives every page it stands on.")
-                blocks += V527Block.Bullets(dated.take(MAX_DATED).map { e ->
-                    "${e.date.format(day)} — " + (if (e.quoted) "\"${e.text}\"" else e.text) + " (PDF page: ${e.pages.joinToString(", ")})"
-                }, verbatim = true)
-                if (dated.size > MAX_DATED) blocks += V527Block.Paragraph("${dated.size - MAX_DATED} later dated passage(s) are not printed here.")
-            } else {
-                blocks += V527Block.Paragraph("No date-explicit quotation survived anchored chronology extraction. Undated anchored statements are presented in context entries below with dates marked as Not stated.")
-            }
+        }
+        // The engine's own chronology is printed whether or not an AI ran: an AI reads some pages, this reads them all.
+        val dated = DatedPassages.from(input.pageTexts)
+        if (dated.isNotEmpty()) {
+            val day = DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH)
+            blocks += V527Block.Paragraph("Chronology: what the record says under each date, in date order. Words in quotation marks are the document's own. Each entry gives every page it stands on.")
+            blocks += V527Block.Bullets(dated.take(MAX_DATED).map { e ->
+                "${e.date.format(day)} — " + (if (e.quoted) "\"${e.text}\"" else e.text) + " (PDF page: ${e.pages.joinToString(", ")})"
+            }, verbatim = true)
+            if (dated.size > MAX_DATED) blocks += V527Block.Paragraph("${dated.size - MAX_DATED} later dated passage(s) are not printed here.")
+        } else if (chronology.isEmpty()) {
+            blocks += V527Block.Paragraph("No date-explicit quotation survived anchored chronology extraction. Undated anchored statements are presented in context entries below with dates marked as Not stated.")
         }
 
         // 04 Contradiction, omission & concealment
@@ -288,8 +291,8 @@ object V527ReportComposer {
             }
         }
 
-        val manifestIn = manifestFindings.size
-        val manifestOut = contextItems.size + promoted.size
+        val manifestIn = manifest?.findings.orEmpty().size
+        val manifestOut = readings.size + contextItems.size + promoted.size
         val countIn = manifestIn + enginePairs.size
         val countOut = manifestOut + enginePairs.size
         blocks += V527Block.Paragraph(
@@ -503,14 +506,19 @@ object V527ReportComposer {
         internal val keys: List<String>
     )
 
+    /** A lease that speaks of "access" to the forecourt or of sales "data" says nothing about these Acts. */
+    private val CYBER_WORDS = listOf(
+        "unauthorised access", "unauthorized access", "attempted access", "hacked", "hacking", "google account", "interception of data", "cybercrime", "cybercrimes"
+    )
+
     private val VERIFIED_STATUTES = listOf(
-        VerifiedStatute("UAE", "Federal Decree-Law 32/2021 (Commercial Companies), Arts 22, 84, 92(2) and 100", "Management standards, accountability, information and meeting protections", "Whether management and partner-information duties under these provisions bear on the anchored corporate record once native minutes and registry records are produced.", listOf("share", "director", "meeting", "moa")),
-        VerifiedStatute("UAE", "Federal Decree-Law 31/2021 (Crimes and Penalties), Art 451", "Fraudulent misrepresentation and deceptive conduct elements", "Whether representations and underlying transaction records raise any issue requiring criminal-jurisdiction assessment once native shipping and bank records are produced.", listOf("invoice", "payment", "fraud", "order")),
-        VerifiedStatute("UAE", "Federal Decree-Law 34/2021 (Cybercrimes)", "Protection of electronic systems and data", "Whether any documented electronic-data access or interference issue falls for assessment once native platform audit logs and device records are obtained.", listOf("access", "data", "archive", "email")),
-        VerifiedStatute("UAE", "Federal Decree-Law 42/2023 (Commercial Fraud)", "Commercial fraud provisions in trade transactions", "Whether invoicing or trade-representation evidence engages commercial-fraud screening once original trade documents are verified.", listOf("invoice", "contract", "trade", "goods")),
-        VerifiedStatute("South Africa", "Companies Act 71 of 2008, sections 76 and 163", "Standards of directors' conduct and relief from unfairly prejudicial conduct", "Whether the documented governance events bear on directors' conduct or relief provisions under South African company law once applicable entity jurisdiction is confirmed.", listOf("share", "director", "board", "meeting")),
-        VerifiedStatute("South Africa", "Electronic Communications and Transactions Act 25 of 2002 (ECTA), sections 11 to 13 and 22", "Legal recognition of data messages, electronic signatures and electronic agreements", "What evidentiary weight attaches to the electronic messages and electronic agreements after native metadata and authentication records are verified.", listOf("email", "whatsapp", "electronic", "signed")),
-        VerifiedStatute("South Africa", "Cybercrimes Act 19 of 2020", "Unlawful access, interception and interference with data", "Whether native logs and original message metadata establish any unauthorised data-access issue within South African jurisdiction.", listOf("access", "data", "archive", "screenshot"))
+        VerifiedStatute("UAE", "Federal Decree-Law 32/2021 (Commercial Companies), Arts 22, 84, 92(2) and 100", "Management standards, accountability, information and meeting protections", "Whether management and partner-information duties under these provisions bear on the anchored corporate record once native minutes and registry records are produced.", listOf("shareholder", "shareholders", "board of directors", "general meeting", "memorandum of association")),
+        VerifiedStatute("UAE", "Federal Decree-Law 31/2021 (Crimes and Penalties), Art 451", "Fraudulent misrepresentation and deceptive conduct elements", "Whether representations and underlying transaction records raise any issue requiring criminal-jurisdiction assessment once native shipping and bank records are produced.", listOf("misrepresentation", "fraud", "fraudulent", "deceived")),
+        VerifiedStatute("UAE", "Federal Decree-Law 34/2021 (Cybercrimes)", "Protection of electronic systems and data", "Whether any documented electronic-data access or interference issue falls for assessment once native platform audit logs and device records are obtained.", CYBER_WORDS),
+        VerifiedStatute("UAE", "Federal Decree-Law 42/2023 (Commercial Fraud)", "Commercial fraud provisions in trade transactions", "Whether invoicing or trade-representation evidence engages commercial-fraud screening once original trade documents are verified.", listOf("fraud", "counterfeit", "false invoice")),
+        VerifiedStatute("South Africa", "Companies Act 71 of 2008, sections 76 and 163", "Standards of directors' conduct and relief from unfairly prejudicial conduct", "Whether the documented governance events bear on directors' conduct or relief provisions under South African company law once applicable entity jurisdiction is confirmed.", listOf("shareholder", "shareholders", "board of directors", "general meeting", "memorandum of association")),
+        VerifiedStatute("South Africa", "Electronic Communications and Transactions Act 25 of 2002 (ECTA), sections 11 to 13 and 22", "Legal recognition of data messages, electronic signatures and electronic agreements", "What evidentiary weight attaches to the electronic messages and electronic agreements after native metadata and authentication records are verified.", listOf("email", "e-mail", "whatsapp", "electronic signature", "data message")),
+        VerifiedStatute("South Africa", "Cybercrimes Act 19 of 2020", "Unlawful access, interception and interference with data", "Whether native logs and original message metadata establish any unauthorised data-access issue within South African jurisdiction.", CYBER_WORDS)
     )
 
     /** The verified statute table rows, in the same order the V5.2.7 report lists them (no jurisdiction filter). */
@@ -529,8 +537,9 @@ object V527ReportComposer {
             }
         }.ifEmpty { all }
         return selected.map { s ->
-            val pages = pageTexts.filterValues { txt -> s.keys.any { k -> txt.contains(k, ignoreCase = true) } }.keys.sorted().take(8)
-            val pagesLabel = if (pages.isEmpty()) "Human review required (no keyword page anchor)" else pages.joinToString(", ") { "PDF page: $it" }
+            val words = rx("""\b(?:${s.keys.joinToString("|")})\b""", RegexOption.IGNORE_CASE)
+            val pages = pageTexts.filterValues(words::containsMatchIn).keys.sorted().take(8)
+            val pagesLabel = if (pages.isEmpty()) "No page matched by its words" else pages.joinToString(", ") { "PDF page: $it" }
             listOf(s.jurisdiction, s.provision, s.scope, pagesLabel, s.question)
         }
     }

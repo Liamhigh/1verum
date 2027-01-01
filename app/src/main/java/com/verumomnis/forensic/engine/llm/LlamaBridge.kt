@@ -41,6 +41,12 @@ internal object LlamaBridge {
      */
     external fun nativeGenerate(handle: Long, prompt: ByteArray, cuts: IntArray, maxTokens: Int): ByteArray?
 
+    /** Reads [prompt] for a form that [nativeAdd], [nativeWrite] and [nativeChoose] then fill in; see [AnswerForm]. */
+    external fun nativeBegin(handle: Long, prompt: ByteArray, cuts: IntArray, maxTokens: Int): Boolean
+    external fun nativeAdd(handle: Long, text: ByteArray): Boolean
+    external fun nativeWrite(handle: Long, maxTokens: Int): ByteArray?
+    external fun nativeChoose(handle: Long, options: Array<ByteArray>): Int
+
     /** The fields of [GenerationProgress], in order. */
     external fun nativeProgress(handle: Long): IntArray
 

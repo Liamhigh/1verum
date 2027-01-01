@@ -34,6 +34,11 @@ class LlamaCppGemma3Runtime private constructor(
     override fun generate(prompt: String, maxTokens: Int, cuts: List<Int>): String? =
         model.complete(prompt, maxTokens, cuts).takeIf { it.isNotBlank() }
 
+    override val fillsForms: Boolean get() = true
+
+    override fun <T> fill(prompt: String, maxTokens: Int, cuts: List<Int>, fill: (com.verumomnis.forensic.engine.llm.AnswerForm) -> T): T? =
+        model.fill(prompt, maxTokens, cuts, fill)
+
     override fun progress() = model.progress()
 
     override fun setStopped(stopped: Boolean) = model.setStopped(stopped)

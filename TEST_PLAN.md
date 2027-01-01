@@ -243,6 +243,8 @@
 | 6.6.16 | Standalone material findings | A WhatsApp-style statement needs no side B or contradiction; exact account/page anchors, one-context antithesis, guided narrative, and source-bound human review survive | PASS |
 | 6.6.17 | Standalone failure controls | Missing accounts and out-of-window standalone quotations reject before antithesis; strict JSON accepts omitted side B without accepting prose | PASS |
 | 6.6.18 | Paired-pass downgrade control | A comparison response omitting side B rejects at Gate A and never reaches one-context antithesis | PASS |
+| 6.6.19 | On-device AI form | Only passages that stand once on the page can be quoted; a name not in the quotation is not printed; no comparison, attack or prose is asked for | PASS |
+| 6.6.20 | Story of the record | Documents, parties, blank signatures, second copies and nine-brain returns, without an AI | PASS |
 
 ---
 

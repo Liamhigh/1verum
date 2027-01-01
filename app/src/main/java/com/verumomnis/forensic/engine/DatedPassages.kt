@@ -13,7 +13,9 @@ object DatedPassages {
     data class Entry(val date: LocalDate, val text: String, val pages: List<Int>, val quoted: Boolean)
 
     private const val MONTH = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
-    private val DAY_FIRST = Regex("""\b(\d{1,2})(?:st|nd|rd|th)?\s+$MONTH\.?,?\s+((?:19|20)\d{2})\b""", RegexOption.IGNORE_CASE)
+    /** "31st of July 2026", "11th day of December 2018"; a scan may space the small word out: "31st o f July". */
+    private const val OF = """(?:day\s+)?(?:o\s?f\s+)?"""
+    private val DAY_FIRST = Regex("""\b(\d{1,2})(?:\s?(?:st|nd|rd|th))?\s+$OF$MONTH\.?,?\s+((?:19|20)\d{2})\b""", RegexOption.IGNORE_CASE)
     private val MONTH_FIRST = Regex("""\b$MONTH\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+((?:19|20)\d{2})\b""", RegexOption.IGNORE_CASE)
     private val ISO = Regex("""\b((?:19|20)\d{2})[-/](\d{2})[-/](\d{2})\b""")
     private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")

@@ -187,6 +187,15 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-021: Words in Pictures Were Not Read Where the Page Had a Typed Line — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (recognition itself to be confirmed on the phone)
+- **Description of the faults:** A page was read by OCR only when its text layer held fewer than 30 characters. A case number printed at the foot of every page is longer than that, so scanned pages with such a footer were passed as read and the words in the scan never reached the engine; the report still said that the text of every page had been read. Chat screenshots on pages with typed text were missed the same way. Separately, the engine had no rule for a passage that says a thing never existed beside one that treats it as real.
+- **Fix description:** `PdfPagePictures` finds every picture a page draws and where it stands, with crop and rotation. A picture with no text standing on it is rendered by itself, at up to twice its own sharpness, and its words are added below the page's typed text, which is unchanged. Repeated headers and footers (`RepeatedLines`), watermarks, icons and small logos do not count. Pages stored in strips are joined, long screenshots are read in overlapping strips (`PictureStrips`), and the same picture is read once. A page whose picture could not be read is named, and the coverage is then not complete. `DeniedExistence` pairs "no such thing ever existed" with a passage that speaks of the thing as existing, where both name the same person or firm; reports of a claim, questions, conditions and proposals are left out. The signature under the next message is no longer taken for the sender of this one.
+- **Rule for new code:** never take the length of a page's text for proof that the page was read. A picture is the same picture only if its bytes are the same.
+- **Tests:** `PagePicturesTest`, `PdfPicturesInRealPdfTest`, `DeniedExistenceTest`
+- **Date resolved:** 2027-01-01
+
 ### BUG-020: Faults in the First Fast Report from a Phone — FIXED
 - **Severity:** HIGH
 - **Status:** FIXED

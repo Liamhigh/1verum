@@ -58,7 +58,7 @@ object EvidenceTextQuality {
                 .containsMatchIn(value)) return false
         if (rx("""^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:table of contents|contents|claim [ab]:|thesis:|antithesis:|synthesis:)""")
                 .containsMatchIn(value)) return false
-        return rx("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|stated|states|told|paid|received|signed|proceeded|fell|collapsed|completed|binding|available|owns|owned|purchased|acquired)\b""")
+        return rx("""\b(?:is|isn't|are|aren't|was|wasn't|were|weren't|has|have|had|did|didn't|does|doesn't|will|would|shall|must|can|cannot|can't|never|den(?:y|ies|ied)|refus(?:e|es|ed)|confirm(?:s|ed)?|admit(?:s|ted)?|said|stated|states|told|paid|received|signed|proceeded|fell|collapsed|completed|binding|available|owns|owned|purchased|acquired|exists?|existed)\b""")
             .containsMatchIn(value)
     }
 

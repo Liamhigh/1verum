@@ -170,6 +170,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                 } else 8
                 val detail = when {
                     progress.checkingTextLayer -> "Checking PDF text · page ${progress.page} of ${progress.totalPages}"
+                    progress.inProgress && progress.pictures -> "Reading the picture on page ${progress.page} of ${progress.totalPages} with on-device OCR"
                     progress.inProgress -> "Reading scanned page ${progress.page} of ${progress.totalPages} with on-device OCR"
                     progress.status == com.verumomnis.forensic.model.PageReadStatus.OCR -> "OCR page ${progress.page} done (${progress.page}/${progress.totalPages})"
                     progress.status == com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER -> "Page ${progress.page} read from PDF text (${progress.page}/${progress.totalPages})"
@@ -393,7 +394,7 @@ class ForensicReportWorker @JvmOverloads constructor(
             val zdtSast = java.time.ZonedDateTime.ofInstant(now, java.time.ZoneId.of("Africa/Johannesburg"))
             val dateLineV527 = zdtSast.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH)) + " (SAST, UTC+2)"
             val textLayerCount = effectiveCoverage.pages.count { it.textLayerChars > 0 || it.status == com.verumomnis.forensic.model.PageReadStatus.TEXT_LAYER }
-            val ocrCount = effectiveCoverage.pages.count { it.status == com.verumomnis.forensic.model.PageReadStatus.OCR }
+            val ocrCount = effectiveCoverage.pages.count { it.status == com.verumomnis.forensic.model.PageReadStatus.OCR || it.picturesRead > 0 }
             val unreadPages = effectiveCoverage.pages.filter { it.status == com.verumomnis.forensic.model.PageReadStatus.UNREAD || it.status == com.verumomnis.forensic.model.PageReadStatus.FAILED }.map { it.page }
             val jurText = com.verumomnis.forensic.engine.V527ReportComposer.jurisdictionsNamed(pageTextsMap.values)
             val v527Composed = com.verumomnis.forensic.engine.V527ReportComposer.build(

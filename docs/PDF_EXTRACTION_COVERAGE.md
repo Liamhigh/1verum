@@ -8,8 +8,10 @@ accurately transcribed.
 
 All recorded page numbers refer to the **original PDF**, starting at 1.
 
-- `TEXT_LAYER`: embedded text met the extraction threshold. It is not an
-  assurance that drawings, images, annotations, or all visible text were read.
+- `TEXT_LAYER`: embedded text met the extraction threshold. Pictures on the page
+  whose words are not in that text are read by OCR and their words added below it;
+  `picturesToRead`, `picturesRead` and `pictureTextChars` record this. It is not an
+  assurance that drawings, annotations, or all visible text were read.
 - `OCR`: the on-device recognizer returned nonblank text.
 - `UNREAD`: recognition ran but returned no text. This does not prove a page is
   blank.
@@ -19,8 +21,13 @@ All recorded page numbers refer to the **original PDF**, starting at 1.
   was exhausted. The original page remains in the coverage record.
 
 The default policy attempts OCR when the embedded text is blank or shorter than
-30 characters. Each PDF has a limit of **200 page attempts, including failed
-attempts**. Rendering targets 200 dpi, capped at 2600 pixels per dimension.
+30 characters. A header or footer repeated on at least three pages does not count
+as the text of a page that holds a picture. Each PDF has a limit of **200 page
+attempts, including failed attempts**, and a separate limit of 300 pages with typed
+text and pictures to read. A picture is left out when at least 40 letters stand on
+it, when it covers under 2% of the page, or when it is a background drawn on a tenth
+of the pages or more. A page with a picture that was not read makes the coverage
+incomplete and is named. Rendering targets 200 dpi, capped at 2600 pixels per dimension.
 Recognition may omit or misread handwriting, tables, images, low-resolution
 scans, unsupported scripts, or other content. Manual review is necessary even
 when every page returned text.

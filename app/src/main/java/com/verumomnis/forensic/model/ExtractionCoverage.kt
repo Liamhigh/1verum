@@ -30,8 +30,21 @@ data class PageExtraction(
     val ocrAttempted: Boolean = false,
     val textLayerFailed: Boolean = false,
     /** Exact extracted text for this original page; null for legacy coverage records. */
-    val extractedText: String? = null
-)
+    val extractedText: String? = null,
+    /** Pictures on this page whose words are not in the text layer, and how many of them were read. */
+    val picturesToRead: Int = 0,
+    val picturesRead: Int = 0,
+    /** Letters at the end of [extractedText] that came from those pictures. */
+    val pictureTextChars: Int = 0
+) {
+    val picturesUnread: Int get() = (picturesToRead - picturesRead).coerceAtLeast(0)
+
+    val textSource: String get() = when (status) {
+        PageReadStatus.TEXT_LAYER -> if (pictureTextChars > 0) "Embedded PDF text, and on-device OCR of the pictures" else "Embedded PDF text"
+        PageReadStatus.OCR -> "On-device OCR"
+        else -> "No extracted text saved"
+    }
+}
 
 @Serializable
 data class PdfExtractionCoverage(
@@ -48,7 +61,7 @@ data class PdfExtractionCoverage(
     }
 
     val incomplete: Boolean get() = documentFailure != null || totalPages == null || totalPages == 0 ||
-        pages.size != totalPages || pages.any { it.status !in setOf(PageReadStatus.TEXT_LAYER, PageReadStatus.OCR) }
+        pages.size != totalPages || pages.any { it.status !in setOf(PageReadStatus.TEXT_LAYER, PageReadStatus.OCR) || it.picturesUnread > 0 }
 
     fun summary(): String = buildString {
         retryAttempt?.let {
@@ -72,10 +85,14 @@ data class PdfExtractionCoverage(
         append("unread: ${pages.count { it.status == PageReadStatus.UNREAD }}; ")
         append("failed: ${pages.count { it.status == PageReadStatus.FAILED }}; ")
         append("deliberately skipped: ${pages.count { it.status == PageReadStatus.SKIPPED }}. ")
+        val picturePages = pages.filter { it.status == PageReadStatus.TEXT_LAYER && it.picturesRead > 0 }
+        if (picturePages.isNotEmpty()) append("Pictures on ${picturePages.size} page(s) with typed text were also read by OCR. ")
+        val unreadPictures = pages.filter { it.status == PageReadStatus.TEXT_LAYER && it.picturesUnread > 0 }.map { it.page }
+        if (unreadPictures.isNotEmpty()) append("The typed text was read, but a picture was not, on page(s) ${unreadPictures.joinToString(", ")}. ")
         documentFailure?.let { append("$it. ") }
         if (incomplete) append("Unread, failed, skipped or unknown pages were not fully analysed. A zero-indicator result is not a clean-content assurance. ")
         append("Results apply only to extracted text. OCR can omit or misread text, handwriting, tables and images; it is not proof of completeness or accuracy. ")
-        append("OCR is attempted below $thinPageChars text-layer characters, at up to 200 dpi with a 2600-pixel dimension cap, and at most $ocrPageLimit page attempts per document (including failures). Review original pages manually.")
+        append("OCR is attempted below $thinPageChars text-layer characters, repeated headers and footers not counted, and for each picture whose words are not in the text, at up to 200 dpi with a 2600-pixel dimension cap, and at most $ocrPageLimit page attempts per document (including failures). Review original pages manually.")
     }
 }
 

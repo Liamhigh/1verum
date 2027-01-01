@@ -331,11 +331,18 @@ object NineBrainEngine {
         it.evidenceId == evidenceId || it.evidenceId == source || it.fileName == source
     }
 
+    private fun holdsWords(text: String, quote: String): Boolean =
+        text.replace(rx("\\s+"), " ").contains(quote.replace(rx("\\s+"), " ").trim())
+
     private fun anchorClaim(
         claim: com.verumomnis.forensic.model.ContradictionClaim,
         documents: List<EvidenceDocument>,
         lines: MutableMap<EvidenceDocument, List<SourceLine>>
     ): com.verumomnis.forensic.model.ContradictionClaim {
+        // A detector that read the page itself gives the page; keep it where that page holds the words.
+        val own = documents.firstOrNull { it.evidenceId == claim.evidenceId }
+        if (claim.page > 0 && claim.line > 0 && own?.extractionCoverage?.pages?.firstOrNull { it.page == claim.page }
+                ?.extractedText?.let { holdsWords(it, claim.text) } == true) return claim
         val preferred = documentsForSource(claim.source, claim.evidenceId, documents)
         val candidates = if (preferred != null) listOf(preferred) else documents
         val normalizedQuote = claim.text.replace(rx("\\s+"), " ").trim()

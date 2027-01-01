@@ -11,7 +11,6 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 
 /**
@@ -45,6 +44,12 @@ class PdfOcrExtractor(
         const val DEFAULT_THIN_PAGE_CHARS: Int = 30
         /** Worst-case bound on how many image-only pages get OCR'd per document. */
         const val DEFAULT_MAX_OCR_PAGES: Int = 200
+        /** Separate bound for pages that have typed text and a picture with words of its own. */
+        const val DEFAULT_MAX_PICTURE_PAGES: Int = 300
+        /** A long screenshot is read in overlapping strips. */
+        private const val STRIP_PX: Int = 2400
+        private const val STRIP_OVERLAP_PX: Int = 240
+        private const val MAX_STRIPS: Int = 12
         /** Rasterisation resolution for OCR — 200 dpi balances accuracy and memory. */
         private const val RENDER_DPI: Float = 200f
         /** PDF user-space is 72 units/inch; scale = dpi / 72. */
@@ -96,9 +101,12 @@ class PdfOcrExtractor(
         // 1. Per-page text-layer extraction with PDFBox.
         val pageText = mutableListOf<String?>()
         var pageCountKnown = false
+        val pictures = mutableListOf<List<PictureArea>>()
+        val pictureKeys = java.util.IdentityHashMap<com.tom_roush.pdfbox.cos.COSStream, String>()
+        val placed = mutableListOf<List<PlacedLine>>()
         try {
             PDDocument.load(file).use { doc ->
-                val stripper = PDFTextStripper()
+                val stripper = PlacedTextStripper()
                 val n = doc.numberOfPages
                 pageCountKnown = true
                 for (i in 1..n) {
@@ -106,6 +114,8 @@ class PdfOcrExtractor(
                     stripper.endPage = i
                     // A broken page must not truncate the page list or hide later pages.
                     pageText.add(try { stripper.getText(doc).orEmpty().trim() } catch (_: Exception) { null })
+                    placed.add(stripper.takeLines())
+                    pictures.add(PdfPagePictures.on(doc.getPage(i - 1), pictureKeys))
                     onPageProgress(PdfPageProgress(
                         i, n,
                         if (EvidenceTextQuality.hasSubstantiveTextLayer(pageText.last(), thinPageChars))
@@ -122,7 +132,10 @@ class PdfOcrExtractor(
             // If parsing fails before the count is known, the renderer may recover it.
         }
 
-        return extractPdfPages(pageText, pageCountKnown, thinPageChars, maxOcrPages, onPageProgress) {
+        return extractPdfPages(
+            pageText, pageCountKnown, thinPageChars, maxOcrPages, onPageProgress,
+            pictures = PdfPagePictures.toRead(pictures, placed)
+        ) {
             ocrSource?.invoke(file) ?: openDeviceOcr(file)
         }.also { result ->
             lastOcrPageCount = result.coverage.pages.count { it.status == com.verumomnis.forensic.model.PageReadStatus.OCR }
@@ -144,6 +157,8 @@ class PdfOcrExtractor(
             return object : PdfOcrPages {
                 override val pageCount: Int get() = pdfRenderer.pageCount
                 override fun recognise(index: Int): String = renderPageAndRecognise(pdfRenderer, index, textRecognizer)
+                override fun recognisePicture(index: Int, picture: PictureArea): String =
+                    renderPictureAndRecognise(pdfRenderer, index, picture, textRecognizer)
                 override fun close() {
                     try { pdfRenderer.close() } finally {
                         try { descriptor.close() } finally { textRecognizer.close() }
@@ -189,6 +204,39 @@ class PdfOcrExtractor(
             } finally {
                 bmp.recycle()
             }
+        } finally {
+            page.close()
+        }
+    }
+
+    /**
+     * Renders only the part of the page the picture covers, at up to twice its own sharpness, so the
+     * small letters of a chat screenshot are large enough to be recognised.
+     */
+    private fun renderPictureAndRecognise(
+        renderer: PdfRenderer, index: Int, picture: PictureArea, recognizer: com.google.mlkit.vision.text.TextRecognizer
+    ): String {
+        val page = renderer.openPage(index)
+        try {
+            val plan = PictureStrips.plan(
+                shownWidth = (picture.right - picture.left) * page.width, shownHeight = (picture.bottom - picture.top) * page.height,
+                pixelWidth = picture.pixelWidth, maxSide = MAX_RENDER_DIMENSION_PX, leastScale = RENDER_DPI / PDF_POINTS_PER_INCH,
+                tall = PictureArea.LONG, strip = STRIP_PX, overlap = STRIP_OVERLAP_PX, maxStrips = MAX_STRIPS
+            )
+            return PictureStrips.join(plan.strips.map { strip ->
+                val bitmap = Bitmap.createBitmap(plan.width, strip.height, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(Color.WHITE)
+                    val place = android.graphics.Matrix().apply {
+                        setScale(plan.scale, plan.scale)
+                        postTranslate(-picture.left * page.width * plan.scale, -picture.top * page.height * plan.scale - strip.top)
+                    }
+                    page.render(bitmap, null, place, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0))).text.trim()
+                } finally {
+                    bitmap.recycle()
+                }
+            })
         } finally {
             page.close()
         }

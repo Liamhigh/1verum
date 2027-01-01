@@ -68,7 +68,7 @@ object DatedPassages {
         HEADER.containsMatchIn(line) || ADDRESS.containsMatchIn(line) || BULLET.containsMatchIn(line) || REPLY_LINE.containsMatchIn(line)
 
     /** Whole sentences with the line each starts on; a line that fills the page's width runs on into the next. */
-    private fun sentences(lines: List<String>): List<Pair<Int, String>> {
+    internal fun sentences(lines: List<String>): List<Pair<Int, String>> {
         val width = lines.maxOfOrNull { it.length } ?: 0
         val out = mutableListOf<Pair<Int, String>>()
         var index = 0

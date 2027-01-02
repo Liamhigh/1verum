@@ -45,8 +45,8 @@ android {
         applicationId = "com.verumomnis.forensic"
         minSdk = 29
         targetSdk = 34
-        versionCode = 14
-        versionName = "5.2.21"
+        versionCode = 15
+        versionName = "5.2.22"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

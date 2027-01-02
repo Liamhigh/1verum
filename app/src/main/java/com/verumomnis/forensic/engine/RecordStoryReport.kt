@@ -13,7 +13,8 @@ internal object RecordStoryReport {
     private const val MOST_SIGNINGS = 6
     private const val MOST_TONE = 12
 
-    fun blocks(parts: List<Part>, input: V527ReportInput): List<V527Block> = story(parts) + brains(parts, input)
+    fun blocks(parts: List<Part>, input: V527ReportInput): List<V527Block> =
+        story(parts, input.signing?.places.orEmpty().map { it.page }.toSet()) + brains(parts, input)
 
     /** The passages the AI picked out on the pages it read, in the words of the page. */
     fun readings(entries: List<Candidate>, label: (String) -> String): List<V527Block> = listOf(
@@ -32,7 +33,7 @@ internal object RecordStoryReport {
 
     private fun quoted(passage: RecordStory.Passage) = "\"${passage.text}\" (PDF page: ${passage.page})"
 
-    private fun story(parts: List<Part>): List<V527Block> = buildList {
+    private fun story(parts: List<Part>, lookedAt: Set<Int>): List<V527Block> = buildList {
         add(V527Block.Heading("02A", "The Story of the Sealed Record, Document by Document"))
         add(V527Block.Paragraph(
             "The sealed bundle is the record. It holds ${parts.size} document(s), given here in the order they are bound. Words in quotation marks are the document's own, each with its page. " +
@@ -56,10 +57,11 @@ internal object RecordStoryReport {
                 lines += part.passages.map(::quoted)
             }
             lines += part.signing.take(MOST_SIGNINGS).map { line ->
+                val hand = if (line.page in lookedAt) "What the picture of the page shows there is in section 02D" else "Handwriting is not read by the engine: look at the page"
                 "Signing: " + quoted(line) + when {
                     RecordStory.isBlank(line) ->
-                        ". Nothing typed was read beside it. Handwriting is not read by the engine: look at the page"
-                    RecordStory.hasNoDay(line) -> ". No day was read in it. Handwriting is not read by the engine: look at the page"
+                        ". Nothing typed was read beside it. $hand"
+                    RecordStory.hasNoDay(line) -> ". No day was read in it. $hand"
                     else -> ""
                 }
             }

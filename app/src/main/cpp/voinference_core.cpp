@@ -8,6 +8,9 @@
 
 #include <unistd.h>
 
+#include "mtmd.h"
+#include "mtmd-helper.h"
+
 namespace vo {
 
 namespace {
@@ -125,6 +128,7 @@ Session * Session::load(const std::string & path, int32_t nCtx, int32_t nGpuLaye
 }
 
 Session::~Session() {
+    closePictures();
     if (ctx_ != nullptr) llama_free(ctx_);
     if (model_ != nullptr) llama_model_free(model_);
 }
@@ -402,6 +406,81 @@ bool Session::begin(const std::string & prompt, const std::vector<size_t> & cuts
         return false;
     }
     used_ = static_cast<int32_t>(tokens.size());
+    filling_ = true;
+    return true;
+}
+
+bool Session::openPictures(const std::string & path, std::string & error) {
+    if (pictures_ != nullptr) return true;
+    // It lists every part of its file otherwise.
+    const auto errorsOnly = [](ggml_log_level level, const char * text, void *) {
+        if (level == GGML_LOG_LEVEL_ERROR) std::fputs(text, stderr);
+    };
+    mtmd_log_set(errorsOnly, nullptr);
+    mtmd_helper_log_set(errorsOnly, nullptr);
+    mtmd_context_params params = mtmd_context_params_default();
+    params.use_gpu = false;
+    params.print_timings = false;
+    params.warmup = false;
+    params.n_threads = llama_n_threads(ctx_);
+    pictures_ = mtmd_init_from_file(path.c_str(), model_, params);
+    if (pictures_ != nullptr && mtmd_support_vision(pictures_)) return true;
+    closePictures();
+    error = "the part that reads pictures could not be loaded.";
+    return false;
+}
+
+void Session::closePictures() {
+    if (pictures_ != nullptr) mtmd_free(pictures_);
+    pictures_ = nullptr;
+}
+
+bool Session::look(const uint8_t * rgb, uint32_t width, uint32_t height, const std::string & question, int32_t maxTokens,
+                   std::string & error) {
+    error.clear();
+    filling_ = false;
+    if (pictures_ == nullptr || rgb == nullptr || width == 0 || height == 0) {
+        error = "there is no picture to read, or the part that reads pictures is not loaded.";
+        return false;
+    }
+    promptTokensRead.store(0);
+    promptTokensTotal.store(0);
+    promptTokensKept.store(0);
+    tokensWritten.store(0);
+    // A picture is never built on memory of anything else.
+    forget();
+
+    size_t promptAt = 0;
+    const std::string text = applyChatTemplate(mtmd_default_marker() + question, promptAt);
+    mtmd_input_text input{};
+    input.text = text.c_str();
+    input.text_len = text.size();
+    input.add_special = true;
+    input.parse_special = true;
+    const mtmd::bitmap_ptr picture(mtmd_bitmap_init(width, height, rgb));
+    const mtmd::input_chunks_ptr chunks(mtmd_input_chunks_init());
+    const mtmd_bitmap * all[] = {picture.get()};
+    if (mtmd_tokenize(pictures_, chunks.get(), &input, all, 1) != 0) {
+        error = "the picture could not be prepared.";
+        return false;
+    }
+    const size_t total = mtmd_helper_get_n_tokens(chunks.get());
+    if (total + static_cast<size_t>(std::max(maxTokens, 0)) >= llama_n_ctx(ctx_)) {
+        error = "picture + requested output exceeds the model's context window.";
+        return false;
+    }
+    promptTokensTotal.store(static_cast<int32_t>(total));
+    llama_pos end = 0;
+    const int32_t failed = stopped() ? 1 : mtmd_helper_eval_chunks(
+            pictures_, ctx_, chunks.get(), 0, 0, static_cast<int32_t>(llama_n_batch(ctx_)), /*logits_last=*/true, &end);
+    if (failed != 0 || stopped()) {
+        forget();
+        error = stopped() ? "stopped." : "the picture could not be read.";
+        return false;
+    }
+    llama_synchronize(ctx_);
+    promptTokensRead.store(static_cast<int32_t>(total));
+    used_ = static_cast<int32_t>(end);
     filling_ = true;
     return true;
 }

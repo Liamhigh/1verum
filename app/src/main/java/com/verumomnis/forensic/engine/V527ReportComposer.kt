@@ -50,6 +50,8 @@ data class V527ReportInput(
     val integrityIndicators: List<String> = emptyList(),
     val b2SummaryLines: List<String> = emptyList(),
     val pageTexts: Map<Int, String> = emptyMap(),
+    /** What stands at the signing places, from the pictures of the pages. Null: they were not looked at. */
+    val signing: SigningReadings? = null,
     val constitutional: ConstitutionalExtractionResult? = null,
     val legacyFindings: ForensicFindings? = null,
     val sourceSealId: String? = null,
@@ -157,6 +159,8 @@ object V527ReportComposer {
         // What the AI read on single pages backs up the story. It is no contradiction, so it has no place in section 04.
         val (readings, paired) = manifest?.findings.orEmpty().partition { it.candidate.sideB == null && it.candidate.classification != "E" }
         if (readings.isNotEmpty()) blocks += RecordStoryReport.readings(readings.map { it.candidate }, ::sanitizeProse)
+
+        input.signing?.takeIf { it.places.isNotEmpty() || it.notLookedAt.isNotEmpty() || it.noneFound.isNotEmpty() }?.let { blocks += SigningPlacesReport.blocks(it) }
 
         // 03 Quorum, identity & chronology
         blocks += V527Block.Heading("03", "Corroboration Quorum, Chronology & Who Knew What When")

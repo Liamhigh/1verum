@@ -10,6 +10,8 @@
 
 #include "llama.h"
 
+struct mtmd_context;
+
 namespace vo {
 
 /**
@@ -55,6 +57,16 @@ public:
     /** The number of the option, or -1. */
     int32_t choose(const std::vector<std::string> & options);
 
+    /**
+     * Pictures. [openPictures] loads the part of the model that sees ([path], its own file) and
+     * [closePictures] frees it. [look] reads a picture ([rgb]: three bytes a point, row by row) and the
+     * question after it; then [write] and [choose] take the answer, as in a form. Nothing of a picture is
+     * left for the next call, and the kept governing text is read back from its file when it is needed.
+     */
+    bool openPictures(const std::string & path, std::string & error);
+    void closePictures();
+    bool look(const uint8_t * rgb, uint32_t width, uint32_t height, const std::string & question, int32_t maxTokens, std::string & error);
+
     /** Ends the running call, and every later one, until it is set back to false. */
     void stop(bool value) { stopped_.store(value); }
     bool stopped() const { return stopped_.load(); }
@@ -92,6 +104,7 @@ private:
     llama_model * model_ = nullptr;
     llama_context * ctx_ = nullptr;
     const llama_vocab * vocab_ = nullptr;
+    mtmd_context * pictures_ = nullptr;
     const char * chatTemplate_ = nullptr;  // owned by the model
     std::vector<llama_token> kept_;
     std::vector<Checkpoint> checkpoints_;

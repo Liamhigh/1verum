@@ -153,6 +153,28 @@ int main(int argc, char ** argv) {
     { auto one = std::unique_ptr<vo::Session>(vo::Session::load(argv[1], 24576, 0, error, "/no/such/folder/x"));
       one->generate(longPrompt(3), longCuts, 48, third); check(third == plain, "no room to save: it still answers"); }
 
+    // Pictures: a page with a thick black bar across it, and an empty one.
+    if (argc > 3) {
+        constexpr uint32_t side = 384;
+        std::vector<uint8_t> empty(side * side * 3, 255), bar = empty;
+        std::fill(bar.begin() + side * 150 * 3, bar.begin() + side * 230 * 3, 0);
+        const std::string question = "Is there a thick black bar in this picture? Answer with one word: Yes or No.";
+        std::string e, before, later;
+        check(!s->look(bar.data(), side, side, question, 16, e), "without the part that sees, no picture is read");
+        check(!s->openPictures("/no/such/file", e) && !e.empty(), "a missing file is refused");
+        s->generate(prompts[4], cuts, 48, before);
+        check(s->openPictures(argv[3], e), "the part that sees is loaded");
+        auto answer = [&](const std::vector<uint8_t> & rgb) { return s->look(rgb.data(), side, side, question, 16, e) ? s->choose({"Yes", "No"}) : -1; };
+        check(answer(bar) == 0 && answer(empty) == 1 && answer(bar) == 0, "the answer follows the picture, and is the same again");
+        s->generate(prompts[4], cuts, 48, later);
+        check(later == before && before == fresh, "an answer after a picture is the same as before it");
+        s->stop(true);
+        check(answer(bar) == -1 && e == "stopped.", "a stopped picture says so");
+        s->stop(false);
+        s->closePictures();
+        check(answer(bar) == -1, "once closed, no picture is read");
+    }
+
     std::string tooLong, longText;
     while (longText.size() < 200000) longText += rules;
     check(!s->generate(longText, {}, 4000, tooLong), "a prompt that cannot fit is refused");

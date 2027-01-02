@@ -5,7 +5,7 @@ import android.net.ConnectivityManager
 import java.util.Locale
 
 /**
- * Decides whether the on-device AI model (about 1 GB) may be downloaded now.
+ * Decides whether the on-device AI model (about 1.3 GB) may be downloaded now.
  *
  * It downloads by itself on Wi-Fi. On a connection the phone counts as mobile data
  * it waits until the person says yes, and that yes ends when the model is in place.

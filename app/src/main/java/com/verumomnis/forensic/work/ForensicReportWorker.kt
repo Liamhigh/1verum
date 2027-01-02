@@ -18,8 +18,13 @@ import com.verumomnis.forensic.R
 import com.verumomnis.forensic.engine.EvidenceDocument
 import com.verumomnis.forensic.engine.FindingsJsonEmitter
 import com.verumomnis.forensic.engine.ForensicService
+import com.verumomnis.forensic.engine.PageSight
 import com.verumomnis.forensic.engine.PdfOcrExtractor
+import com.verumomnis.forensic.engine.PdfPageSight
 import com.verumomnis.forensic.engine.ReportGenerator
+import com.verumomnis.forensic.engine.SigningPlaceReader
+import com.verumomnis.forensic.engine.SigningPlaces
+import com.verumomnis.forensic.engine.SigningReadings
 import com.verumomnis.forensic.identity.IdentityService
 import com.verumomnis.forensic.model.GpsRecord
 import com.verumomnis.forensic.pdf.SealedPdfExporter
@@ -43,7 +48,7 @@ import java.time.Instant
  * The source remains in the encrypted evidence vault; only its fingerprint and
  * non-secret link metadata are stored in WorkManager's input database.
  */
-class ForensicReportWorker @JvmOverloads constructor(
+class ForensicReportWorker @JvmOverloads internal constructor(
     context: Context,
     params: WorkerParameters,
     private val vault: EvidenceVault = EvidenceVault(context),
@@ -56,7 +61,8 @@ class ForensicReportWorker @JvmOverloads constructor(
         { hash -> com.verumomnis.forensic.blockchain.OpenTimestampsService.anchor(hash) },
     private val ensureAiModel: suspend (Context) -> com.verumomnis.forensic.engine.llm.ModelProvisionOutcome =
         { ctx -> com.verumomnis.forensic.engine.llm.ModelAutoProvisioner.ensureForReport(ctx) },
-    private val aiLimitMillis: Long = ReportAiRun.LIMIT_MILLIS
+    private val aiLimitMillis: Long = ReportAiRun.LIMIT_MILLIS,
+    private val openPages: (File) -> PageSight = { PdfPageSight(it) }
 ) : CoroutineWorker(context, params) {
     companion object {
         const val INPUT_SOURCE_SHA512 = "source_sha512"
@@ -313,6 +319,10 @@ class ForensicReportWorker @JvmOverloads constructor(
                 sealId = linkForReport.sealId,
                 hasOtsReceipt = com.verumomnis.forensic.seal.AnchorWording.hasReceipt(linkForReport.timestampSubmission, linkForReport.timestampProofPath)
             )
+            val pageTextsMap = effectiveCoverage.pages.mapNotNull { pe ->
+                pe.extractedText?.takeIf { it.isNotBlank() }?.let { pe.page to it }
+            }.toMap()
+            val signing = readSigningPlaces(sourceFile, pageTextsMap, runtime, aiRun)
             var analysisStep = 0
             val scan = withAi(aiRun) {
                 ForensicService.scan(
@@ -388,9 +398,6 @@ class ForensicReportWorker @JvmOverloads constructor(
             // composed from the v3-4 extraction manifest, B2 visual/OCR/structural audit and v5.2.7
             // integrity detectors, acceptance-verified (T1–T14) and VO-SEAL2 sealed.
             publish("Writing report", "Composing and sealing v5.2.7 forensic report PDF", 87)
-            val pageTextsMap = effectiveCoverage.pages.mapNotNull { pe ->
-                pe.extractedText?.takeIf { it.isNotBlank() }?.let { pe.page to it }
-            }.toMap()
             val v527SealId = "VO-" + com.verumomnis.forensic.crypto.Sha512.hash("v527-${sha512}-${now.toEpochMilli()}").take(12).uppercase()
             val zdtSast = java.time.ZonedDateTime.ofInstant(now, java.time.ZoneId.of("Africa/Johannesburg"))
             val dateLineV527 = zdtSast.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH)) + " (SAST, UTC+2)"
@@ -420,6 +427,7 @@ class ForensicReportWorker @JvmOverloads constructor(
                     integrityIndicators = visual?.signals ?: document.visualForensicSignals,
                     b2SummaryLines = visual?.summaryLines ?: scan.b2VisualSummary,
                     pageTexts = pageTextsMap,
+                    signing = signing,
                     constitutional = scan.constitutionalAiResult ?: scan.protocolExtractionResult,
                     legacyFindings = scan.findings,
                     sourceSealId = linkForReport.sealId,
@@ -564,6 +572,34 @@ class ForensicReportWorker @JvmOverloads constructor(
             withContext(NonCancellable) { watcher.join() }
             run.release()
             ReportAiRun.unregister(id)
+        }
+    }
+
+    /**
+     * The engine looks at the picture of each page that is to be signed or dated; the AI, where there is one, looks
+     * after it. A page that cannot be opened is named in the report, and never stops it.
+     */
+    private suspend fun readSigningPlaces(
+        source: File, pageTexts: Map<Int, String>, runtime: com.verumomnis.forensic.llm.Gemma3Runtime, aiRun: ReportAiRun
+    ): SigningReadings? = withContext(Dispatchers.IO) {
+        val pages = SigningPlaces.pages(pageTexts)
+        if (pages.isEmpty()) return@withContext null
+        var reader: SigningPlaceReader? = null
+        try {
+            openPages(source).use { sight ->
+                val looking = SigningPlaceReader(sight) { page, of ->
+                    if (isStopped) throw CancellationException("Report work was stopped.")
+                    publish(STAGE_ANALYSING, "Looking at the signing places · page $page of $of", 73)
+                }
+                val measured = looking.measure(pageTexts)
+                reader = looking
+                if (!runtime.isAvailable()) measured else withAi(aiRun) { looking.look(runtime, aiRun) }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("ForensicReportWorker", "The signing places could not be looked at", error)
+            reader?.readings() ?: SigningReadings(emptyList(), notLookedAt = pages)
         }
     }
 

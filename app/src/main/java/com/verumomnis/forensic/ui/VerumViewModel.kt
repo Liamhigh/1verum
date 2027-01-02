@@ -439,7 +439,7 @@ class VerumViewModel(
                 if (llm.name in _state.value.modelsLoaded) continue
                 // Whichever variant is on disk — the slot may hold either size.
                 val spec = ModelCatalog.variantsForName(llm.name)
-                    .firstOrNull { modelDownloadManager.isVerified(it) } ?: continue
+                    .firstOrNull { modelDownloadManager.isComplete(it) } ?: continue
                 val loaded = SharedModelHolder.getOrLoad(modelDownloadManager.modelFile(spec), nCtx = 24576) ?: continue
                 if (!SettingsRepository(getApplication()).phoneAiEnabled) {
                     SharedModelHolder.unload() // switched off while it was loading
@@ -4074,7 +4074,7 @@ class VerumViewModel(
                 } else {
                     vaultStanding() + " You can still talk to me. Ask about the Constitution, how sealing and verification " +
                         "work, or say 'deep research' for external case research." +
-                        if (_state.value.phoneAiEnabled || _state.value.models.isEmpty()) "" else " For a free conversation, turn on the AI on this phone in Settings (about 1 GB)."
+                        if (_state.value.phoneAiEnabled || _state.value.models.isEmpty()) "" else " For a free conversation, turn on the AI on this phone in Settings (about 1.3 GB)."
                 }
             }
         }

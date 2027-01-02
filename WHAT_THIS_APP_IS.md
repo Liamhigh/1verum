@@ -147,7 +147,7 @@ Verum Omnis uses one loaded GGUF instance via llama.cpp for Fifth Edition extrac
 
 | Choice | Artifact | Exact size | Position |
 |--------|----------|------------|----------|
-| **LFM3 1.7B QAD Q4_0** | `LFM3-1.7B-QAD-Q4_0.gguf` | 1,049,615,680 bytes | Technical first choice; license acceptance required |
+| **LFM3-VL 2B Q4_0** | Text model and picture part | 1,049,615,648 and 203,031,872 bytes | Technical first choice; also looks at signing places; license acceptance required |
 | **MiniCPM5 2B Q4_K_M** | `MiniCPM5-2B-Q4_K_M.gguf` | 1,561,318,368 bytes | Apache-2.0 alternative |
 
 URL, exact byte size, and SHA-256 are pinned. The runtime uses a 16,384-token context and a native batch bounded to 512. It uses the model's embedded GGUF chat template rather than forcing a Gemma template onto LFM3.
@@ -352,7 +352,7 @@ These categories are hard-coded. Do NOT add or remove them:
 | Component | Library |
 |-----------|---------|
 | LLM inference | llama.cpp b11960 (JNI bridge), 16K context, native batch ≤512 |
-| Shared extraction/report/chat | LFM3 1.7B QAD Q4_0 (technical first choice) |
+| Shared extraction/report/chat | LFM3-VL 2B Q4_0 (technical first choice) |
 | Permissive alternative | MiniCPM5 2B Q4_K_M (Apache-2.0) |
 | Below 4GB RAM | Deterministic-only; no downloadable LLM |
 | Audio transcription | Whisper.cpp (offline, deterministic) |

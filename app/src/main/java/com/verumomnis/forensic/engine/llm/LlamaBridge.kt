@@ -47,6 +47,13 @@ internal object LlamaBridge {
     external fun nativeWrite(handle: Long, maxTokens: Int): ByteArray?
     external fun nativeChoose(handle: Long, options: Array<ByteArray>): Int
 
+    /** Loads the part of the model that sees pictures, from its own file; [nativeClosePictures] frees it. */
+    external fun nativeOpenPictures(handle: Long, path: ByteArray): Boolean
+    external fun nativeClosePictures(handle: Long)
+
+    /** Reads a picture ([rgb]: three bytes a point) and the question after it; the answer is then taken as from a form. */
+    external fun nativeLook(handle: Long, rgb: ByteArray, width: Int, height: Int, question: ByteArray, maxTokens: Int): Boolean
+
     /** The fields of [GenerationProgress], in order. */
     external fun nativeProgress(handle: Long): IntArray
 

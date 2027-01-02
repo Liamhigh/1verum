@@ -129,6 +129,7 @@ object ModelAutoProvisioner {
         download: suspend (ModelDownloadManager.ModelSpec, (Float) -> Unit) -> File?,
         load: (File) -> Boolean,
         freeSpaceEnough: (Long) -> Boolean = { true },
+        missingBytes: (ModelDownloadManager.ModelSpec) -> Long = { it.totalBytes },
         mayDownload: () -> Boolean = { true },
         connected: () -> Boolean = { true },
         downloadFailure: () -> ModelDownloadManager.Failure? = { null },
@@ -162,10 +163,11 @@ object ModelAutoProvisioner {
         val file: File = if (isSpecVerified(spec)) {
             modelFile(spec)
         } else {
-            if (!freeSpaceEnough(spec.sizeBytes)) {
+            val missing = missingBytes(spec)
+            if (!freeSpaceEnough(missing)) {
                 val failed = ModelProvisionStatus(
                     ModelProvisionStatus.State.FAILED, 0f,
-                    "Not enough free storage to download the on-device AI model (${ModelDownloadPolicy.megabytes(spec.sizeBytes)} needed). Free space and retry."
+                    "Not enough free storage to download the on-device AI model (${ModelDownloadPolicy.megabytes(missing)} needed). Free space and retry."
                 )
                 emit(failed)
                 return ModelProvisionOutcome(false, failed)
@@ -222,8 +224,8 @@ object ModelAutoProvisioner {
     private fun downloading(spec: ModelDownloadManager.ModelSpec, part: Float) = ModelProvisionStatus(
         ModelProvisionStatus.State.RUNNING, part,
         "Downloading the AI model: ${(part * 100).toInt()}% " +
-            "(${ModelDownloadPolicy.megabytes((spec.sizeBytes * part.toDouble()).toLong())} of " +
-            "${ModelDownloadPolicy.megabytes(spec.sizeBytes)})"
+            "(${ModelDownloadPolicy.megabytes((spec.totalBytes * part.toDouble()).toLong())} of " +
+            "${ModelDownloadPolicy.megabytes(spec.totalBytes)})"
     )
 
     private fun waitingForWifi(
@@ -232,7 +234,7 @@ object ModelAutoProvisioner {
     ): ModelProvisionOutcome {
         val waiting = ModelProvisionStatus(
             ModelProvisionStatus.State.WAITING_FOR_WIFI, 0f,
-            "The AI model (${ModelDownloadPolicy.megabytes(spec.sizeBytes)}) has not finished downloading. " +
+            "The AI model (${ModelDownloadPolicy.megabytes(spec.totalBytes)}) has not finished downloading. " +
                 "Your phone is on mobile data, so the app is waiting for Wi-Fi."
         )
         emit(waiting)
@@ -255,6 +257,8 @@ object ModelAutoProvisioner {
         }
     }
 
+    private fun earlierModel(context: Context) = File(File(context.applicationContext.filesDir, "models"), ModelCatalog.EARLIER_LFM3_FILE)
+
     /** What the AI takes up on this phone, in bytes: the model, a part of one, and its saved instructions. */
     fun storedBytes(context: Context): Long = storedFiles(context).sumOf { it.length() }
 
@@ -265,7 +269,7 @@ object ModelAutoProvisioner {
 
     private fun storedFiles(context: Context): List<File> {
         val manager = ModelDownloadManager(context.applicationContext)
-        val models = listOf(ModelCatalog.LFM3, ModelCatalog.MINICPM5).map { manager.modelFile(it) }
+        val models = listOf(ModelCatalog.LFM3, ModelCatalog.MINICPM5).flatMap { listOfNotNull(it, it.pictures) }.map { manager.modelFile(it) } + earlierModel(context)
         return (models + models.map { File(it.parentFile, "${it.name}.part") }).filter { it.isFile } +
             LlamaBridge.memoryDir.takeIf { it.isNotBlank() }?.let { File(it).listFiles()?.toList() }.orEmpty()
     }
@@ -280,13 +284,15 @@ object ModelAutoProvisioner {
         return mutex.withLock {
             if (!isTurnedOn(app)) return@withLock withoutModel(TURNED_OFF)
             withContext(Dispatchers.IO) {
+                // A version before this one left it there: it cannot see, and the new one needs its room.
+                earlierModel(app).delete()
                 runProvision(
                     spec = spec,
                     bridgeAvailable = LlamaBridge.isAvailable,
                     isRuntimeAvailable = { Gemma3RuntimeProvider.runtime.isAvailable() },
-                    isSpecVerified = { manager.isVerified(it) },
+                    isSpecVerified = { manager.isComplete(it) },
                     modelFile = { manager.modelFile(it) },
-                    download = { s, cb -> manager.download(s, { mayDownload() }, cb) },
+                    download = { s, cb -> manager.downloadAll(s, { mayDownload() }, cb) },
                     load = { file ->
                         val loaded = SharedModelHolder.getOrLoad(file, nCtx = 24576)
                         loaded != null && SharedModelHolder.installAsRuntime()
@@ -296,6 +302,7 @@ object ModelAutoProvisioner {
                         dir.mkdirs()
                         dir.usableSpace >= needed + MIN_FREE_SPACE_MARGIN_BYTES
                     },
+                    missingBytes = { manager.missingBytes(it) },
                     mayDownload = { mayDownload() },
                     connected = { ModelDownloadPolicy.connection(app) != ModelDownloadPolicy.Connection.NONE },
                     downloadFailure = { manager.lastFailure },

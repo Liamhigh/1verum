@@ -193,6 +193,62 @@ class ModelAutoProvisionerTest {
         }
     }
 
+    @Test
+    fun aModelThatSeesIsOneDownloadOfTwoFilesAndNeitherPassesForTheWhole() = runBlocking {
+        val seeing = ByteArray(1_000) { 3 }
+        val reading = ByteArray(3_000) { 5 }
+        fun sha(of: ByteArray) = MessageDigest.getInstance("SHA-256").digest(of).joinToString("") { "%02x".format(it) }
+        val id = "lfm3test-${System.nanoTime()}"
+        val spec = ModelDownloadManager.ModelSpec(id, "Test", "https://cdn.test/model.gguf", sha(reading), 3_000L,
+            pictures = ModelDownloadManager.ModelSpec("$id-pictures", "Test", "https://cdn.test/pictures.gguf", sha(seeing), 1_000L))
+        assertEquals(4_000L, spec.totalBytes)
+        val asked = mutableListOf<String>()
+        var modelThere = false
+        val manager = ModelDownloadManager(app, OkHttpClient.Builder().addInterceptor {
+            val name = it.request().url.encodedPath
+            asked += name
+            val there = name == "/pictures.gguf" || modelThere
+            Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1).code(if (there) 200 else 503).message("x")
+                .body((if (!there) ByteArray(0) else if (name == "/pictures.gguf") seeing else reading).toResponseBody(null)).build()
+        }.build())
+        val files = listOf(manager.modelFile(spec), manager.modelFile(spec.pictures!!))
+        try {
+            assertNull(manager.downloadAll(spec))
+            assertFalse(manager.isComplete(spec))
+            assertNull("the part that sees is never loaded as the model", com.verumomnis.forensic.llm.LlamaCppGemma3Runtime.discover(app.filesDir))
+            assertEquals("only the rest needs room", 3_000L, manager.missingBytes(spec))
+            modelThere = true
+            val shown = mutableListOf<Float>()
+            assertEquals(files[0], manager.downloadAll(spec) { shown += it })
+            assertTrue(manager.isComplete(spec))
+            assertEquals("the first file is not fetched twice", listOf("/pictures.gguf", "/model.gguf", "/model.gguf"), asked)
+            assertEquals(shown.sorted(), shown)
+            assertEquals(1f, shown.last(), 0.001f)
+            files[1].writeBytes(ByteArray(1_000))
+            assertFalse(ModelDownloadManager(app).isComplete(spec))
+        } finally {
+            files.forEach { it.delete(); File("${it.path}.part").delete() }
+        }
+    }
+
+    @Test
+    fun theTextOnlyModelOfAnEarlierVersionIsNotUsedAgain() {
+        val old = File(File(app.filesDir, "models").apply { mkdirs() }, ModelCatalog.EARLIER_LFM3_FILE).apply { writeBytes(ByteArray(10)) }
+        try {
+            assertNull(com.verumomnis.forensic.llm.LlamaCppGemma3Runtime.discover(app.filesDir))
+            assertEquals("turning the AI off removes it too", 10L, ModelAutoProvisioner.storedBytes(app))
+        } finally {
+            old.delete()
+        }
+        val half = File(old.parentFile, "${ModelCatalog.LFM3.id}.gguf").apply { writeBytes(ByteArray(10)) }
+        try {
+            assertNull(com.verumomnis.forensic.llm.LlamaCppGemma3Runtime.discover(app.filesDir))
+        } finally {
+            half.delete()
+        }
+        assertEquals(1_252_647_520L, ModelCatalog.LFM3.totalBytes)
+    }
+
     private val gigabyte = ModelDownloadManager.ModelSpec("test-gb", "Verum AI", "https://example.invalid/g.gguf", "ab".repeat(32), 1_049_615_680L)
 
     private suspend fun provision(

@@ -1,7 +1,7 @@
 package com.verumomnis.forensic.engine.ai
 
 /** The parts of a report that need the on-device AI, in the order they run. */
-enum class AiStage { READING, COMPARING, CHECKING, WRITING }
+enum class AiStage { LOOKING, READING, COMPARING, CHECKING, WRITING }
 
 /**
  * Lets the caller follow the AI part of a scan and end it early. The engine never reads a

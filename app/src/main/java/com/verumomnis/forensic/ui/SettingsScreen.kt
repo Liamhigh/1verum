@@ -117,7 +117,7 @@ fun SettingsScreen(
                     Text(
                         "You do not need this. The forensic engine seals documents and makes its report without it, and " +
                             "another AI can write the full report.\n\nTurn it on if you want an AI to read your documents and " +
-                            "answer in the chat without anything leaving this phone. It downloads about 1 GB, uses a lot of " +
+                            "answer in the chat without anything leaving this phone. It downloads about 1.3 GB, uses a lot of " +
                             "memory, and can take 30 minutes or more for each report.",
                         color = VoTextMuted, fontSize = 12.sp, lineHeight = 17.sp
                     )

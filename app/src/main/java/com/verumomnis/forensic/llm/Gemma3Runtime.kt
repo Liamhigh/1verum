@@ -35,6 +35,13 @@ interface Gemma3Runtime {
     /** See [com.verumomnis.forensic.engine.llm.LlamaModel.fill]. */
     fun <T> fill(prompt: String, maxTokens: Int, cuts: List<Int>, fill: (com.verumomnis.forensic.engine.llm.AnswerForm) -> T): T? = null
 
+    /** Gets the runtime ready to see pictures until [closePictures]. False when it cannot. */
+    fun openPictures(): Boolean = false
+    fun closePictures() = Unit
+
+    /** See [com.verumomnis.forensic.engine.llm.LlamaModel.look]. */
+    fun <T> look(picture: com.verumomnis.forensic.engine.PagePicture, question: String, answer: (com.verumomnis.forensic.engine.llm.AnswerForm) -> T): T? = null
+
     /** How far the running generation is, or null when the runtime cannot say. */
     fun progress(): com.verumomnis.forensic.engine.llm.GenerationProgress? = null
 

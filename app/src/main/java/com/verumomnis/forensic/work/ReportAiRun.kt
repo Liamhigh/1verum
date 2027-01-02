@@ -33,6 +33,7 @@ class ReportAiRun(
     @Volatile private var instructionsBefore = 0L
     @Volatile private var end = End.NONE
     @Volatile private var stage = AiStage.READING
+    @Volatile private var looked = false
     @Volatile private var done = 0
     @Volatile private var total = 0
     @Volatile private var page: Int? = null
@@ -47,7 +48,13 @@ class ReportAiRun(
     /** Time spent on this report's own pages. */
     private fun elapsed() = startedAt?.let { (clock() - it - onInstructions()).coerceAtLeast(0L) } ?: 0L
 
-    private fun share(stage: AiStage): Int = if (readsOnly) 100 else when (stage) {
+    private fun share(stage: AiStage): Int = when (stage) {
+        AiStage.LOOKING -> LOOKING_SHARE
+        else -> if (readsOnly) 100 else shareOfFullRun(stage)
+    }
+
+    private fun shareOfFullRun(stage: AiStage): Int = when (stage) {
+        AiStage.LOOKING -> LOOKING_SHARE
         AiStage.READING -> 55
         AiStage.COMPARING -> 70
         AiStage.CHECKING -> 85
@@ -69,6 +76,7 @@ class ReportAiRun(
         this.total = total
         this.page = page
         this.stage = stage
+        if (stage == AiStage.LOOKING) looked = true
     }
 
     override fun ended() = end != End.NONE
@@ -122,6 +130,7 @@ class ReportAiRun(
                 (left?.let { " · about ${(it + 59_999) / 60_000} min left" } ?: "")
         }
         val doing = when {
+            stage == AiStage.LOOKING -> "AI looking at the signing places · page ${page ?: 1} · ${done + 1} of $total"
             stage == AiStage.READING -> "AI reading page ${page ?: 1} · ${done + 1} of $total"
             stage == AiStage.COMPARING -> "AI comparing pages · ${done + 1} of $total"
             stage == AiStage.CHECKING -> "AI checking what it found · ${done + 1} of $total"
@@ -134,7 +143,7 @@ class ReportAiRun(
     /** 0 to 100, by time or by work done, whichever is further. */
     fun percent(): Int {
         val byTime = 100 * elapsed() / limitMillis
-        val from = if (stage == AiStage.READING) 0 else share(AiStage.entries[stage.ordinal - 1])
+        val from = if (stage == AiStage.LOOKING || stage == AiStage.READING && !looked) 0 else share(AiStage.entries[stage.ordinal - 1])
         val byWork = if (total > 0) from + (share(stage) - from) * done / total else 0
         return maxOf(byTime.toInt(), byWork).coerceIn(0, 100)
     }
@@ -159,6 +168,9 @@ class ReportAiRun(
         /** Only the first report on a phone needs any of this. */
         const val INSTRUCTIONS_LIMIT_MILLIS = 60 * 60_000L
         const val LIMIT_MILLIS = 30 * 60_000L
+
+        /** In hundredths of the limit: the pictures of the signing places come first and leave the rest for the pages. */
+        private const val LOOKING_SHARE = 33
 
         private val running = ConcurrentHashMap<UUID, ReportAiRun>()
 

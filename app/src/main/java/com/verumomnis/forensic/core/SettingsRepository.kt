@@ -17,7 +17,7 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_OJRS_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_OJRS_ENABLED, value).apply()
 
-    /** The AI that runs on this phone (about 1 GB). Off until the person turns it on. */
+    /** The AI that runs on this phone (about 1.3 GB). Off until the person turns it on. */
     var phoneAiEnabled: Boolean
         get() = prefs.getBoolean(KEY_PHONE_AI_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_PHONE_AI_ENABLED, value).apply()

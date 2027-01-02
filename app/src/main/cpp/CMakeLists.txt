@@ -23,6 +23,9 @@ set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+# The library that lets the model see pictures, without the programs around it, and without video.
+set(LLAMA_BUILD_MTMD ON CACHE BOOL "" FORCE)
+set(MTMD_VIDEO OFF CACHE BOOL "" FORCE)
 set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 # The processor-specific part of ggml is built once per arm64 generation and the phone
@@ -52,6 +55,6 @@ FetchContent_MakeAvailable(llama_cpp)
 
 add_library(voinference SHARED voinference_jni.cpp voinference_core.cpp)
 
-target_link_libraries(voinference PRIVATE llama ggml log android)
+target_link_libraries(voinference PRIVATE mtmd llama ggml log android)
 target_compile_definitions(voinference PRIVATE VO_LLAMA_CPP_COMMIT="${VO_LLAMA_CPP_COMMIT}")
 target_include_directories(voinference PRIVATE ${llama_cpp_SOURCE_DIR}/include ${llama_cpp_SOURCE_DIR}/ggml/include)

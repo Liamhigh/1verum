@@ -22,8 +22,9 @@ The on-device model is **optional and off by default** (founder's decision, 31 D
 
 A single loaded GGUF instance serves:
 
-1. picking out the material passages of each sealed page (section 2a);
-2. legal-chat explanations over sealed results.
+1. looking at the signing places of the record (section 2b);
+2. picking out the material passages of each sealed page (section 2a);
+3. legal-chat explanations over sealed results.
 
 It does not compare pages, attack entries or write prose for a report. The engine's nine brains compare, and `RecordStory` tells the story of the record in the documents' own words.
 
@@ -46,18 +47,42 @@ Tests on a desktop (four cores, greedy decoding, the app's own code and prompts,
 
 So `ConstitutionalAiModel.judges` is false for the on-device model, and the time goes to reading: about 30 seconds a page on that desktop, against nearly two minutes with the checks. A larger model for phones with 12 GB waits until one does better in this test within the memory a phone can spare. There is no fixed number of pages; the 30 minutes of `ReportAiRun` are the limit, so a faster phone reads more. These are desktop figures, not phone benchmarks.
 
+### 2b. Looking at pictures: signatures, witnesses and handwritten dates (1 January 2027)
+
+OCR reads print. Whether a line was signed, and which day was written in by hand, is only in the picture of the page. Two readers look at it:
+
+- **The engine, on every scan, with the AI on or off.** `SigningPlaces` finds the places from the positions of the printed words: "Signature of ...", "(duly authorised)", witnesses, and "this ... day of ...". `InkCheck` measures the picture there for strokes larger than the print, or for marks in the space left for the day and month. Printed lines, frames and pale background marks do not count. Where a signature runs across its label, the place is found from the last word of the label and from the same label on other pages.
+- **The AI on the phone, if it is on.** It answers a fixed question about the same picture (`Session::look`), and for a date that is filled in it picks a day and a month from a fixed list. It gets at most a third of the report's time, dates first. The 0.2 GB that reads pictures is loaded for this step only.
+
+Section 02D of the report gives both. Where they differ the place is listed as open. What the AI read from handwriting is labelled as its reading; it never becomes page text, so nothing is quoted from it or compared with it. Neither says whose hand a mark is or whether it is genuine. A mark hardly larger than the print, as small initials are, is listed as open and never as empty.
+
+These questions take the place of OCR for what is not print. The answer is one of two fixed words, or a day and a month from a list, and no entry, finding or quotation comes from it. So the governing text, which stands before every page the AI extracts from (section 6), does not stand before them.
+
+Tests on a desktop with real and invented scanned pages:
+
+| Question to LFM3-VL 2B (Q4_0) | Right |
+|---|---|
+| Is this signature line signed or blank? | 39 of 40 |
+| Is this date line filled in or blank? | 51 of 51 |
+| Has a witness signed? | 20 of 20 |
+| Which month is written here? | 25 of 25 |
+| Which day is written here? | 17 of 25; all 8 misses are crops of one hard handwritten day |
+
+On 71 places of a scanned record of 339 pages, each compared with its picture by eye, the engine's own check was right at all of them and the AI at 69. The AI's two misses were empty date lines with handwriting close by; the report lists both as open. Loading and using the picture part took 0.4 GB more memory than the model alone (3.1 GB at the peak, with the context of section 5). LFM2.5-VL 450M got 22 of the 40 and was rejected. On the six pages of section 2a, LFM3-VL picks passages as LFM3 did, so it took its place: there is still one model.
+
 The legacy names `Gemma3Runtime`, `GemmaConstitutionalAiModel`, and `LlamaCppGemma3Runtime` remain compatibility seams; they do not require a Gemma artifact or impose a Gemma chat template on another model.
 
 ## 3. Model artifacts
 
-### Technical first choice: LFM3 1.7B QAD Q4_0
+### Technical first choice: LFM3-VL 2B Q4_0 (LFM3 1.7B that also sees)
 
 | Field | Pinned value |
 |---|---|
-| File | `LFM3-1.7B-QAD-Q4_0.gguf` |
-| Publisher | `LiquidAI/LFM3-1.7B-GGUF` |
-| Exact size | `1,049,615,680` bytes |
-| SHA-256 | `43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452` |
+| Publisher | `LiquidAI`, both files at one pinned commit (`core/Constitution.kt`) |
+| Text model, exact size | `1,049,615,648` bytes |
+| Text model, SHA-256 | `621c455376cb96a20891697deb9975c6fb47dd5ea98ed3ad1f3b7e8f24f0b1e6` |
+| Picture part, exact size | `203,031,872` bytes |
+| Picture part, SHA-256 | `c5c5b58d544a18da919172d2d0368090ea1a4a351b6feb7f8a326a264a5918ab` |
 | Distribution condition | The LFM license must be reviewed and accepted before distribution |
 
 ### Permissive alternative: MiniCPM5 2B Q4_K_M
@@ -70,7 +95,7 @@ The legacy names `Gemma3Runtime`, `GemmaConstitutionalAiModel`, and `LlamaCppGem
 | SHA-256 | `ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd` |
 | License position | Apache-2.0 alternative; verify the bundled license at release |
 
-`core/Constitution.kt` pins each URL, exact byte size, and SHA-256. `ModelCatalog` exposes only these two downloadable choices. A side-loaded legacy GGUF may be discovered for compatibility, but it is not a new default and receives no unverified claim of integrity.
+`core/Constitution.kt` pins each URL, exact byte size, and SHA-256. `ModelCatalog` exposes only these two downloadable choices. The picture part is fetched first and the model last, so a model that is there is whole. The text-only LFM3 of earlier versions is deleted when the AI is next prepared. A side-loaded legacy GGUF may be discovered for compatibility, but it is not a new default and receives no unverified claim of integrity.
 
 A model that is absent, unsupported, malformed, or hash-mismatched must produce an explicit unavailable state. It must never trigger a silent cloud fallback or be represented as a successful AI extraction.
 

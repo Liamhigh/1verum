@@ -57,22 +57,22 @@ class ProtocolReportWorkerIntegrationTest {
         PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
     }
 
-    private fun buildSamplePdf(): Triple<ByteArray, List<String>, Int> {
+    private fun buildSamplePdf(secondPage: List<String> = listOf(quoteB)): Triple<ByteArray, List<String>, Int> {
         val png = android.util.Base64.decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
             android.util.Base64.DEFAULT
         )
         val out = ByteArrayOutputStream()
-        val pages = listOf(quoteA, quoteB)
+        val pages = listOf(listOf(quoteA), secondPage)
         PDDocument().use { doc ->
-            pages.forEachIndexed { idx, text ->
+            pages.forEachIndexed { idx, lines ->
                 val page = PDPage(PDRectangle.A4)
                 doc.addPage(page)
                 PDPageContentStream(doc, page).use { cs ->
                     cs.beginText()
                     cs.setFont(PDType1Font.HELVETICA, 12f)
                     cs.newLineAtOffset(48f, 740f)
-                    cs.showText(text)
+                    lines.forEach { cs.showText(it); cs.newLineAtOffset(0f, -40f) }
                     cs.endText()
                     if (idx == 1) {
                         val img = PDImageXObject.createFromByteArray(doc, png, "stamp")
@@ -82,14 +82,16 @@ class ProtocolReportWorkerIntegrationTest {
             }
             doc.save(out)
         }
-        return Triple(out.toByteArray(), pages, 2)
+        return Triple(out.toByteArray(), pages.map { it.joinToString("\n") }, 2)
     }
 
     private fun workerWith(
         runtime: com.verumomnis.forensic.llm.Gemma3Runtime,
         aiLimitMillis: Long = com.verumomnis.forensic.work.ReportAiRun.LIMIT_MILLIS,
         phoneAiOn: Boolean = true,
-        sourceReceipt: String? = null
+        sourceReceipt: String? = null,
+        openPages: (File) -> com.verumomnis.forensic.engine.PageSight = { error("the pages are not opened in this test") },
+        secondPage: List<String> = listOf(quoteB)
     ): Pair<ForensicReportWorker, EvidenceVault> {
         val app = ApplicationProvider.getApplicationContext<Application>()
         com.verumomnis.forensic.core.SettingsRepository(app).phoneAiEnabled = phoneAiOn
@@ -100,7 +102,7 @@ class ProtocolReportWorkerIntegrationTest {
         val masterKey = { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
         val vault = EvidenceVault(root, masterKeyProvider = masterKey)
         val identity = IdentityService(app, InMemoryIdentityKeyStore())
-        val (bytes, pageTexts, totalPages) = buildSamplePdf()
+        val (bytes, pageTexts, totalPages) = buildSamplePdf(secondPage)
         val sha512 = Sha512.hash(bytes)
         vault.initialize()
         File(vault.evidenceRaw, "pdf_source_$sha512.pdf").writeBytes(bytes)
@@ -166,7 +168,8 @@ class ProtocolReportWorkerIntegrationTest {
                             )
                         )
                     },
-                    aiLimitMillis = aiLimitMillis
+                    aiLimitMillis = aiLimitMillis,
+                    openPages = openPages
                 )
             }).build()
         return worker to vault
@@ -288,6 +291,40 @@ class ProtocolReportWorkerIntegrationTest {
         val links = vault.listDocumentLinks()
         assertEquals(1, links.size)
         assertEquals(pdfFile.canonicalFile, vault.resolveDocumentPath(links.single().reportPdfPath!!).canonicalFile)
+    }
+
+    @Test
+    fun aPageThatIsToBeSignedIsLookedAtAlsoWithTheAiTurnedOff() = runBlocking {
+        var closed = false
+        val sight = object : com.verumomnis.forensic.engine.PageSight {
+            private fun word(text: String, left: Float, width: Float) =
+                com.verumomnis.forensic.engine.PageWord(text, com.verumomnis.forensic.engine.PageBox(left, 700f, left + width, 709f))
+            override fun words(page: Int) = com.verumomnis.forensic.engine.PageWords(595f, 842f, listOf(word("Signature", 380f, 45f), word("of", 428f, 10f), word("Buyer", 441f, 28f)))
+            override fun picture(page: Int, view: com.verumomnis.forensic.engine.PageBox, widest: Int) =
+                com.verumomnis.forensic.engine.PagePicture(600, 300, ByteArray(600 * 300 * 3) { 255.toByte() }, 3f)
+            override fun close() { closed = true }
+        }
+        val (worker, _) = workerWith(com.verumomnis.forensic.llm.UnavailableGemma3Runtime, phoneAiOn = false, openPages = { sight }, secondPage = listOf(quoteB, "Signature of Buyer"))
+        val result = worker.doWork()
+        assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+        assertTrue(closed)
+        val text = PDDocument.load(File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!)).use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
+        assertTrue(text, text.contains("Signing Places: What the Pictures of the Pages Show"))
+        assertTrue(text, text.contains("\"Signature of Buyer\": empty on PDF page: 2"))
+    }
+
+    @Test
+    fun aPageThatCannotBeOpenedNeverStopsTheReport() = runBlocking {
+        var opened = 0
+        val (worker, _) = workerWith(
+            com.verumomnis.forensic.llm.UnavailableGemma3Runtime, phoneAiOn = false, secondPage = listOf(quoteB, "Signature of Buyer"),
+            openPages = { opened++; error("synthetic") }
+        )
+        val result = worker.doWork()
+        assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+        assertEquals(1, opened)
+        val text = PDDocument.load(File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!)).use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
+        assertTrue(text, text.contains("their pictures were not looked at: PDF page: 2"))
     }
 
     /** Reads the first page it is given, then hangs on the next, as a slow phone does. */

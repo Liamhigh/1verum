@@ -582,21 +582,24 @@ class ForensicReportWorker @JvmOverloads internal constructor(
     private suspend fun readSigningPlaces(
         source: File, pageTexts: Map<Int, String>, runtime: com.verumomnis.forensic.llm.Gemma3Runtime, aiRun: ReportAiRun
     ): SigningReadings? = withContext(Dispatchers.IO) {
-        if (pageTexts.values.none(SigningPlaces::mayStandIn)) return@withContext null
+        val pages = SigningPlaces.pages(pageTexts)
+        if (pages.isEmpty()) return@withContext null
+        var reader: SigningPlaceReader? = null
         try {
             openPages(source).use { sight ->
-                val reader = SigningPlaceReader(sight) { page, of ->
+                val looking = SigningPlaceReader(sight) { page, of ->
                     if (isStopped) throw CancellationException("Report work was stopped.")
                     publish(STAGE_ANALYSING, "Looking at the signing places · page $page of $of", 73)
                 }
-                val measured = reader.measure(pageTexts)
-                if (!runtime.isAvailable()) measured else withAi(aiRun) { reader.look(runtime, aiRun) }
+                val measured = looking.measure(pageTexts)
+                reader = looking
+                if (!runtime.isAvailable()) measured else withAi(aiRun) { looking.look(runtime, aiRun) }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             android.util.Log.w("ForensicReportWorker", "The signing places could not be looked at", error)
-            null
+            reader?.readings() ?: SigningReadings(emptyList(), notLookedAt = pages)
         }
     }
 

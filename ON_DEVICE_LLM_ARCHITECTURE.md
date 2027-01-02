@@ -54,7 +54,9 @@ OCR reads print. Whether a line was signed, and which day was written in by hand
 - **The engine, on every scan, with the AI on or off.** `SigningPlaces` finds the places from the positions of the printed words: "Signature of ...", "(duly authorised)", witnesses, and "this ... day of ...". `InkCheck` measures the picture there for strokes larger than the print, or for marks in the space left for the day and month. Printed lines, frames and pale background marks do not count. Where a signature runs across its label, the place is found from the last word of the label and from the same label on other pages.
 - **The AI on the phone, if it is on.** It answers a fixed question about the same picture (`Session::look`), and for a date that is filled in it picks a day and a month from a fixed list. It gets at most a third of the report's time, dates first. The 0.2 GB that reads pictures is loaded for this step only.
 
-Section 02D of the report gives both. Where they differ the place is listed as open. What the AI read from handwriting is labelled as its reading; it never becomes page text, so nothing is quoted from it or compared with it. Neither says whose hand a mark is or whether it is genuine.
+Section 02D of the report gives both. Where they differ the place is listed as open. What the AI read from handwriting is labelled as its reading; it never becomes page text, so nothing is quoted from it or compared with it. Neither says whose hand a mark is or whether it is genuine. A mark hardly larger than the print, as small initials are, is listed as open and never as empty.
+
+These questions take the place of OCR for what is not print. The answer is one of two fixed words, or a day and a month from a list, and no entry, finding or quotation comes from it. So the governing text, which stands before every page the AI extracts from (section 6), does not stand before them.
 
 Tests on a desktop with real and invented scanned pages:
 

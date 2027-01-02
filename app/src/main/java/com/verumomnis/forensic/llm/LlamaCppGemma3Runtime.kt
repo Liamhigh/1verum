@@ -74,6 +74,8 @@ class LlamaCppGemma3Runtime private constructor(
             val file = modelsDir.listFiles { f ->
                 f.isFile && f.name.endsWith(".gguf") && !f.nameWithoutExtension.endsWith(LlamaModel.PICTURES) &&
                     f.name != com.verumomnis.forensic.engine.llm.ModelCatalog.EARLIER_LFM3_FILE &&
+                    // Half of a model that sees is fetched again, not used.
+                    (f.nameWithoutExtension != com.verumomnis.forensic.engine.llm.ModelCatalog.LFM3.id || LlamaModel.picturesFileOf(f).isFile) &&
                     (f.name.startsWith("lfm3", true) || f.name.startsWith("minicpm5", true) ||
                         f.name.startsWith("gemma3", true) || f.name.startsWith("gemma-3", true))
             }?.minByOrNull { it.name } ?: return null

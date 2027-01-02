@@ -162,6 +162,19 @@ class ReportAiRunTest {
         assertTrue(run.percent() >= 33)
     }
 
+    @Test
+    fun theBarDoesNotGoBackWhenThePagesComeAfterTheSigningPlaces() {
+        val run = aiRun()
+        run.mayStart(AiStage.LOOKING)
+        run.starting(AiStage.LOOKING, 7, 8, 31)
+        time += minute
+        val before = run.percent()
+        assertTrue("$before", before > 20)
+        run.mayStart(AiStage.READING)
+        run.starting(AiStage.READING, 0, 10, 4)
+        assertTrue("${run.percent()} after $before", run.percent() >= before)
+    }
+
     @Test(expected = CancellationException::class)
     fun aStoppedJobMakesNoReport() {
         val run = aiRun()

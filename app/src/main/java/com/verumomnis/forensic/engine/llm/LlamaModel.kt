@@ -84,13 +84,18 @@ class LlamaModel private constructor(private var handle: Long, val name: String,
         }
     }
 
+    private var lookers = 0
+
     /** Loads the part of the model that sees, if its file is on the phone. It takes about 400 MB until [closePictures]. */
     fun openPictures(): Boolean = synchronized(generationLock) {
-        !closed.get() && picturesFile.isFile && LlamaBridge.nativeOpenPictures(handle, picturesFile.absolutePath.toByteArray(Charsets.UTF_8))
+        (!closed.get() && picturesFile.isFile && LlamaBridge.nativeOpenPictures(handle, picturesFile.absolutePath.toByteArray(Charsets.UTF_8)))
+            .also { if (it) lookers++ }
     }
 
     fun closePictures() = synchronized(generationLock) {
-        if (!closed.get()) LlamaBridge.nativeClosePictures(handle)
+        // Two reports can be at work; the last one to finish closes it.
+        if (lookers > 0) lookers--
+        if (lookers == 0 && !closed.get()) LlamaBridge.nativeClosePictures(handle)
     }
 
     /** Asks [question] about one picture; [answer] takes the answer as in [fill]. Null if it could not be read. */

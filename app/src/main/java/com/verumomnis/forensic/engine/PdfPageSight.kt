@@ -11,6 +11,8 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** [PageSight] of a PDF on the phone: Android draws the page and ML Kit says where its words stand. Nothing leaves the phone. */
 internal class PdfPageSight(file: File) : PageSight {
@@ -22,7 +24,7 @@ internal class PdfPageSight(file: File) : PageSight {
     override fun words(page: Int): PageWords = renderer.openPage(page - 1).use { open ->
         val scale = minOf(WORDS_DPI / POINTS, MOST_PIXELS / maxOf(open.width, open.height))
         draw(open, PageBox(0f, 0f, open.width.toFloat(), open.height.toFloat()), scale) { bitmap ->
-            val read = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
+            val read = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)), WORDS_SECONDS, TimeUnit.SECONDS)
             PageWords(open.width.toFloat(), open.height.toFloat(), read.textBlocks.flatMap { it.lines }.flatMap { it.elements }.mapNotNull { word ->
                 word.boundingBox?.let { PageWord(word.text, PageBox(it.left / scale, it.top / scale, it.right / scale, it.bottom / scale)) }
             })
@@ -48,6 +50,7 @@ internal class PdfPageSight(file: File) : PageSight {
         val bitmap = Bitmap.createBitmap(
             (view.width * scale).toInt().coerceAtLeast(1), (view.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888
         )
+        var inUse = false
         return try {
             Canvas(bitmap).drawColor(Color.WHITE)
             page.render(bitmap, null, Matrix().apply {
@@ -55,8 +58,12 @@ internal class PdfPageSight(file: File) : PageSight {
                 postTranslate(-view.left * scale, -view.top * scale)
             }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             use(bitmap)
+        } catch (late: TimeoutException) {
+            inUse = true
+            throw late
         } finally {
-            bitmap.recycle()
+            // A reader that took too long may still be at it.
+            if (!inUse) bitmap.recycle()
         }
     }
 
@@ -68,6 +75,7 @@ internal class PdfPageSight(file: File) : PageSight {
 
     private companion object {
         const val POINTS = 72f
+        const val WORDS_SECONDS = 30L
         const val WORDS_DPI = 200f
         const val VIEW_DPI = 300f
         const val MOST_PIXELS = 2600f

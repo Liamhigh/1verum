@@ -61,6 +61,12 @@ class ModelDownloadManager(
     /** True only if every file of the model is there and verified. */
     fun isComplete(spec: ModelSpec): Boolean = isVerified(spec) && spec.pictures?.let(::isVerified) != false
 
+    /** The bytes of the model that are not on the phone yet. */
+    fun missingBytes(spec: ModelSpec): Long {
+        val here = if (isVerified(spec)) spec.sizeBytes else File(modelsDir(), "${spec.id}.gguf.part").length().coerceAtMost(spec.sizeBytes)
+        return spec.sizeBytes - here + (spec.pictures?.let(::missingBytes) ?: 0L)
+    }
+
     /** [download] for every file of the model. The model itself comes last, so where it stands the rest does too. */
     suspend fun downloadAll(
         spec: ModelSpec, mayContinue: () -> Boolean = { true }, onProgress: (Float) -> Unit = {}

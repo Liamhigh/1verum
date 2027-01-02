@@ -4074,7 +4074,7 @@ class VerumViewModel(
                 } else {
                     vaultStanding() + " You can still talk to me. Ask about the Constitution, how sealing and verification " +
                         "work, or say 'deep research' for external case research." +
-                        if (_state.value.phoneAiEnabled || _state.value.models.isEmpty()) "" else " For a free conversation, turn on the AI on this phone in Settings (about 1 GB)."
+                        if (_state.value.phoneAiEnabled || _state.value.models.isEmpty()) "" else " For a free conversation, turn on the AI on this phone in Settings (about 1.3 GB)."
                 }
             }
         }

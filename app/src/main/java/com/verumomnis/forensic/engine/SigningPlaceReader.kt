@@ -47,7 +47,7 @@ internal class SigningPlaceReader(
 
     fun measure(pageTexts: Map<Int, String>): SigningReadings {
         val signers = pageTexts.values.flatMap(SigningPlaces::signers).toSet()
-        val pages = pageTexts.filterValues { SigningPlaces.mayStandIn(it) || SigningPlaces.mayHide(it, signers) }.keys.sorted()
+        val pages = SigningPlaces.pages(pageTexts)
         val words = mutableMapOf<Int, PageWords>()
         pages.drop(mostPages).forEach(missed::add)
         pages.take(mostPages).forEachIndexed { index, page ->
@@ -76,7 +76,7 @@ internal class SigningPlaceReader(
         }
         opened = words.keys.filterTo(mutableSetOf()) { SigningPlaces.hasLabel(pageTexts.getValue(it)) }
         found.sortWith(compareBy({ it.page }, { it.place.view.top }, { it.place.view.left }))
-        return result()
+        return readings()
     }
 
     private fun measure(page: Int, place: SigningPlace) {
@@ -86,7 +86,7 @@ internal class SigningPlaceReader(
 
     /** The AI's turn, after [measure]. Handwritten dates first: only the AI can read those. */
     fun look(runtime: Gemma3Runtime, run: AiRunControl): SigningReadings {
-        if (found.isEmpty() || !runtime.openPictures()) return result()
+        if (found.isEmpty() || !runtime.openPictures()) return readings()
         try {
             val order = found.sortedBy { if (it.place.kind == SigningKind.DATE) 0 else 1 }
             for ((done, one) in order.withIndex()) {
@@ -104,20 +104,21 @@ internal class SigningPlaceReader(
                     SigningKind.WITNESSES -> runtime.look(picture, WITNESSED) { it.choose(listOf("Signed", "Blank")) == 0 }
                     SigningKind.DATE -> runtime.look(picture, DATED) { it.choose(listOf("Filled", "Blank")) == 0 }
                 }
-                val date = if (one.place.kind != SigningKind.DATE || seen != true || one.reading.ink == false) "" else
+                val date = if (one.place.kind != SigningKind.DATE || seen != true || one.reading.ink == false || !run.mayStart(AiStage.LOOKING)) "" else
                     listOfNotNull(pick(runtime, picture, DAY, DAYS), pick(runtime, picture, MONTH, MONTHS)).takeIf { it.size == 2 }?.joinToString(" ").orEmpty()
                 one.reading = one.reading.copy(seen = seen, date = date)
             }
         } finally {
             runtime.closePictures()
         }
-        return result()
+        return readings()
     }
 
     private fun pick(runtime: Gemma3Runtime, picture: PagePicture, question: String, options: List<String>): String? =
         runtime.look(picture, question) { form: AnswerForm -> options.getOrNull(form.choose(options)) }
 
-    private fun result() = SigningReadings(found.map { it.reading }, missed.distinct().sorted(), found.count { it.reading.seen != null },
+    /** What is known so far. */
+    fun readings() = SigningReadings(found.map { it.reading }, missed.distinct().sorted(), found.count { it.reading.seen != null },
         (opened - found.map { it.page }.toSet() - missed.toSet()).sorted())
 
     private fun widest(place: SigningPlace) = if (place.kind == SigningKind.DATE) 1000 else 700

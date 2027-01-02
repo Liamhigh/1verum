@@ -35,11 +35,16 @@ internal object SigningPlaces {
     private const val SIGNATURE_LABEL = """(?i)^signature(?:\s+of\b.{0,50})?\s*:?[\s_.]*$|^signatory\b.{0,60}$|^\W*duly\s+authori[sz]ed\W*$"""
     private const val WITNESS_LABEL = """(?i)^(?:as\s+)?witness(?:es)?\s*:?$|^witness\s+\d\s*:?[\s_.]*$"""
     private const val DATE_LINE = """(?i)^\W*(?:thus\s+\w+\s+and\s+)?signed\s+(?:at|on|and)\b.*\bday\b"""
-    private const val ON_A_PAGE = """(?i)\bsignature\b|\bsignatory\b|\bduly\s+authori[sz]ed\b|\bwitness(?:es)?\s*:|^\s*(?:as\s+)?witness(?:es)?\s*$|\bsigned\s+(?:at|on)\b"""
+    private const val ON_A_PAGE = """(?i)\bsignature\b|\bsignatory\b|\bduly\s+authori[sz]ed\b|\bwitness(?:es)?\s*:|^\s*(?:as\s+)?witness(?:es)?\s*$|\bsigned\s+(?:at|on)\b|\b(?:this|the)\b[\s\w.]{0,40}\bday\s+of\b"""
     private const val WIDEST_LABEL = 100
 
-    /** Whether the text of a page speaks of signing at all, so that its picture is worth a look. */
-    fun mayStandIn(text: String): Boolean = text.lineSequence().any { rx(ON_A_PAGE).containsMatchIn(it) }
+    /** The pages whose pictures are worth a look: their text speaks of signing, or has what a signature left of its label. */
+    fun pages(pageTexts: Map<Int, String>): List<Int> {
+        val signers = pageTexts.values.flatMap(::signers).toSet()
+        return pageTexts.filterValues { mayStandIn(it) || mayHide(it, signers) }.keys.sorted()
+    }
+
+    private fun mayStandIn(text: String): Boolean = text.lineSequence().any { rx(ON_A_PAGE).containsMatchIn(it) }
 
     /** Whether a line of this text is by itself a label for a signature or a witness. */
     fun hasLabel(text: String): Boolean = text.lineSequence().map(String::trim).any {
@@ -215,17 +220,21 @@ internal object InkCheck {
         val height get() = bottom - top + 1
     }
 
-    /** True: ink stands there. False: none was measured. Null: the spaces could not be made out. */
+    /**
+     * True: ink stands there. False: none was measured. Null: it could not be told, because the spaces were not
+     * made out or the largest mark is hardly larger than the print, as small initials are.
+     */
     fun at(place: SigningPlace, picture: PagePicture): Boolean? {
         val print = place.print * picture.scale
         if (print < 4 || picture.width < 8 || picture.height < 8) return null
         val ink = ink(picture, print)
         if (place.kind != SigningKind.DATE) {
             val edge = if (place.kind == SigningKind.WITNESSES) 0.88f else 0.96f
-            return marks(ink, picture.width, 0, 0, picture.width, picture.height).any { mark ->
-                mark.height >= 2.2f * print && mark.width >= 0.6f * print && mark.size < mark.width * mark.height * 0.3f && mark.onEdge < 0.8f * mark.size &&
+            val tallest = marks(ink, picture.width, 0, 0, picture.width, picture.height).filter { mark ->
+                mark.height >= 1.4f * print && mark.width >= 0.6f * print && mark.size < mark.width * mark.height * 0.3f && mark.onEdge < 0.8f * mark.size &&
                     (mark.left + mark.right) / 2f < edge * picture.width && mark.right > 0.04f * picture.width
-            }
+            }.maxOfOrNull { it.height } ?: return false
+            return if (tallest >= 2.2f * print) true else null
         }
         val written = place.gaps.any { gap ->
             val left = ((gap.left - place.view.left) * picture.scale).roundToInt().coerceIn(0, picture.width)

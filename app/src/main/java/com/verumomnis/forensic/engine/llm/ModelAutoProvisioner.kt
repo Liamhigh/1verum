@@ -129,6 +129,7 @@ object ModelAutoProvisioner {
         download: suspend (ModelDownloadManager.ModelSpec, (Float) -> Unit) -> File?,
         load: (File) -> Boolean,
         freeSpaceEnough: (Long) -> Boolean = { true },
+        missingBytes: (ModelDownloadManager.ModelSpec) -> Long = { it.totalBytes },
         mayDownload: () -> Boolean = { true },
         connected: () -> Boolean = { true },
         downloadFailure: () -> ModelDownloadManager.Failure? = { null },
@@ -162,10 +163,11 @@ object ModelAutoProvisioner {
         val file: File = if (isSpecVerified(spec)) {
             modelFile(spec)
         } else {
-            if (!freeSpaceEnough(spec.totalBytes)) {
+            val missing = missingBytes(spec)
+            if (!freeSpaceEnough(missing)) {
                 val failed = ModelProvisionStatus(
                     ModelProvisionStatus.State.FAILED, 0f,
-                    "Not enough free storage to download the on-device AI model (${ModelDownloadPolicy.megabytes(spec.totalBytes)} needed). Free space and retry."
+                    "Not enough free storage to download the on-device AI model (${ModelDownloadPolicy.megabytes(missing)} needed). Free space and retry."
                 )
                 emit(failed)
                 return ModelProvisionOutcome(false, failed)
@@ -300,6 +302,7 @@ object ModelAutoProvisioner {
                         dir.mkdirs()
                         dir.usableSpace >= needed + MIN_FREE_SPACE_MARGIN_BYTES
                     },
+                    missingBytes = { manager.missingBytes(it) },
                     mayDownload = { mayDownload() },
                     connected = { ModelDownloadPolicy.connection(app) != ModelDownloadPolicy.Connection.NONE },
                     downloadFailure = { manager.lastFailure },

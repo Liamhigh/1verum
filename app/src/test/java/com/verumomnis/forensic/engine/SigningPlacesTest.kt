@@ -92,6 +92,17 @@ class SigningPlacesTest {
         assertEquals(SigningReadings(emptyList()), places(1 to prose, texts = mapOf(1 to "signature of the Tenant may be asked for")))
     }
 
+    @Test fun smallInitialsAreLeftOpenAndNeverCalledEmpty() {
+        val read = places(1 to Page(label, both(stroke(430, 688, 15), form)))
+        assertEquals(listOf<Boolean?>(null), read.places.map { it.ink })
+        assertTrue(plain(read).contains("\"Signature of Tenant\": open, look at the page: PDF page: 1"))
+    }
+
+    @Test fun aPageWithOnlyADateLineIsLookedAt() {
+        val dated = Page(words("Dated at Port Lyle on this", 60f, 300f) + words("day of", 270f, 300f) + words("2031", 420f, 300f))
+        assertEquals(listOf(SigningKind.DATE to false), places(1 to dated, texts = mapOf(1 to "Dated at Port Lyle on this day of 2031")).places.map { it.kind to it.ink })
+    }
+
     @Test fun theSpaceForDayAndMonthIsEmptyOrFilledIn() {
         val texts = mapOf(1 to "Signed at Port Lyle on this day of 2031", 2 to "Signed at Port Lyle on this day of 2031")
         val read = places(1 to Page(dateLine), 2 to Page(dateLine, both(stroke(225, 308, 12), stroke(330, 308, 12))), texts = texts)
@@ -112,6 +123,7 @@ class SigningPlacesTest {
     @Test fun rowsOfASlantedScanAreStillRows() {
         val slanted = dateLine.map { it.copy(box = it.box.copy(top = it.box.top - it.box.left * 0.04f, bottom = it.box.bottom - it.box.left * 0.04f)) }
         assertEquals(SigningKind.DATE, SigningPlaces.find(PageWords(595f, 842f, slanted + words("Another line of print below it", 60f, 318f))).single().kind)
+        assertEquals("Signed at Port Lyle on this day of 2031", SigningPlaces.find(PageWords(595f, 842f, slanted + words("Another line of print below it", 60f, 318f))).single().label)
     }
 
     @Test fun aPageThatCannotBeOpenedOrIsLeftOutIsNamed() {

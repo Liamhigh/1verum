@@ -315,9 +315,16 @@ class ProtocolReportWorkerIntegrationTest {
 
     @Test
     fun aPageThatCannotBeOpenedNeverStopsTheReport() = runBlocking {
-        val (worker, _) = workerWith(com.verumomnis.forensic.llm.UnavailableGemma3Runtime, phoneAiOn = false, secondPage = listOf(quoteB, "Signature of Buyer"))
+        var opened = 0
+        val (worker, _) = workerWith(
+            com.verumomnis.forensic.llm.UnavailableGemma3Runtime, phoneAiOn = false, secondPage = listOf(quoteB, "Signature of Buyer"),
+            openPages = { opened++; error("synthetic") }
+        )
         val result = worker.doWork()
         assertTrue("Worker failed: ${result.outputData.getString(ForensicReportWorker.OUTPUT_ERROR)}", result is androidx.work.ListenableWorker.Result.Success)
+        assertEquals(1, opened)
+        val text = PDDocument.load(File(result.outputData.getString(ForensicReportWorker.OUTPUT_PDF_PATH)!!)).use { PDFTextStripper().getText(it) }.replace(Regex("\\s+"), " ")
+        assertTrue(text, text.contains("their pictures were not looked at: PDF page: 2"))
     }
 
     /** Reads the first page it is given, then hangs on the next, as a slow phone does. */

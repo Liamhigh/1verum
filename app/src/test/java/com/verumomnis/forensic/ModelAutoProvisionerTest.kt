@@ -216,6 +216,7 @@ class ModelAutoProvisionerTest {
             assertNull(manager.downloadAll(spec))
             assertFalse(manager.isComplete(spec))
             assertNull("the part that sees is never loaded as the model", com.verumomnis.forensic.llm.LlamaCppGemma3Runtime.discover(app.filesDir))
+            assertEquals("only the rest needs room", 3_000L, manager.missingBytes(spec))
             modelThere = true
             val shown = mutableListOf<Float>()
             assertEquals(files[0], manager.downloadAll(spec) { shown += it })
@@ -238,6 +239,12 @@ class ModelAutoProvisionerTest {
             assertEquals("turning the AI off removes it too", 10L, ModelAutoProvisioner.storedBytes(app))
         } finally {
             old.delete()
+        }
+        val half = File(old.parentFile, "${ModelCatalog.LFM3.id}.gguf").apply { writeBytes(ByteArray(10)) }
+        try {
+            assertNull(com.verumomnis.forensic.llm.LlamaCppGemma3Runtime.discover(app.filesDir))
+        } finally {
+            half.delete()
         }
         assertEquals(1_252_647_520L, ModelCatalog.LFM3.totalBytes)
     }

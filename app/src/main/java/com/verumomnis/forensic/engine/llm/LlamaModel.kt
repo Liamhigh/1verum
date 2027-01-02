@@ -1,5 +1,6 @@
 package com.verumomnis.forensic.engine.llm
 
+import com.verumomnis.forensic.engine.PagePicture
 import com.verumomnis.forensic.engine.ReportWriter
 import com.verumomnis.forensic.engine.Gemma3ReportWriter
 import com.verumomnis.forensic.model.ForensicFindings
@@ -32,7 +33,7 @@ interface AnswerForm {
  * Loading and generation are both blocking/synchronous — callers running this off the
  * main thread is their responsibility (see [Gemma3NativeReportWriter], [VerumViewModel]).
  */
-class LlamaModel private constructor(private var handle: Long, val name: String) : AutoCloseable {
+class LlamaModel private constructor(private var handle: Long, val name: String, private val picturesFile: File) : AutoCloseable {
 
     private val closed = AtomicBoolean(false)
 
@@ -78,6 +79,26 @@ class LlamaModel private constructor(private var handle: Long, val name: String)
         try {
             if (!LlamaBridge.nativeBegin(handle, prompt.toByteArray(Charsets.UTF_8), byteCuts(prompt, cuts), maxTokens)) null
             else fill(NativeForm(handle))
+        } catch (_: FormEnded) {
+            null
+        }
+    }
+
+    /** Loads the part of the model that sees, if its file is on the phone. It takes about 400 MB until [closePictures]. */
+    fun openPictures(): Boolean = synchronized(generationLock) {
+        !closed.get() && picturesFile.isFile && LlamaBridge.nativeOpenPictures(handle, picturesFile.absolutePath.toByteArray(Charsets.UTF_8))
+    }
+
+    fun closePictures() = synchronized(generationLock) {
+        if (!closed.get()) LlamaBridge.nativeClosePictures(handle)
+    }
+
+    /** Asks [question] about one picture; [answer] takes the answer as in [fill]. Null if it could not be read. */
+    fun <T> look(picture: PagePicture, question: String, answer: (AnswerForm) -> T): T? = synchronized(generationLock) {
+        if (closed.get()) return@synchronized null
+        try {
+            if (!LlamaBridge.nativeLook(handle, picture.rgb, picture.width, picture.height, question.toByteArray(Charsets.UTF_8), ANSWER_TOKENS)) null
+            else answer(NativeForm(handle))
         } catch (_: FormEnded) {
             null
         }
@@ -150,8 +171,15 @@ class LlamaModel private constructor(private var handle: Long, val name: String)
                 0L
             }
             if (handle == 0L) return null
-            return LlamaModel(handle, name)
+            return LlamaModel(handle, name, picturesFileOf(modelFile))
         }
+
+        private const val ANSWER_TOKENS = 64
+
+        /** The part of a model that sees stands beside it, under its name. */
+        fun picturesFileOf(modelFile: File) = File(modelFile.parentFile, modelFile.nameWithoutExtension + PICTURES + ".gguf")
+
+        const val PICTURES = "-pictures"
 
         /** One file for each model. Those of models no longer used are removed. */
         private fun memoryFile(modelFile: File): String {

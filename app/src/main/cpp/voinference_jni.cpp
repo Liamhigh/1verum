@@ -122,6 +122,34 @@ Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeChoose(JNIEnv * env, j
     return session(handle)->choose(options);
 }
 
+/** Loads the part of the model that sees, from its own file; see Session::openPictures. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeOpenPictures(JNIEnv * env, jobject /*thiz*/, jlong handle, jbyteArray jPath) {
+    std::string error;
+    const bool ok = handle != 0 && session(handle)->openPictures(toStd(env, jPath), error);
+    if (!ok) LOGE("Pictures: %s", error.c_str());
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeClosePictures(JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
+    if (handle != 0) session(handle)->closePictures();
+}
+
+/** [jRgb] holds three bytes for each point of the picture. The answer is then taken as from a form. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeLook(
+        JNIEnv * env, jobject /*thiz*/, jlong handle, jbyteArray jRgb, jint width, jint height, jbyteArray jQuestion, jint maxTokens) {
+    if (handle == 0 || width <= 0 || height <= 0 || env->GetArrayLength(jRgb) != static_cast<jlong>(width) * height * 3) return JNI_FALSE;
+    const std::string rgb = toStd(env, jRgb);
+    std::string error;
+    const bool ok = session(handle)->look(
+            reinterpret_cast<const uint8_t *>(rgb.data()), static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+            toStd(env, jQuestion), maxTokens, error);
+    if (!ok) LOGE("Pictures: %s", error.c_str());
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 /** See GenerationProgress: the first four are of the running call, the rest since the model was loaded. */
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_verumomnis_forensic_engine_llm_LlamaBridge_nativeProgress(JNIEnv * env, jobject /*thiz*/, jlong handle) {

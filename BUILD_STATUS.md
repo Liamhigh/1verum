@@ -67,7 +67,7 @@
 | Feature | Backend | UI | Tests | Build | Notes |
 |---------|---------|-----|-------|-------|-------|
 | llama.cpp b11960 JNI Bridge | ✅ | ⬜ | ✅ | ✅ | Pinned commit/archive; 16K context, 512-token prompt chunks, per-completion KV reset; debug APK contains arm64-v8a `libvoinference.so` |
-| LFM3 1.7B QAD Q4_0 — Shared Model | ✅ | ✅ | ✅ | ✅ | One loaded instance for Fifth Edition extraction, antithesis, narration, and chat; license acceptance required |
+| LFM3-VL 2B Q4_0 — Shared Model | ✅ | ✅ | ✅ | ✅ | One loaded instance for Fifth Edition extraction, antithesis, narration, and chat; license acceptance required |
 | MiniCPM5 2B Q4_K_M — Apache-2.0 Alternative | ✅ | ✅ | ✅ | ✅ | Same shared runtime; publisher size and SHA-256 pinned |
 | Device Tier Detection (<4GB / 4GB+) | ✅ | ✅ | ✅ | ✅ | Deterministic-only below 4GB; no flagship model swap |
 | Model Integrity Verification (SHA-256 + exact size) | ✅ | ⬜ | ✅ | ✅ | Publisher artifacts verified; missing/mismatched model is an explicit unavailable state |

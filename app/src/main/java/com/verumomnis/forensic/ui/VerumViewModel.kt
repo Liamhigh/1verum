@@ -439,7 +439,7 @@ class VerumViewModel(
                 if (llm.name in _state.value.modelsLoaded) continue
                 // Whichever variant is on disk — the slot may hold either size.
                 val spec = ModelCatalog.variantsForName(llm.name)
-                    .firstOrNull { modelDownloadManager.isVerified(it) } ?: continue
+                    .firstOrNull { modelDownloadManager.isComplete(it) } ?: continue
                 val loaded = SharedModelHolder.getOrLoad(modelDownloadManager.modelFile(spec), nCtx = 24576) ?: continue
                 if (!SettingsRepository(getApplication()).phoneAiEnabled) {
                     SharedModelHolder.unload() // switched off while it was loading

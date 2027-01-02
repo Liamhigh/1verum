@@ -187,6 +187,15 @@ No confirmed critical bugs at this time.
 
 ## RESOLVED
 
+### BUG-026: The Report Could Not Say Whether a Page Was Signed — FIXED
+- **Severity:** HIGH
+- **Status:** FIXED (speed and memory on a real phone are still to be measured)
+- **Description of the faults:** OCR reads print only. The report said of every signing line "Handwriting is not read by the engine: look at the page", so an unsigned copy and a signed copy of one agreement looked the same in it.
+- **Fix description:** `SigningPlaces` and `InkCheck` measure the picture of the page at every place for a signature, a witness or a date, with the AI on or off. The phone's AI, now LFM3-VL 2B in place of the text-only LFM3, looks at the same places and reads handwritten days and months. `SigningPlacesReport` prints section 02D. What the AI read is never page text and nothing is quoted from it. `ON_DEVICE_LLM_ARCHITECTURE.md` section 2b has the tests.
+- **Known limits:** a place is found only where its label could be read; the AI misreads hard handwritten days; only the first 150 such pages are looked at, and the rest are named.
+- **Tests:** `SigningPlacesTest`, `ReportAiRunTest`, `ModelAutoProvisionerTest`, `ProtocolReportWorkerIntegrationTest`; `app/src/main/cpp/hosttest` (run by hand)
+- **Date resolved:** 2027-01-01
+
 ### BUG-025: The AI on the Phone Never Gave a Usable Answer — FIXED
 - **Severity:** HIGH
 - **Status:** FIXED (the speed on a real phone is still to be measured)

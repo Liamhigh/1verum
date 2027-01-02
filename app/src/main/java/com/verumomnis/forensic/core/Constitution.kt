@@ -62,9 +62,15 @@ object Constitution {
     // One shared on-device model for extraction and chat. Official publisher artifacts;
     // URL, exact byte size and SHA-256 are pinned and verified before every load.
     const val MODEL_LFM3_URL =
-        "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-QAD-Q4_0.gguf"
-    const val MODEL_LFM3_SHA256 = "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452"
-    const val MODEL_LFM3_SIZE_BYTES = 1049615680L
+        "https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF/resolve/1add221a5ea6c047fcf1eaaf2d247939d7cf8849/LFM3-VL-2B-QAD-Q4_0.gguf"
+    const val MODEL_LFM3_SHA256 = "621c455376cb96a20891697deb9975c6fb47dd5ea98ed3ad1f3b7e8f24f0b1e6"
+    const val MODEL_LFM3_SIZE_BYTES = 1049615648L
+
+    // The part of the same model that sees pictures. It is loaded only while pictures are read.
+    const val MODEL_LFM3_PICTURES_URL =
+        "https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF/resolve/1add221a5ea6c047fcf1eaaf2d247939d7cf8849/mmproj-LFM3-VL-2B-Q8_0.gguf"
+    const val MODEL_LFM3_PICTURES_SHA256 = "c5c5b58d544a18da919172d2d0368090ea1a4a351b6feb7f8a326a264a5918ab"
+    const val MODEL_LFM3_PICTURES_SIZE_BYTES = 203031872L
 
     // Permissive Apache-2.0 alternative for distributions that cannot use the LFM license.
     const val MODEL_MINICPM5_URL =

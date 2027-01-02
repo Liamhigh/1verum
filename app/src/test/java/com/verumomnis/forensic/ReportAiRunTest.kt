@@ -146,6 +146,22 @@ class ReportAiRunTest {
         assertEquals("the model answers again for chat and the next report", listOf(true, false), stops)
     }
 
+    @Test
+    fun theLookAtTheSigningPlacesLeavesTheRestOfTheTimeForThePages() {
+        val run = aiRun()
+        assertTrue(run.mayStart(AiStage.LOOKING))
+        run.starting(AiStage.LOOKING, 2, 8, 31)
+        assertEquals("AI looking at the signing places · page 31 · 3 of 8 · at most 30 min left", run.describe(null))
+        time += 9 * minute
+        assertTrue(run.mayStart(AiStage.LOOKING))
+        time += 1 * minute
+        assertFalse(run.mayStart(AiStage.LOOKING))
+        assertTrue(run.mayStart(AiStage.READING))
+        assertTrue("the bar does not go back", run.percent() >= 33)
+        run.starting(AiStage.READING, 0, 10, 4)
+        assertTrue(run.percent() >= 33)
+    }
+
     @Test(expected = CancellationException::class)
     fun aStoppedJobMakesNoReport() {
         val run = aiRun()
